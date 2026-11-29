@@ -24,6 +24,7 @@ import (
 
 	"github.com/AMDL-Web/amcore-go/amhelper"
 	"github.com/AMDL-Web/amcore-go/ampapi"
+	"github.com/AMDL-Web/amcore-go/wrapperhost"
 	"ringo/internal/music"
 )
 
@@ -35,6 +36,9 @@ type Options struct {
 	// WebSignIn shows Apple's sign-in page and answers the Cookie header of
 	// CookiesOf's address once it's done.
 	WebSignIn func(WebSignIn) (cookie string, err error)
+	// OpenURL opens the local wrapper's one-time sign-in page in the
+	// listener's browser.
+	OpenURL func(string)
 	// Region is the listener's country or region, as two letters, such as
 	// jp: signed out, the catalog is the storefront there, if Apple has one,
 	// and the US's otherwise.
@@ -56,6 +60,7 @@ type WebSignIn struct {
 type Source struct {
 	dataDir   string
 	webSignIn func(WebSignIn) (string, error)
+	openURL   func(string)
 	region    string
 
 	// Where Apple is, and how it's reached; tests put stand-ins here.
@@ -117,9 +122,8 @@ type Source struct {
 	lastWarm    time.Time
 	warmGen     int
 
-	helperMu  sync.Mutex
-	helper    helperServer
-	helperCfg amhelper.Config
+	wrapperHostMu sync.Mutex
+	wrapperHostV  *wrapperhost.Host
 
 	coverMu       sync.Mutex
 	coverQueue    []coverJob
@@ -185,6 +189,7 @@ func New(o Options) *Source {
 	s := &Source{
 		dataDir:     o.DataDir,
 		webSignIn:   o.WebSignIn,
+		openURL:     o.OpenURL,
 		region:      o.Region,
 		sfInfo:      map[string]*storefrontInfo{},
 		gate:        ampapi.NewRequestGate(8, 20, 40),
@@ -252,13 +257,14 @@ func (s *Source) Setting(key string) string { return s.settings.getString(key) }
 func (s *Source) SetSetting(key, value string) error {
 	s.settings.set(key, value)
 	defer s.asked(true)()
-	if key == "wrapper" || key == "wrapperKey" {
+	if key == "wrapper" || key == "wrapperKey" || key == "wrapperMode" {
 		s.retryWrapper()
 	}
 	return nil
 }
 
-// SignIn signs in with the window, adding the account and switching to it.
+// SignIn signs in, through the local wrapper where it is the wrapper in use,
+// else with the window, adding the account and switching to it.
 func (s *Source) SignIn() (*music.Account, error) {
 	defer s.asked(true)()
 	s.stopWarming()

@@ -205,8 +205,9 @@ type fakeHelper struct{}
 
 const helperBaseURL = "http://127.0.0.1:1/s"
 
-func (fakeHelper) Base() string { return helperBaseURL }
-func (fakeHelper) Close() error { return nil }
+func (fakeHelper) Base() string                    { return helperBaseURL }
+func (fakeHelper) Close() error                    { return nil }
+func (fakeHelper) SetWrapper(string, string) error { return nil }
 
 // devJWT is a developer token that runs out at exp.
 func devJWT(exp time.Time) string {

@@ -2,7 +2,9 @@ package applemusic
 
 import (
 	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,6 +83,12 @@ func TestAddingWhatIsntAToken(t *testing.T) {
 
 // The real amhelper starts as the settings say, again when they change, and stops with the source.
 func TestHelperFollowsSettings(t *testing.T) {
+	wrapper := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"code":0,"msg":"SUCCESS","data":{"ready":true,"regions":[],"instances":[]}}`)
+	}))
+	defer wrapper.Close()
+
 	s := New(Options{DataDir: t.TempDir()})
 	defer s.Close()
 	base, err := s.helperBase()
@@ -98,12 +106,17 @@ func TestHelperFollowsSettings(t *testing.T) {
 	if again, _ := s.helperBase(); again != base {
 		t.Error("started again with the same settings")
 	}
-	s.settings.set("wrapper", "http://127.0.0.1:9")
-	if again, _ := s.helperBase(); again == base {
-		t.Error("not started again for a new wrapper")
+	s.settings.set("wrapper", wrapper.URL)
+	if again, _ := s.helperBase(); again != base {
+		t.Error("started again for a new wrapper instead of following it")
 	}
-	if _, err := http.Get(base + "/status"); err == nil {
-		t.Error("the old one still answers")
+	res, err = http.Get(base + "/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Errorf("status with the new wrapper: %d", res.StatusCode)
 	}
 }
 

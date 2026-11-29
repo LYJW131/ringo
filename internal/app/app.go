@@ -74,6 +74,7 @@ type app struct {
 	// to open over: the settings window's, if asked there. Set on the main
 	// thread, read on the source's.
 	signInOver  *atomic.Pointer[mygo.Window]
+	uiServices  atomic.Value       // ui.Services of a window, for opening the wrapper's sign-in page
 	naming      nameDialog         // the name of a playlist asked for
 	deleting    deleteDialog       // whether to delete a playlist, asked
 	toast       string             // a message to show once

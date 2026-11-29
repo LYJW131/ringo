@@ -55,7 +55,18 @@ func (s *Source) wrapperAccount() string {
 
 // wrapperOf is the wrapper and an account of it, as one, to tell when either changes.
 func (s *Source) wrapperOf(pick string) string {
-	return strings.TrimSpace(s.Setting("wrapper")) + "\n" + pick
+	mode := strings.ToLower(strings.TrimSpace(s.Setting("wrapperMode")))
+	remote := strings.TrimSpace(s.Setting("wrapper"))
+	// Automatic with a remote address keeps the identity machines already
+	// have for that wrapper; the explicit modes name themselves, as the same
+	// address can be ignored in local mode.
+	if mode == "remote" {
+		return "remote\n" + remote + "\n" + pick
+	}
+	if mode == "local" || remote == "" {
+		return "local\n\n" + pick
+	}
+	return remote + "\n" + pick
 }
 
 func (s *Source) wrapperAndAccount() string { return s.wrapperOf(s.wrapperAccount()) }
@@ -84,6 +95,9 @@ func (s *Source) askAt(nextRefresh int64) int64 {
 func (s *Source) askWrapper(pick string) (*fromWrapper, error) {
 	if !s.hasWrapper() {
 		return nil, fail("setup", i18n.T("Set the Wrapper Address in the settings to use the wrapper's accounts"))
+	}
+	if err := s.ensureWrapper(s.ctx); err != nil {
+		return nil, wrapperHostError(err)
 	}
 	base, err := s.helperBase()
 	if err != nil {
@@ -198,6 +212,11 @@ func (s *Source) useWrapper(pick string) error {
 	if err != nil {
 		return err
 	}
+	return s.useWrapperToken(got)
+}
+
+// useWrapperToken switches to the account whose token the wrapper gave.
+func (s *Source) useWrapperToken(got *fromWrapper) error {
 	w, err := s.whoIs(got.Token)
 	if errors.Is(err, music.ErrSignIn) {
 		return fail("setup", i18n.T("Apple Music didn't accept the token of the wrapper's account. Log it in to the wrapper again."))
@@ -213,6 +232,53 @@ func (s *Source) useWrapper(pick string) error {
 	s.storage.set(profileKey, w.profile)
 	s.touchWrapper(got.pickOf())
 	return nil
+}
+
+// useLocalWrapper says whether signing in should use the wrapper bundled in
+// the app rather than Apple's sign-in window.
+func (s *Source) useLocalWrapper() bool { return s.wrapperMode() == "local" }
+
+// signInLocalWrapper opens the wrapper host's one-time loopback page in the
+// browser and waits for its Apple ID and two-factor sign-in. The token stays
+// inside the wrapper host's answer and is never written or logged here.
+func (s *Source) signInLocalWrapper() (*music.Account, error) {
+	h, err := s.configuredWrapperHost()
+	if err != nil {
+		return nil, wrapperHostError(err)
+	}
+	if _, err := h.Endpoint(s.ctx); err != nil {
+		return nil, wrapperHostError(err)
+	}
+	loginURL, sessionID, err := h.StartLogin()
+	if err != nil {
+		return nil, err
+	}
+	if s.openURL == nil {
+		return nil, fail("unsupported", i18n.T("This computer can't open the browser to sign in on"))
+	}
+	s.openURL(loginURL)
+	out, err := h.WaitLogin(s.ctx, sessionID, 5*time.Minute)
+	if err != nil {
+		return nil, wrapperHostError(err)
+	}
+	if !out.SignedIn || out.Token == "" {
+		return nil, errors.New(i18n.T("Apple Music didn't sign you in"))
+	}
+	pick := out.Account
+	if pick == "" {
+		pick = out.Region
+	}
+	got := &fromWrapper{
+		Of:     s.wrapperOf(pick),
+		Token:  out.Token,
+		Next:   s.askAt(out.Next),
+		Name:   out.Account,
+		Region: strings.ToLower(out.Region),
+	}
+	if err := s.useWrapperToken(got); err != nil {
+		return nil, err
+	}
+	return s.account()
 }
 
 func (s *Source) touchWrapper(pick string) {
@@ -325,6 +391,9 @@ func heldName(name, region string) string {
 
 // listHeld asks amhelper for the wrapper's accounts to switch to.
 func (s *Source) listHeld() ([]heldAccount, error) {
+	if err := s.ensureWrapper(s.ctx); err != nil {
+		return nil, wrapperHostError(err)
+	}
 	base, err := s.helperBase()
 	if err != nil {
 		return nil, err

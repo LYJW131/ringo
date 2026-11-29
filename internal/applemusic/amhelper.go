@@ -2,13 +2,17 @@ package applemusic
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/AMDL-Web/amcore-go/amhelper"
+	"github.com/AMDL-Web/amcore-go/wrapperhost"
 )
 
 // amhelper takes the encryption off Apple's audio as it comes, the AAC with
@@ -17,49 +21,122 @@ import (
 // plays itself. It also keeps private playlists' covers (artwork.go). It
 // runs in this process, and is still asked over HTTP on 127.0.0.1, as the
 // player fetches what it serves from there.
+//
+// wrapperhost chooses the wrapper amhelper works through: a remote
+// wrapper-manager, or the local one the bundled amdl-vz runs. The local one
+// boots only when a wrapper operation needs it and stops after its idle
+// minutes; amhelper itself still answers AAC and covers without either.
 
 // helperServer is a running amhelper; tests stand one in.
 type helperServer interface {
 	Base() string
 	Close() error
+	SetWrapper(wrapperURL, wrapperKey string) error
 }
 
 func startHelper(cfg amhelper.Config) (helperServer, error) { return amhelper.Start(cfg) }
 
-func (s *Source) helperConfig() amhelper.Config {
-	return amhelper.Config{
-		Wrapper: strings.TrimSpace(s.Setting("wrapper")),
-		Token:   strings.TrimSpace(s.Setting("wrapperKey")),
-		// amhelper keeps key templates and the songs it worked out in
-		// cache, so that a song played before plays at once after a restart.
-		Cache:   filepath.Join(s.dataDir, "lossless"),
-		Covers:  s.dataDir,
-		Uploads: filepath.Join(s.dataDir, "uploads"),
+func wrapperArtifactRoots() []string {
+	exe, err := os.Executable()
+	if err != nil {
+		return nil
+	}
+	// In Ringo.app the executable is Contents/MacOS/Ringo and the VM's runner
+	// and guest runtime are bundled under Contents/Resources.
+	return []string{filepath.Clean(filepath.Join(filepath.Dir(exe), "..", "Resources"))}
+}
+
+func (s *Source) wrapperConfig() wrapperhost.Config {
+	return wrapperhost.Config{
+		DataDir:       s.dataDir,
+		ArtifactRoots: wrapperArtifactRoots(),
+		Mode:          strings.TrimSpace(s.Setting("wrapperMode")),
+		RemoteURL:     strings.TrimSpace(s.Setting("wrapper")),
+		RemoteKey:     strings.TrimSpace(s.Setting("wrapperKey")),
 	}
 }
 
-// hasWrapper says whether the listener named a wrapper.
-func (s *Source) hasWrapper() bool { return strings.TrimSpace(s.Setting("wrapper")) != "" }
+// wrapperHost is the source's one wrapper host, made when first needed so
+// tests can stand amhelper in before then.
+func (s *Source) wrapperHost() (*wrapperhost.Host, error) {
+	s.wrapperHostMu.Lock()
+	defer s.wrapperHostMu.Unlock()
+	if s.wrapperHostV != nil {
+		return s.wrapperHostV, nil
+	}
+	h, err := wrapperhost.New(wrapperhost.Options{
+		StartAmhelper: func(cfg amhelper.Config) (wrapperhost.AmhelperServer, error) {
+			helper, err := s.startHelper(cfg)
+			if err != nil {
+				return nil, err
+			}
+			return helper, nil
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.wrapperHostV = h
+	return h, nil
+}
 
-// helperBase is amhelper's address, starting it if it isn't running. One
-// runs at a time, started when first needed and again when the settings
-// change.
-func (s *Source) helperBase() (string, error) {
-	cfg := s.helperConfig()
-	s.helperMu.Lock()
-	defer s.helperMu.Unlock()
-	if s.helper != nil && s.helperCfg != cfg {
-		s.helper.Close()
-		s.helper = nil
+func (s *Source) configuredWrapperHost() (*wrapperhost.Host, error) {
+	h, err := s.wrapperHost()
+	if err != nil {
+		return nil, err
 	}
-	if s.helper == nil {
-		h, err := s.startHelper(cfg)
-		if err != nil {
-			return "", err
+	if err := h.Configure(s.wrapperConfig()); err != nil {
+		return nil, err
+	}
+	return h, nil
+}
+
+func (s *Source) wrapperMode() string {
+	h, err := s.configuredWrapperHost()
+	if err != nil {
+		if strings.TrimSpace(s.Setting("wrapper")) != "" {
+			return "remote"
 		}
-		s.helper, s.helperCfg = h, cfg
+		return "none"
 	}
-	return s.helper.Base(), nil
+	return h.Mode()
+}
+
+// HasWrapper says whether a wrapper is available, remote or local.
+func (s *Source) HasWrapper() bool { return s.wrapperMode() != "none" }
+
+// hasWrapper says whether a wrapper is available, remote or local.
+func (s *Source) hasWrapper() bool { return s.HasWrapper() }
+
+// wrapperHostError gives a wrapper host error the kind the app acts on.
+func wrapperHostError(err error) error {
+	var he *wrapperhost.Error
+	if !errors.As(err, &he) {
+		return err
+	}
+	return fail(he.Code, he.Message)
+}
+
+// ensureWrapper starts the local wrapper when it's the active one; a remote
+// one is only named, not woken, here.
+func (s *Source) ensureWrapper(ctx context.Context) error {
+	h, err := s.configuredWrapperHost()
+	if err != nil {
+		return err
+	}
+	_, err = h.Endpoint(ctx)
+	return err
+}
+
+// helperBase is amhelper's address, starting it if it isn't running. The
+// wrapper host keeps the same server pointed at the active wrapper as the
+// settings change.
+func (s *Source) helperBase() (string, error) {
+	h, err := s.configuredWrapperHost()
+	if err != nil {
+		return "", err
+	}
+	return h.AmhelperBase()
 }
 
 // warmHelper starts amhelper ahead of the first song.
@@ -68,11 +145,12 @@ func (s *Source) warmHelper() {
 }
 
 func (s *Source) stopHelper() {
-	s.helperMu.Lock()
-	defer s.helperMu.Unlock()
-	if s.helper != nil {
-		s.helper.Close()
-		s.helper = nil
+	s.wrapperHostMu.Lock()
+	h := s.wrapperHostV
+	s.wrapperHostV = nil
+	s.wrapperHostMu.Unlock()
+	if h != nil {
+		h.Close()
 	}
 }
 

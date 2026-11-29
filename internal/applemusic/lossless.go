@@ -351,6 +351,12 @@ func (s *Source) prepareNow(id, quality string, ahead bool) (*knownQ, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := s.ensureWrapper(s.ctx); err != nil {
+		return nil, wrapperHostError(err)
+	}
+	if base, err = s.helperBase(); err != nil {
+		return nil, err
+	}
 	// What the catalog says the song lacks isn't asked for.
 	if a != nil && ((music.IsLossless(quality) && !a.lossless) || (music.IsAtmos(quality) && !a.atmos)) {
 		s.rememberKnown(id, quality, nil)
@@ -447,6 +453,12 @@ func (s *Source) warmLossless() {
 // wakeWrapper wakes the wrapper ahead of the songs, if it's going to be wanted.
 func (s *Source) wakeWrapper() {
 	if !s.hasWrapper() {
+		return
+	}
+	// The local wrapper is a virtual machine of its own, left off until a
+	// song or account needs it; waking it every minute would defeat its idle
+	// shutdown. Only a remote wrapper-manager is warmed ahead.
+	if s.wrapperMode() == "local" {
 		return
 	}
 	s.llMu.Lock()

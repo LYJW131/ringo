@@ -32,6 +32,7 @@ var appleMusicChinese = map[string]string{
 	"Set the Wrapper Address in the settings to use the wrapper's accounts":                  "要使用 wrapper 里的账户，请先在设置里填写 Wrapper 地址",
 	"The wrapper doesn't hold this account anymore, or it isn't ready":                       "wrapper 里已经没有这个账户，或者它还没有就绪",
 	"This account isn't here anymore":                                                        "这个账户已经不在了",
+	"This computer can't open the browser to sign in on":                                     "这台电脑无法打开浏览器来完成登录",
 }
 
 func init() {

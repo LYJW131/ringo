@@ -145,6 +145,7 @@ func settingsMatch(query string, texts ...string) bool {
 }
 
 func (a *app) settingsView(c *ui.Context) {
+	a.uiServices.Store(c.Services())
 	t := *c.Theme()
 	p := paletteFor(&t)
 	useAccent(&t, p)
@@ -493,6 +494,9 @@ func (a *app) settingsPages(c *ui.Context, p palette) []settingsPage {
 			desc = T("ALAC, up to 24-bit/192 kHz. From the next song on")
 		}
 		noWrapper := strings.TrimSpace(a.library.src.Setting("wrapper")) == ""
+		if src, ok := a.library.src.(interface{ HasWrapper() bool }); ok {
+			noWrapper = !src.HasWrapper()
+		}
 		if s.level() != "high" && noWrapper {
 			desc += "\n" + T("High Efficiency, Lossless and Hi-Res Lossless play through a wrapper. Until its address is filled in below, songs play in High Quality.")
 		}
@@ -535,6 +539,31 @@ func (a *app) settingsPages(c *ui.Context, p palette) []settingsPage {
 			if i, ok := choice(c, "atmos", T("Dolby Atmos"), labels, at); ok {
 				s.Atmos = atmosModes[i].mode
 				a.changed()
+			}
+		})
+		wrapperModes := []struct {
+			value string
+			label string
+		}{
+			{"auto", T("Automatic")},
+			{"local", T("Local (Built-in Wrapper)")},
+			{"remote", T("Remote Wrapper")},
+		}
+		wrapperMode := strings.ToLower(strings.TrimSpace(a.library.src.Setting("wrapperMode")))
+		if wrapperMode != "local" && wrapperMode != "remote" {
+			wrapperMode = "auto"
+		}
+		row(T("Wrapper Mode"), T("Automatic uses the remote Wrapper Address when set, or the built-in local wrapper on supported machines."), func() {
+			labels := make([]string, len(wrapperModes))
+			at := 0
+			for i, mode := range wrapperModes {
+				labels[i] = mode.label
+				if mode.value == wrapperMode {
+					at = i
+				}
+			}
+			if i, ok := choice(c, "wrapper-mode", T("Wrapper Mode"), labels, at); ok {
+				a.keepSetting("wrapperMode", wrapperModes[i].value)
 			}
 		})
 		a.textSetting(c, p, block, "wrapper", T("Wrapper Address"), T("The wrapper-manager that holds your Apple Music account, such as http://127.0.0.1:8080."), false)

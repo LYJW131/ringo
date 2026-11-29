@@ -289,6 +289,9 @@ func (s *Source) leave() error {
 }
 
 func (s *Source) signIn() (*music.Account, error) {
+	if s.useLocalWrapper() {
+		return s.signInLocalWrapper()
+	}
 	if s.webSignIn == nil {
 		return nil, fail("unsupported", i18n.T("This computer can't show the page to sign in on"))
 	}

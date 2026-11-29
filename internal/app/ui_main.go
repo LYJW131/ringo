@@ -15,6 +15,7 @@ import (
 const sidebarWidth = 232
 
 func (a *app) view(c *ui.Context) {
+	a.uiServices.Store(c.Services())
 	t := *c.Theme()
 	a.pal = paletteFor(&t)
 	p := a.pal

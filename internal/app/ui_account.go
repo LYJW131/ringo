@@ -353,7 +353,7 @@ func (a *app) signInDialog(c *ui.Context, p palette, settings bool) {
 				c.After(left)
 			}
 		}
-		text := T("You'll sign in on Apple's own page, in a window that opens.")
+		text := T("You'll sign in on a page that opens.")
 		switch {
 		case d.err != "":
 			text = d.err

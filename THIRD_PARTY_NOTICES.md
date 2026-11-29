@@ -17,6 +17,7 @@ this says where its source is and how that form is rebuilt.
 | --- | --- | --- |
 | [FFmpeg](https://ffmpeg.org) 8.1.3, its H.264 decoder | LGPL-2.1 or later ([text](licenses/LGPL-2.1.txt)) | `wasm/h264.wasm` in `github.com/AMDL-Web/amcore-go/motionvideo`: libavcodec's H.264 decoder and libavutil alone, as WebAssembly, which plays the covers that move. |
 | [FFmpeg](https://ffmpeg.org) 8.1.3, its AAC decoder | LGPL-2.1 or later ([text](licenses/LGPL-2.1.txt)) | `player/heaac/wasm/aac.wasm` in `github.com/AMDL-Web/amcore-go`: libavcodec's AAC decoder and libavutil alone, as WebAssembly, which decodes High Efficiency (HE-AAC). |
+| [wrapper](https://github.com/AMDL-Web/wrapper), `vz/amdl-vz` and its guest runtime | MIT | `bin/amdl-vz` and `vz-runtime/` in macOS builds made by `scripts/bundle-vz.sh`: the Apple Virtualization runner and guest that run the local wrapper. |
 
 Neither is built with FFmpeg's GPL or nonfree parts. Their source is FFmpeg's release 8.1.3
 (`https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz`, SHA-256
@@ -37,7 +38,7 @@ decoders. Either file can be replaced by one built from a changed FFmpeg, and th
 
 | Module | License |
 | --- | --- |
-| [github.com/AMDL-Web/amcore-go](https://github.com/AMDL-Web/amcore-go), [github.com/AMDL-Web/amcore-go/motionvideo](https://github.com/AMDL-Web/amcore-go/tree/main/motionvideo), [github.com/AMDL-Web/amcore-go/player](https://github.com/AMDL-Web/amcore-go/tree/main/player) | AGPL-3.0 |
+| [github.com/AMDL-Web/amcore-go](https://github.com/AMDL-Web/amcore-go), [github.com/AMDL-Web/amcore-go/motionvideo](https://github.com/AMDL-Web/amcore-go/tree/main/motionvideo), [github.com/AMDL-Web/amcore-go/player](https://github.com/AMDL-Web/amcore-go/tree/main/player), [github.com/AMDL-Web/amcore-go/wrapperhost](https://github.com/AMDL-Web/amcore-go/tree/main/wrapperhost) | AGPL-3.0 |
 | [github.com/egoist/mygo](https://github.com/egoist/mygo) | MIT |
 | [github.com/Eyevinn/mp4ff](https://github.com/Eyevinn/mp4ff) | MIT |
 | [github.com/ebitengine/purego](https://github.com/ebitengine/purego) | Apache-2.0 |
