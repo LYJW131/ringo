@@ -1,3 +1,3 @@
 # internal/video
 
-- `internal/video`: the covers that move. Apple's are H.264. On the Mac, AVFoundation decodes them on the machine's video decoder, reached through purego (`hardware_darwin.go`). Elsewhere, and where that fails, `wasm/h264.wasm` is FFmpeg's decoder alone, built by `wasm/build.sh` and run by wazero: WebAssembly, not cgo, and the same on every platform.
+- `internal/video`: thin adapter over `github.com/AMDL-Web/amcore-go/motionvideo` mapping its `motionvideo.Decoder` frames onto `github.com/egoist/mygo/ui.VideoDecoder` for Apple Music's animated covers (AVFoundation via purego on macOS, embedded `h264.wasm` via wazero elsewhere, plus HLS selection and disk caching).

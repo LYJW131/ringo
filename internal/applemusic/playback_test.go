@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"ringo/internal/applemusic/widevine"
+	"github.com/AMDL-Web/amcore-go/widevine"
 	"ringo/internal/music"
 )
 

@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"ringo/internal/applemusic/amhelper"
+	"github.com/AMDL-Web/amcore-go/amhelper"
 	"ringo/internal/music"
 )
 

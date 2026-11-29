@@ -13,8 +13,8 @@ import (
 	"strconv"
 	"strings"
 
-	"ringo/internal/applemusic/amhelper"
-	"ringo/internal/applemusic/widevine"
+	"github.com/AMDL-Web/amcore-go/amhelper"
+	"github.com/AMDL-Web/amcore-go/widevine"
 	"ringo/internal/i18n"
 	"ringo/internal/music"
 )

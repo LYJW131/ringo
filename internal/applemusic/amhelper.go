@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"ringo/internal/applemusic/amhelper"
+	"github.com/AMDL-Web/amcore-go/amhelper"
 )
 
 // amhelper takes the encryption off Apple's audio as it comes, the AAC with

@@ -22,7 +22,8 @@ import (
 	"sync"
 	"time"
 
-	"ringo/internal/applemusic/amhelper"
+	"github.com/AMDL-Web/amcore-go/amhelper"
+	"github.com/AMDL-Web/amcore-go/ampapi"
 	"ringo/internal/music"
 )
 
@@ -59,6 +60,9 @@ type Source struct {
 
 	// Where Apple is, and how it's reached; tests put stand-ins here.
 	client                                     *http.Client
+	gate                                       *ampapi.RequestGate
+	retryDelay                                 func(http.Header) time.Duration
+	allowInsecureHTTP                          bool
 	web, amp, playURL, licenseURL, activityURL string
 	clk                                        clock
 	startHelper                                func(amhelper.Config) (helperServer, error)
@@ -178,12 +182,13 @@ var (
 // New makes the source. It asks nothing and starts nothing until it's first called.
 func New(o Options) *Source {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Source{
+	s := &Source{
 		dataDir:     o.DataDir,
 		webSignIn:   o.WebSignIn,
 		region:      o.Region,
 		sfInfo:      map[string]*storefrontInfo{},
-		client:      &http.Client{},
+		gate:        ampapi.NewRequestGate(8, 20, 40),
+		retryDelay:  ampapi.DefaultRetryDelay,
 		web:         webBase,
 		amp:         ampBase,
 		playURL:     playbackURL,
@@ -208,6 +213,8 @@ func New(o Options) *Source {
 		stationAt:   newOmap[time.Time](),
 		durations:   newOmap[int64](),
 	}
+	s.client = &http.Client{CheckRedirect: s.checkRedirect}
+	return s
 }
 
 // Close stops what runs in the background, amhelper among it, and waits a

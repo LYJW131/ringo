@@ -9,8 +9,117 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/AMDL-Web/amcore-go/ampapi"
 	"ringo/internal/i18n"
 )
+
+const (
+	maxAPIResponseBytes int64 = 64 << 20
+	maxRedirects              = 5
+)
+
+var sensitiveAuthHeaders = []string{
+	"Authorization",
+	"Media-User-Token",
+	"Music-User-Token",
+	"X-Apple-Music-User-Token",
+}
+
+func (s *Source) allowedAPIHosts() map[string]struct{} {
+	hosts := make(map[string]struct{}, len(ampapi.DefaultAllowedAPIHosts)+5)
+	for _, h := range ampapi.DefaultAllowedAPIHosts {
+		hosts[strings.ToLower(h)] = struct{}{}
+	}
+	hosts["universal-activity-service.itunes.apple.com"] = struct{}{}
+	for _, raw := range []string{s.amp, s.playURL, s.licenseURL, s.activityURL} {
+		if u, err := url.Parse(raw); err == nil {
+			if h := strings.ToLower(u.Hostname()); h != "" {
+				hosts[h] = struct{}{}
+			}
+		}
+	}
+	return hosts
+}
+
+func (s *Source) validateAuthURL(u *url.URL) error {
+	if u == nil {
+		return fmt.Errorf("%w: nil URL", ampapi.ErrDisallowedURL)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if !s.allowInsecureHTTP {
+		if scheme != "https" {
+			return fmt.Errorf("%w: non-HTTPS scheme %q", ampapi.ErrDisallowedURL, u.Scheme)
+		}
+	} else if scheme != "http" && scheme != "https" {
+		return fmt.Errorf("%w: unsupported scheme %q", ampapi.ErrDisallowedURL, u.Scheme)
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" {
+		return fmt.Errorf("%w: empty host", ampapi.ErrDisallowedURL)
+	}
+	if _, ok := s.allowedAPIHosts()[host]; !ok {
+		return fmt.Errorf("%w: refusing to send credentials to host %q", ampapi.ErrDisallowedURL, host)
+	}
+	return nil
+}
+
+func hasSensitiveAuth(h http.Header) bool {
+	for _, k := range sensitiveAuthHeaders {
+		if h.Get(k) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func stripSensitiveAuth(h http.Header) {
+	for _, k := range sensitiveAuthHeaders {
+		h.Del(k)
+	}
+}
+
+func (s *Source) checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxRedirects {
+		stripSensitiveAuth(req.Header)
+		return ampapi.ErrRedirectLimit
+	}
+	if req.URL == nil {
+		stripSensitiveAuth(req.Header)
+		return ampapi.ErrRedirectDisallowed
+	}
+	authed := hasSensitiveAuth(req.Header)
+	if !authed && len(via) > 0 {
+		authed = hasSensitiveAuth(via[0].Header)
+	}
+	if authed {
+		if !s.allowInsecureHTTP && !strings.EqualFold(req.URL.Scheme, "https") {
+			stripSensitiveAuth(req.Header)
+			return fmt.Errorf("%w: non-HTTPS redirect to %q", ampapi.ErrRedirectDisallowed, req.URL.Scheme)
+		}
+		host := strings.ToLower(req.URL.Hostname())
+		if _, ok := s.allowedAPIHosts()[host]; !ok {
+			stripSensitiveAuth(req.Header)
+			return fmt.Errorf("%w: refusing to forward credentials to host %q", ampapi.ErrRedirectDisallowed, host)
+		}
+		if len(via) > 0 {
+			for _, k := range sensitiveAuthHeaders {
+				if v := via[0].Header.Get(k); v != "" && req.Header.Get(k) == "" {
+					req.Header.Set(k, v)
+				}
+			}
+		}
+	} else {
+		stripSensitiveAuth(req.Header)
+	}
+	return nil
+}
+
+func (s *Source) doAPIRequest(req *http.Request) (*http.Response, error) {
+	if s.gate != nil {
+		return s.gate.DoWith429Retry(s.ctx, s.client, req, true, s.retryDelay)
+	}
+	return s.client.Do(req)
+}
 
 // Apple's API at amp-api.music.apple.com, as the web player asks it.
 
@@ -82,6 +191,9 @@ func (s *Source) request(u string, o reqOpts) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		if err := s.validateAuthURL(req.URL); err != nil {
+			return nil, err
+		}
 		req.Header.Set("Authorization", "Bearer "+dev)
 		req.Header.Set("Origin", s.web)
 		req.Header.Set("Referer", s.web+"/")
@@ -101,11 +213,11 @@ func (s *Source) request(u string, o reqOpts) ([]byte, error) {
 		if payload != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
-		res, err := s.client.Do(req)
+		res, err := s.doAPIRequest(req)
 		if err != nil {
 			return nil, err
 		}
-		text, err := io.ReadAll(res.Body)
+		text, err := ampapi.ReadLimited(res.Body, maxAPIResponseBytes)
 		res.Body.Close()
 		// A 401 can be a developer token that has run out: try once with a new one.
 		if res.StatusCode == 401 && attempt == 0 {

@@ -1,15 +1,12 @@
 package applemusic
 
 import (
-	"encoding/base64"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"regexp"
-	"strings"
 	"time"
 
+	"github.com/AMDL-Web/amcore-go/ampapi"
 	"ringo/internal/i18n"
 )
 
@@ -67,23 +64,7 @@ func (s *Source) webBuild() string {
 	return defaultBuild
 }
 
-func jwtExpiry(jwt string) time.Time {
-	parts := strings.Split(jwt, ".")
-	if len(parts) < 2 {
-		return time.Time{}
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
-	if err != nil {
-		return time.Time{}
-	}
-	var claims struct {
-		Exp float64 `json:"exp"`
-	}
-	if json.Unmarshal(raw, &claims) != nil {
-		return time.Time{}
-	}
-	return time.UnixMilli(int64(claims.Exp * 1000))
-}
+const maxFetchBytes int64 = 64 << 20
 
 func (s *Source) developerToken(fresh bool) (string, error) {
 	// One at a time: requests that find it run out wait for the one reading it.
@@ -93,8 +74,10 @@ func (s *Source) developerToken(fresh bool) (string, error) {
 		if s.devToken == "" {
 			s.devToken = s.storage.getString(devTokenKey)
 		}
-		if s.devToken != "" && jwtExpiry(s.devToken).After(s.clk.Now().Add(devTokenLeeway)) {
-			return s.devToken, nil
+		if s.devToken != "" {
+			if exp, ok := ampapi.ParseJWTExpiry(s.devToken); ok && exp.After(s.clk.Now().Add(devTokenLeeway)) {
+				return s.devToken, nil
+			}
 		}
 	}
 	page, err := s.fetchText(s.web)
@@ -135,7 +118,7 @@ func (s *Source) fetchText(u string) (string, error) {
 		return "", err
 	}
 	defer res.Body.Close()
-	b, err := io.ReadAll(res.Body)
+	b, err := ampapi.ReadLimited(res.Body, maxFetchBytes)
 	return string(b), err
 }
 
