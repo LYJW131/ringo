@@ -3,7 +3,7 @@ package player
 import (
 	"time"
 
-	"ringo/internal/audio"
+	"github.com/AMDL-Web/amcore-go/player/audio"
 
 	"ringo/internal/lyrics"
 	"ringo/internal/music"

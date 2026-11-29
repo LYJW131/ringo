@@ -53,7 +53,7 @@ func (p *Player) getAhead(quality string) {
 		return
 	}
 	src := p.Source
-	if src == nil || p.Cache.has(t.ID, quality) {
+	if src == nil || p.Cache.Has(t.ID, quality) {
 		return
 	}
 	a := &ahead{id: t.ID, quality: quality, done: make(chan struct{})}
@@ -69,7 +69,7 @@ func (p *Player) getAhead(quality string) {
 			return
 		}
 		a.info = info
-		a.dl = p.Cache.download(t.ID, quality, info)
+		a.dl = p.Cache.Download(t.ID, quality, engineInfo(info))
 	}()
 }
 

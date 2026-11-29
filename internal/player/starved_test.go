@@ -59,18 +59,17 @@ func TestSeekPastWhatsInLoads(t *testing.T) {
 
 	p.Seek(4 * time.Second)
 	// The seek lands once what plays has faded out, and the stream waits.
-	eventually(t, "the seek didn't land", func() bool {
+	// The clock is the test's: advance it until the blocked read has waited
+	// long enough for the player to say it's loading.
+	eventually(t, "doesn't say it's loading", func() bool {
 		select {
 		case fn := <-ch:
 			fn()
 		default:
 		}
-		return p.watch.since.Load() != 0 && !p.seeking
+		clock.Add(int64(starvedAfter / 2))
+		return p.Loading()
 	})
-	clock.Add(int64(starvedAfter))
-	if !p.Loading() {
-		t.Fatal("doesn't say it's loading")
-	}
 	release()
 	eventually(t, "still says it's loading", func() bool { return !p.Loading() })
 }

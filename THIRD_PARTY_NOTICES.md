@@ -16,12 +16,12 @@ this says where its source is and how that form is rebuilt.
 | Work | License | In Ringo |
 | --- | --- | --- |
 | [FFmpeg](https://ffmpeg.org) 8.1.3, its H.264 decoder | LGPL-2.1 or later ([text](licenses/LGPL-2.1.txt)) | `wasm/h264.wasm` in `github.com/AMDL-Web/amcore-go/motionvideo`: libavcodec's H.264 decoder and libavutil alone, as WebAssembly, which plays the covers that move. |
-| [FFmpeg](https://ffmpeg.org) 8.1.3, its AAC decoder | LGPL-2.1 or later ([text](licenses/LGPL-2.1.txt)) | `internal/heaac/wasm/aac.wasm`: libavcodec's AAC decoder and libavutil alone, as WebAssembly, which decodes High Efficiency (HE-AAC). |
+| [FFmpeg](https://ffmpeg.org) 8.1.3, its AAC decoder | LGPL-2.1 or later ([text](licenses/LGPL-2.1.txt)) | `player/heaac/wasm/aac.wasm` in `github.com/AMDL-Web/amcore-go`: libavcodec's AAC decoder and libavutil alone, as WebAssembly, which decodes High Efficiency (HE-AAC). |
 
 Neither is built with FFmpeg's GPL or nonfree parts. Their source is FFmpeg's release 8.1.3
 (`https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz`, SHA-256
-`7138d28c96d9d3e3af4ee3d8cad72741f8ffb40da90c1112235dea3ecd3178a3`), unchanged. `motionvideo/wasm/build.sh` in
-`amcore-go` and `internal/heaac/wasm/build.sh` download that release and the compiler at pinned versions and rebuild
+`7138d28c96d9d3e3af4ee3d8cad72741f8ffb40da90c1112235dea3ecd3178a3`), unchanged. `motionvideo/wasm/build.sh` and
+`player/heaac/wasm/build.sh` in `amcore-go` download that release and the compiler at pinned versions and rebuild
 each file as it is, with the small C files beside them (`h264.c`, `aac.c`, under each project's license) around the
 decoders. Either file can be replaced by one built from a changed FFmpeg, and the app rebuilt with `go build`.
 
@@ -31,13 +31,13 @@ decoders. Either file can be replaced by one built from a changed FFmpeg, and th
 | --- | --- | --- |
 | [Temari](https://github.com/WorldObservationLog/Temari) v0.5.1 | MIT | Provided via `github.com/AMDL-Web/amcore-go/fairplay` (Go translation by way of [apple-music-downloader](https://github.com/AMDL-Web/apple-music-downloader)). |
 | [apple-music-downloader](https://github.com/AMDL-Web/apple-music-downloader) | as that project states | How lossless songs are asked of a [wrapper](https://github.com/WorldObservationLog/wrapper) follows it. |
-| [MyGo](https://github.com/egoist/mygo)'s package `audio` | MIT | `internal/audio` is a copy of it, changed so that its output follows the music's own sample rate. |
+| [MyGo](https://github.com/egoist/mygo)'s package `audio` | MIT | `github.com/AMDL-Web/amcore-go/player/audio` is a copy of it, changed so that its output follows the music's own sample rate. |
 
 ## Go modules built into the app
 
 | Module | License |
 | --- | --- |
-| [github.com/AMDL-Web/amcore-go](https://github.com/AMDL-Web/amcore-go), [github.com/AMDL-Web/amcore-go/motionvideo](https://github.com/AMDL-Web/amcore-go/tree/main/motionvideo) | AGPL-3.0 |
+| [github.com/AMDL-Web/amcore-go](https://github.com/AMDL-Web/amcore-go), [github.com/AMDL-Web/amcore-go/motionvideo](https://github.com/AMDL-Web/amcore-go/tree/main/motionvideo), [github.com/AMDL-Web/amcore-go/player](https://github.com/AMDL-Web/amcore-go/tree/main/player) | AGPL-3.0 |
 | [github.com/egoist/mygo](https://github.com/egoist/mygo) | MIT |
 | [github.com/Eyevinn/mp4ff](https://github.com/Eyevinn/mp4ff) | MIT |
 | [github.com/ebitengine/purego](https://github.com/ebitengine/purego) | Apache-2.0 |

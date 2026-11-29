@@ -14,7 +14,7 @@ import (
 	"github.com/Eyevinn/mp4ff/mp4"
 	mygomp4 "github.com/egoist/mygo/audio/mp4"
 
-	_ "ringo/internal/heaac"
+	_ "github.com/AMDL-Web/amcore-go/player/heaac"
 	"ringo/internal/music"
 )
 

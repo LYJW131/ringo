@@ -2,13 +2,13 @@ package player
 
 import (
 	"errors"
-	"math"
 	"math/rand/v2"
 	"slices"
 	"time"
 
+	engine "github.com/AMDL-Web/amcore-go/player"
+	"github.com/AMDL-Web/amcore-go/player/audio"
 	"github.com/egoist/mygo"
-	"ringo/internal/audio"
 
 	"ringo/internal/i18n"
 	"ringo/internal/lyrics"
@@ -604,7 +604,7 @@ func (p *Player) Playing() bool { return p.playing }
 // Loading reports whether the current track is on its way: loading, or
 // waiting for the next of its bytes, after a seek past what has come in.
 func (p *Player) Loading() bool {
-	return p.loading || p.awaiting || p.watch != nil && p.watch.starved()
+	return p.loading || p.awaiting || p.watch != nil && p.watch.Starved()
 }
 
 // Ready reports whether the current track has loaded, to play.
@@ -628,7 +628,7 @@ func (p *Player) Downloaded() (float64, bool) {
 	if p.stream == nil {
 		return 0, false
 	}
-	dl, _ := p.stream.source()
+	dl, _ := p.stream.Source()
 	return dl.Progress(), true
 }
 
@@ -705,11 +705,11 @@ func (p *Player) TogglePlay() {
 		// be heard only after what the output holds ahead, and the fade
 		// after that.
 		if p.atOnce = !p.seeking && pauseAtOnce(out); p.atOnce {
-			p.fade.attach(out, 0)
+			p.fade.Attach(out, 0)
 			p.sync()
 			return
 		}
-		p.fade.fade(0, fadeOut, func() {
+		p.fade.Fade(0, fadeOut, func() {
 			p.post(func() {
 				if p.out == out && !p.playing {
 					out.Pause()
@@ -737,7 +737,7 @@ func (p *Player) TogglePlay() {
 	if p.atOnce {
 		p.atOnce, in = false, fadeInAtOnce
 	}
-	p.fade.fade(1, in, nil)
+	p.fade.Fade(1, in, nil)
 	p.sync()
 }
 
@@ -779,7 +779,7 @@ func (p *Player) Seek(t time.Duration) {
 			}
 			p.seeking = false
 			out.Seek(t)
-			if p.playing || !p.fade.silent() {
+			if p.playing || !p.fade.Silent() {
 				out.Play()
 			}
 			p.sync()
@@ -800,7 +800,7 @@ func (p *Player) applyGain() {
 	if p.Normalize != nil && p.Normalize() {
 		g *= p.gain
 	}
-	p.fade.setGain(g)
+	p.fade.SetGain(g)
 }
 
 // albumLoudness reports whether track t, of the stream st, plays at its
@@ -813,31 +813,6 @@ func (p *Player) applyGain() {
 // doesn't know plays each song at its own too.
 func albumLoudness(t music.Track, shuffle bool, st *music.Stream) bool {
 	return t.Origin.Kind == music.FromAlbum && !shuffle && st != nil && (st.AlbumGain != 0 || st.AlbumPeak != 0)
-}
-
-// normGain is the gain that brings a track as loud as others, as its source
-// measured it (music.Stream.Gain), or its album as loud as others
-// (music.Stream.AlbumGain), but never so loud that its peaks would clip.
-func normGain(st *music.Stream, album bool) float64 {
-	if st == nil {
-		return 1
-	}
-	gain, peak := st.Gain, st.Peak
-	// The album's peak with its gain, so that every song of it is held
-	// back alike: each song's own would undo the album's balance.
-	if album {
-		gain, peak = st.AlbumGain, st.AlbumPeak
-	}
-	if gain == 0 && peak == 0 {
-		return 1
-	}
-	g := math.Pow(10, gain/20)
-	// The peak holds back a lift only: a true peak past full scale, as a
-	// loud master's can be, doesn't turn a track down below its gain.
-	if peak > 0 {
-		g = min(g, max(1, 1/peak))
-	}
-	return g
 }
 
 func (p *Player) Position() time.Duration {
@@ -865,9 +840,9 @@ func (p *Player) Levels() ([Bands]float32, bool) {
 	if p.stream == nil || p.out == nil || !p.playing {
 		return [Bands]float32{}, false
 	}
-	_, spec := p.stream.source()
+	_, spec := p.stream.Source()
 	frame := int64(p.Position().Seconds() * float64(p.stream.SampleRate()))
-	return spec.at(frame)
+	return spec.At(frame)
 }
 
 func (p *Player) stop() {
@@ -879,7 +854,7 @@ func (p *Player) stop() {
 	}
 	p.out, p.stream, p.watch, p.info = nil, nil, nil, nil
 	p.seeking, p.atOnce = false, false
-	p.fade.attach(nil, 1)
+	p.fade.Attach(nil, 1)
 }
 
 // Which way a load goes past a track that can't play: on to the next, back to
@@ -1027,14 +1002,14 @@ func (p *Player) loadSkipping(at, skipped, dir int, play bool, from time.Duratio
 			// switched meanwhile changes the next song's, not this one's
 			// volume.
 			p.gain = normGain(info, albumLoudness(t, p.shuffle, info))
-			p.watch = &watched{stream: s, now: p.now, ended: func() { p.post(func() {}) }}
+			p.watch = watchStream(s, p.now, func() { p.post(func() {}) })
 			p.out = audio.NewPlayer(p.watch)
 			// From its middle, as a session picked up again, it fades in.
 			level := 1.0
 			if p.pending > 0 {
 				level = 0
 			}
-			p.fade.attach(p.out, level)
+			p.fade.Attach(p.out, level)
 			p.applyGain()
 			p.out.OnEnd(func() {
 				p.post(func() {
@@ -1050,7 +1025,7 @@ func (p *Player) loadSkipping(at, skipped, dir int, play bool, from time.Duratio
 			}
 			if p.playing {
 				p.out.Play()
-				p.fade.fade(1, fadeIn, nil)
+				p.fade.Fade(1, fadeIn, nil)
 				p.started(music.Started, from)
 			}
 			p.sync()
@@ -1163,7 +1138,9 @@ func (p *Player) open(src music.Source, t music.Track, quality string, pre *ahea
 		}
 	}
 	if !ok {
-		dl, info, ok = p.Cache.lookup(t.ID, quality)
+		var kept *engine.StreamInfo
+		dl, kept, ok = p.Cache.Lookup(t.ID, quality)
+		info = musicInfo(kept)
 	}
 	if !ok {
 		var err error
@@ -1174,7 +1151,7 @@ func (p *Player) open(src music.Source, t music.Track, quality string, pre *ahea
 		if info == nil {
 			return nil, nil, music.ErrUnavailable
 		}
-		dl = p.Cache.download(t.ID, quality, info)
+		dl = p.Cache.Download(t.ID, quality, engineInfo(info))
 	}
 	s, err := openMP4Stream(dl)
 	if err != nil {

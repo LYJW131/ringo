@@ -22,6 +22,7 @@ require (
 )
 
 require (
+	github.com/AMDL-Web/amcore-go/player v0.1.0
 	github.com/cenkalti/backoff/v5 v5.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
