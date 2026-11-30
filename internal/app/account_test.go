@@ -188,8 +188,9 @@ func TestSwitchFromAccountMenu(t *testing.T) {
 	}
 }
 
-// An account the wrapper lends has no Sign Out, in the menu or the
-// settings; one signed in to here has.
+// An account the wrapper lends has no Sign Out in the sidebar menu; one signed
+// in to here has. The top account card in Settings is display-only and never
+// shows a Sign Out button.
 func TestWrapperAccountHasNoSignOut(t *testing.T) {
 	for current, want := range map[string]bool{"wrapper:a": false, "own:1": true} {
 		a := newTestApp()
@@ -204,8 +205,8 @@ func TestWrapperAccountHasNoSignOut(t *testing.T) {
 		a.settingsPage = "account"
 		settings := ui.NewTester(a.settingsView, 780, 900)
 		settled(settings)
-		if _, ok := settings.Find("Sign Out"); ok != want {
-			t.Errorf("%s: Sign Out in the settings %v", current, ok)
+		if _, ok := settings.Find("Sign Out"); ok {
+			t.Errorf("%s: top account card in settings should not show Sign Out", current)
 		}
 	}
 }
@@ -492,6 +493,10 @@ func TestSignInAndOut(t *testing.T) {
 	if !a.signIn.open {
 		t.Fatal("onboarding didn't open")
 	}
+	if err := tt.Click("Web"); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
 	if err := tt.Click("Sign In on Apple's Page"); err != nil {
 		t.Fatal(err)
 	}
@@ -542,7 +547,7 @@ func TestSignInFromSettingsAsksThere(t *testing.T) {
 	if a.settingsPage != "add-account" {
 		t.Fatalf("settingsPage = %q, want add-account", a.settingsPage)
 	}
-	if _, ok := settings.Find("Sign In on Apple's Page"); !ok {
+	if _, ok := settings.Find("Apple ID"); !ok || !settings.HasText("Sign In") {
 		t.Errorf("settings didn't show Add Account form: %q", settings.Texts())
 	}
 	if a.signIn.open {
@@ -754,6 +759,10 @@ func TestSignInFailingAtOnceStaysPut(t *testing.T) {
 	}
 	tt := ui.NewTester(a.view, 900, 700)
 	a.promptSignIn()
+	settled(tt)
+	if err := tt.Click(T("Web")); err != nil {
+		t.Fatal(err)
+	}
 	settled(tt)
 	if err := tt.Click(T("Sign In on Apple's Page")); err != nil {
 		t.Fatal(err)
@@ -1034,4 +1043,55 @@ func TestBuiltinSignInEnterSubmits(t *testing.T) {
 		t.Fatalf("expected verification code 123456, got %+v", second)
 	}
 	until(t, ch, func() bool { return a.account != nil })
+}
+
+// Settings -> Account shows an Active badge on the current account, Switch
+// buttons on inactive accounts, and no Sign Out button on the top card.
+func TestAccountListButtonsAndFrames(t *testing.T) {
+	a := newTestApp()
+	withAccounts(a, "own:1")
+	used := make(chan string, 1)
+	fake(a).useAccount = func(id string) (*music.Account, error) {
+		used <- id
+		return &music.Account{ID: id, Name: "Sam"}, nil
+	}
+	a.settingsPage = "account"
+	tt := ui.NewTester(a.settingsView, 780, 620)
+	tt.SetDark(true)
+	settled(tt)
+
+	if _, ok := tt.Find("Sign Out"); ok {
+		t.Fatal("top account card should not display Sign Out")
+	}
+	if !tt.HasText("Active") {
+		t.Fatalf("missing Active badge: %q", tt.Texts())
+	}
+	if !tt.HasText("Switch") {
+		t.Fatalf("missing Switch button: %q", tt.Texts())
+	}
+
+	if dir := os.Getenv("MM_FRAMES"); dir != "" {
+		i18n.SetLanguage(i18n.Chinese)
+		t.Cleanup(func() { i18n.SetLanguage(i18n.English) })
+		settled(tt)
+		saveFrame(t, dir, "account-settings-zh-dark.png", tt.Image())
+
+		a.settingsPage = "playback"
+		a.settings.Quality = "efficient"
+		pb := ui.NewTester(a.settingsView, 780, 560)
+		pb.SetDark(true)
+		settled(pb)
+		saveFrame(t, dir, "quality-settings-zh-dark.png", pb.Image())
+
+		i18n.SetLanguage(i18n.English)
+		a.settingsPage = "account"
+		settled(tt)
+	}
+
+	if err := tt.Click("Switch"); err != nil {
+		t.Fatalf("click Switch: %v", err)
+	}
+	if got := wait(t, used, "Switch click"); got == "own:1" || got == "" {
+		t.Fatalf("unexpected switched account %q", got)
+	}
 }

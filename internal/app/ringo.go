@@ -75,7 +75,7 @@ func accountMethodName(method string) string {
 // and whether it can play lossless. Choosing it switches to it; its menu
 // edits or removes it.
 func (a *app) choiceRow(c *ui.Context, p palette, ch music.AccountChoice) {
-	ui.Row(c.Key("choice:" + ch.ID)).AlignItems(ui.Center).PaddingEnd(12).Children(func() {
+	ui.Row(c.Key("choice:" + ch.ID)).AlignItems(ui.Center).Gap(8).PaddingEnd(12).Children(func() {
 		b := ui.ButtonBase(c.Key("use")).Grow(1).MinWidth(0).MinHeight(56).Padding(10, 8, 10, 16).Gap(12).
 			AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(ch.Name)
 		b.Children(func() {
@@ -95,15 +95,23 @@ func (a *app) choiceRow(c *ui.Context, p palette, ch music.AccountChoice) {
 					}
 				})
 			})
-			switch {
-			case a.library.switching == ch.ID:
-				ui.Text(c, T("Switching…")).FontSize(12).TextColor(p.muted).Shrink(0)
-			case ch.Current:
-				ui.Icon(c, iconCheck).Size(15, 15).TextColor(p.accent).Shrink(0)
-			}
 		})
 		if b.Clicked() && !ch.Current {
 			a.useAccount(ch.ID)
+		}
+		switch {
+		case a.library.switching == ch.ID:
+			ui.Button(c.Key("switch"), T("Switching…")).Disabled(true).Shrink(0)
+		case ch.Current:
+			ui.Row(c.Key("active")).Padding(5, 10).Gap(5).Radius(6).AlignItems(ui.Center).
+				Background(p.accent.Alpha(0.12)).Border(1, p.accent.Alpha(0.32)).Shrink(0).Children(func() {
+				ui.Icon(c, iconCheck).Size(12, 12).TextColor(p.accent)
+				ui.Text(c, T("Active")).FontSize(12).FontWeight(600).TextColor(p.accent).SingleLine()
+			})
+		default:
+			if ui.Button(c.Key("switch"), T("Switch")).Shrink(0).Clicked() {
+				a.useAccount(ch.ID)
+			}
 		}
 		m := ui.ButtonBase(c.Key("more")).Size(28, 28).Shrink(0).Radius(14).Center().FocusRing(false).Label(T("More")).TextColor(p.muted)
 		if m.Hovered() {
@@ -111,6 +119,11 @@ func (a *app) choiceRow(c *ui.Context, p palette, ch music.AccountChoice) {
 		}
 		m.Children(func() { ui.Icon(c, iconMore).Size(14, 14) })
 		m.Menu(func(menu *ui.Menu) {
+			if ch.Current && !ch.Shared {
+				if menu.Item(T("Sign Out")).Chosen() {
+					a.signOut()
+				}
+			}
 			if menu.Item(T("Edit Account")).Chosen() {
 				a.openEditAccount(ch)
 			}
@@ -170,12 +183,7 @@ func (a *app) accountCard(c *ui.Context, p palette) {
 			ui.Text(c, name).FontSize(14).FontWeight(600)
 			ui.Text(c, status).FontSize(12).TextColor(p.muted).LineHeight(1.4)
 		})
-		switch {
-		case acc != nil && !acc.Shared:
-			if ui.Button(c.Key("sign-out"), T("Sign Out")).Shrink(0).Clicked() {
-				a.signOut()
-			}
-		case acc == nil:
+		if acc == nil {
 			if ui.PrimaryButton(c.Key("sign-in"), T("Sign In")).Shrink(0).Clicked() {
 				a.promptSignInInSettings()
 			}

@@ -111,7 +111,7 @@ func (a *app) afterAccount() {
 // same three-way sign-in form as Settings -> Add Account.
 func (a *app) openOnboarding() {
 	if a.adding.method == "" || a.adding.editing != "" {
-		a.adding = addingAccount{method: music.SignInMethodWeb}
+		a.adding = addingAccount{method: music.SignInMethodBuiltin}
 	}
 	a.signIn = signInDialog{open: true, lib: a.library, gen: a.signIn.gen + 1}
 }

@@ -500,7 +500,7 @@ func (a *app) settingsPages(c *ui.Context, p palette) []settingsPage {
 			noWrapper = !src.HasWrapper()
 		}
 		if s.level() != "high" && noWrapper {
-			desc += "\n" + T("High Efficiency, Lossless and Hi-Res Lossless need a wrapper. Choose a wrapper sign-in source below, or songs play in High Quality.")
+			desc += "\n" + T("High Efficiency, Lossless and Hi-Res Lossless require signing in with Apple ID or a Remote Wrapper in Account settings, or songs play in High Quality.")
 		}
 		row(T("Streaming"), desc, func() {
 			labels := make([]string, len(qualityLevels))
@@ -526,7 +526,7 @@ func (a *app) settingsPages(c *ui.Context, p palette) []settingsPage {
 		if s.atmos() != music.AtmosOff {
 			atmosDesc = Tf("%s These versions are AAC, 256 kbps, so those songs no longer play lossless.", atmosDesc)
 			if noWrapper {
-				atmosDesc += "\n" + T("Dolby Atmos needs a wrapper. Choose a wrapper sign-in source below, or songs play as Streaming is set.")
+				atmosDesc += "\n" + T("Dolby Atmos requires signing in with Apple ID or a Remote Wrapper in Account settings, or songs play as Streaming is set.")
 			}
 		}
 		row(T("Dolby Atmos"), atmosDesc, func() {
