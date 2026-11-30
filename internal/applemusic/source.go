@@ -292,6 +292,17 @@ func (s *Source) RemoveAccount(id string) error {
 	return s.removeAccount(id)
 }
 
+func (s *Source) ProbeRemoteWrapper(wrapperURL, wrapperKey string) (*music.RemoteWrapperInfo, error) {
+	defer s.asked(false)()
+	return s.probeRemoteWrapper(wrapperURL, wrapperKey)
+}
+
+func (s *Source) SignInRemoteWeb(wrapperURL, wrapperKey string) (*music.Account, error) {
+	defer s.asked(true)()
+	s.stopWarming()
+	return s.signInRemoteWeb(wrapperURL, wrapperKey)
+}
+
 func (s *Source) Account() (*music.Account, error) {
 	defer s.asked(true)()
 	return s.account()

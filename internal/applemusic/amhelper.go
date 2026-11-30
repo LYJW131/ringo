@@ -239,6 +239,16 @@ func localizeWrapperMessage(msg string) string {
 		return i18n.T("The sign-in session expired. Try again.")
 	case strings.Contains(msg, "no pending login for this account"):
 		return i18n.T("The verification session expired. Click Sign In to start again.")
+	case msg == "can't reach the wrapper; check the wrapper address and key":
+		return i18n.T("Couldn't reach the wrapper. Check the address and key.")
+	case msg == "wrapper rejected the key":
+		return i18n.T("The wrapper rejected the key.")
+	case msg == "enter the wrapper address":
+		return i18n.T("Enter the wrapper address")
+	case msg == "wrapper address must start with http:// or https://":
+		return i18n.T("The wrapper address has to start with http:// or https://")
+	case msg == "invalid wrapper address":
+		return i18n.T("That wrapper address isn't valid.")
 	}
 	return msg
 }

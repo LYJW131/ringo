@@ -276,6 +276,29 @@ type Switcher interface {
 	RemoveAccount(id string) error
 }
 
+// RemoteWrapperAccount is one account reported by a remote wrapper's /status.
+type RemoteWrapperAccount struct {
+	ID     string `json:"id"`
+	Name   string `json:"name,omitempty"`
+	Region string `json:"region,omitempty"`
+	Ready  bool   `json:"ready"`
+}
+
+// RemoteWrapperInfo describes a remote wrapper after connecting to it.
+type RemoteWrapperInfo struct {
+	URL             string                 `json:"url"`
+	StatusSupported bool                   `json:"statusSupported"`
+	Accounts        []RemoteWrapperAccount `json:"accounts,omitempty"`
+}
+
+// RemoteWrapperConnector is an optional interface for sources that can inspect
+// a remote wrapper for its available accounts and sign in via Apple's web page
+// using that wrapper solely for decryption.
+type RemoteWrapperConnector interface {
+	ProbeRemoteWrapper(wrapperURL, wrapperKey string) (*RemoteWrapperInfo, error)
+	SignInRemoteWeb(wrapperURL, wrapperKey string) (*Account, error)
+}
+
 // AccountChoice is an account a Switcher can switch to.
 type AccountChoice struct {
 	ID       string `json:"id"`

@@ -715,9 +715,9 @@ func (s *Source) leave() error {
 	return s.removeAccount(a.choiceID())
 }
 
-func (s *Source) signIn() (*music.Account, error) {
+func (s *Source) webSignInToken() (string, error) {
 	if s.webSignIn == nil {
-		return nil, fail("unsupported", i18n.T("This computer can't show the page to sign in on"))
+		return "", fail("unsupported", i18n.T("This computer can't show the page to sign in on"))
 	}
 	cookie, err := s.webSignIn(WebSignIn{
 		Name:      "Apple Music",
@@ -727,13 +727,64 @@ func (s *Source) signIn() (*music.Account, error) {
 		UserAgent: userAgent,
 	})
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	token := cookieValue(cookie, "media-user-token")
 	if token == "" {
-		return nil, errors.New(i18n.T("Apple Music didn't sign you in"))
+		return "", errors.New(i18n.T("Apple Music didn't sign you in"))
+	}
+	return token, nil
+}
+
+func (s *Source) signIn() (*music.Account, error) {
+	token, err := s.webSignInToken()
+	if err != nil {
+		return nil, err
 	}
 	return s.addAccount(SignInMethodWeb, music.AccountFields{Token: token})
+}
+
+func (s *Source) signInRemoteWeb(wrapperURL, wrapperKey string) (*music.Account, error) {
+	if err := checkWrapperFields(wrapperURL); err != nil {
+		return nil, err
+	}
+	token, err := s.webSignInToken()
+	if err != nil {
+		return nil, err
+	}
+	return s.addAccount(SignInMethodRemoteToken, music.AccountFields{
+		Token:      token,
+		WrapperURL: wrapperURL,
+		WrapperKey: wrapperKey,
+	})
+}
+
+func (s *Source) probeRemoteWrapper(wrapperURL, wrapperKey string) (*music.RemoteWrapperInfo, error) {
+	if err := checkWrapperFields(wrapperURL); err != nil {
+		return nil, err
+	}
+	h, err := s.wrapperHost()
+	if err != nil {
+		return nil, err
+	}
+	probe, err := h.ProbeRemote(s.ctx, wrapperURL, wrapperKey)
+	if err != nil {
+		return nil, wrapperHostError(err)
+	}
+	accts := make([]music.RemoteWrapperAccount, 0, len(probe.Accounts))
+	for _, a := range probe.Accounts {
+		accts = append(accts, music.RemoteWrapperAccount{
+			ID:     a.ID,
+			Name:   a.Name,
+			Region: strings.ToLower(a.Region),
+			Ready:  a.Ready,
+		})
+	}
+	return &music.RemoteWrapperInfo{
+		URL:             probe.URL,
+		StatusSupported: probe.StatusSupported,
+		Accounts:        accts,
+	}, nil
 }
 
 // accounts lists the accounts signed in to here, in the order they were added.

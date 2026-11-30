@@ -409,6 +409,30 @@ func TestAccountsFrames(t *testing.T) {
 			a.adding = addingAccount{method: music.SignInMethodRemote, wrapper: "https://wrapper.example"}
 			a.settingsPage = "add-account"
 		})
+		settingsShot("accounts-add-remote-step2-accounts-zh-dark.png", 780, 640, true, func(a *app) {
+			a.adding = addingAccount{
+				method:          music.SignInMethodRemote,
+				wrapper:         "https://wrapper.example",
+				remoteConnected: true,
+				remoteURL:       "https://wrapper.example",
+				remoteAccounts: []music.RemoteWrapperAccount{
+					{ID: "inst-1", Name: "alice@icloud.com", Region: "cn", Ready: true},
+					{ID: "inst-2", Name: "bob@icloud.com", Region: "jp", Ready: true},
+				},
+				remoteSelected: map[int]bool{0: true, 1: true},
+			}
+			a.settingsPage = "add-account"
+		})
+		settingsShot("accounts-add-remote-step2-decrypt-zh-dark.png", 780, 640, true, func(a *app) {
+			a.adding = addingAccount{
+				method:          music.SignInMethodRemote,
+				wrapper:         "https://decrypt-only.example",
+				remoteConnected: true,
+				remoteURL:       "https://decrypt-only.example",
+				showToken:       true,
+			}
+			a.settingsPage = "add-account"
+		})
 		for _, dark := range []bool{false, true} {
 			a := newTestApp()
 			a.openOnboarding()
@@ -552,8 +576,10 @@ func TestSignInFromSettingsTargetsSettingsWindow(t *testing.T) {
 }
 
 // Add Account switches cleanly between Web (with collapsible manual token),
-// Built-in Wrapper, and Remote Wrapper (where an optional token switches the
-// submission from remote to remote-token).
+// Built-in Wrapper, and the two-step Remote Wrapper flow:
+//  1. Connect -> lists ready accounts from the wrapper for multi-select batch add.
+//  2. Connect to a wrapper without accounts -> offers Apple Web sign-in and
+//     Media User Token (decrypt-only) sign-in.
 func TestAddAccountTabsAndRemoteOptionalToken(t *testing.T) {
 	a := newTestApp()
 	ch := posts(a)
@@ -562,11 +588,23 @@ func TestAddAccountTabsAndRemoteOptionalToken(t *testing.T) {
 		method string
 		fields music.AccountFields
 	}
-	got := make(chan req, 2)
+	got := make(chan req, 4)
 	fake(a).addAccount = func(method string, fields music.AccountFields) (*music.Account, error) {
 		got <- req{method: method, fields: fields}
-		return &music.Account{ID: "own:9", Name: "New"}, nil
+		return &music.Account{ID: "own:9", Name: fields.Selector}, nil
 	}
+	fake(a).probeRemoteWrapper = func(wrapperURL, wrapperKey string) (*music.RemoteWrapperInfo, error) {
+		return &music.RemoteWrapperInfo{
+			URL:             wrapperURL,
+			StatusSupported: true,
+			Accounts: []music.RemoteWrapperAccount{
+				{ID: "inst-1", Name: "alice@example.com", Region: "cn", Ready: true},
+				{ID: "inst-2", Name: "bob@example.com", Region: "jp", Ready: true},
+				{ID: "inst-3", Name: "offline@example.com", Region: "us", Ready: false},
+			},
+		}, nil
+	}
+
 	a.openAddAccount()
 	tt := ui.NewTester(a.settingsView, 780, 640)
 	settled(tt)
@@ -587,28 +625,88 @@ func TestAddAccountTabsAndRemoteOptionalToken(t *testing.T) {
 	if a.adding.method != music.SignInMethodRemote {
 		t.Fatalf("method = %q, want remote", a.adding.method)
 	}
+
+	// Step 1: enter address and connect.
 	a.adding.wrapper = "https://wrapper.example"
 	settled(tt)
-	if err := tt.Click("Add Account"); err != nil {
+	if err := tt.Click("Connect"); err != nil {
 		t.Fatal(err)
 	}
-	r1 := wait(t, got, "remote add")
-	if r1.method != music.SignInMethodRemote {
-		t.Fatalf("remote without token submitted %q", r1.method)
+	until(t, ch, func() bool { return a.adding.remoteConnected })
+	settled(tt)
+
+	// Step 2 (with accounts): both ready accounts shown and pre-selected; unready omitted.
+	if _, ok := tt.Find("alice@example.com"); !ok {
+		t.Fatalf("alice@example.com missing: %q", tt.Texts())
+	}
+	if _, ok := tt.Find("bob@example.com"); !ok {
+		t.Fatalf("bob@example.com missing: %q", tt.Texts())
+	}
+	if _, ok := tt.Find("offline@example.com"); ok {
+		t.Fatalf("unready account shouldn't be offered: %q", tt.Texts())
+	}
+	if err := tt.Click("Add 2 Accounts"); err != nil {
+		t.Fatal(err)
+	}
+	// Added in reverse order so the first selected (inst-1) ends up active.
+	r1 := wait(t, got, "remote add #1")
+	r2 := wait(t, got, "remote add #2")
+	if r1.method != music.SignInMethodRemote || r1.fields.Selector != "inst-2" {
+		t.Fatalf("first add = %+v, want inst-2", r1)
+	}
+	if r2.method != music.SignInMethodRemote || r2.fields.Selector != "inst-1" {
+		t.Fatalf("second add = %+v, want inst-1", r2)
 	}
 	until(t, ch, func() bool { return a.settingsPage == "account" })
 
+	// Step 2 (decrypt-only / no ready accounts): offers Web sign-in and MUT.
+	remoteWebCalled := make(chan string, 1)
+	fake(a).probeRemoteWrapper = func(wrapperURL, wrapperKey string) (*music.RemoteWrapperInfo, error) {
+		return &music.RemoteWrapperInfo{URL: wrapperURL, StatusSupported: false}, nil
+	}
+	fake(a).signInRemoteWeb = func(wrapperURL, wrapperKey string) (*music.Account, error) {
+		remoteWebCalled <- wrapperURL
+		return &music.Account{ID: "own:10", Name: "WebRemote"}, nil
+	}
+
 	a.openAddAccount()
 	a.adding.method = music.SignInMethodRemote
-	a.adding.wrapper = "https://wrapper.example"
+	a.adding.wrapper = "https://decrypt-only.example"
+	settled(tt)
+	if err := tt.Click("Connect"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, ch, func() bool { return a.adding.remoteConnected })
+	settled(tt)
+	if err := tt.Click("Use a Media User Token"); err != nil {
+		t.Fatal(err)
+	}
 	a.adding.token = "manual-token"
 	settled(tt)
 	if err := tt.Click("Add Account"); err != nil {
 		t.Fatal(err)
 	}
-	r2 := wait(t, got, "remote-token add")
-	if r2.method != music.SignInMethodRemoteToken {
-		t.Fatalf("remote with token submitted %q", r2.method)
+	r3 := wait(t, got, "remote-token add")
+	if r3.method != music.SignInMethodRemoteToken || r3.fields.WrapperURL != "https://decrypt-only.example" || r3.fields.Token != "manual-token" {
+		t.Fatalf("remote-token add = %+v", r3)
+	}
+	until(t, ch, func() bool { return a.settingsPage == "account" })
+
+	// Same decrypt-only wrapper using Apple's web sign-in page.
+	a.openAddAccount()
+	a.adding.method = music.SignInMethodRemote
+	a.adding.wrapper = "https://decrypt-only.example"
+	settled(tt)
+	if err := tt.Click("Connect"); err != nil {
+		t.Fatal(err)
+	}
+	until(t, ch, func() bool { return a.adding.remoteConnected })
+	settled(tt)
+	if err := tt.Click("Sign In on Apple's Page"); err != nil {
+		t.Fatal(err)
+	}
+	if u := wait(t, remoteWebCalled, "remote web sign-in"); u != "https://decrypt-only.example" {
+		t.Fatalf("remote web wrapper = %q", u)
 	}
 	until(t, ch, func() bool { return a.settingsPage == "account" })
 }
