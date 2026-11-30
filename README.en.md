@@ -21,10 +21,10 @@ Written in Go, its windows drawn by [MyGo](https://github.com/egoist/mygo)'s nat
 
 - **Home, New and Radio** as Apple Music lays them out: heroes, shelves of covers, songs in columns, what's on the air, each section with its See All.
 - **Search** opens on Apple Music's categories, and lists top results, artists, albums, songs, playlists, stations and videos on one page.
-- **The library** by Recently Added (headed by when things were added), Artists, Albums, Songs, Made for You and All Playlists. Albums and Songs sort by title or by when they were added, keep to favorites, and can be searched; what comes next is fetched ahead, so scrolling doesn't wait. Songs you uploaded to your library play too.
+- **The library & Pinned items**: Recently Added (headed by when things were added), Artists, Albums, Songs, Made for You, All Playlists, and sidebar **Pinned** items (pin, unpin, and reorder by dragging). Albums and Songs sort by title or by when they were added, keep to favorites, and can be searched; what comes next is fetched ahead, so scrolling doesn't wait. Songs you uploaded to your library play too.
 - **Albums, artists and playlists** with the editors' notes, a background in the cover's colors, badges for how an album sounds at its best, the songs most played, and what else to hear. An album names its record label and opens its page, and one the library has only some of offers Show Complete Album. An artist's page is headed, and lists its Top Songs, as Music on the Mac does.
 - **Animated Art**: where Apple Music has a cover moving, it plays without sound, over and over, at the head of an album's or a playlist's page, across the top of an artist's, and on Home's tall cards. It can be turned off in the settings, and stays still while the system asks for less motion.
-- **Playback** of whole songs as 256 kbps AAC, and with a wrapper, lossless up to 24-bit/192 kHz ALAC, High Efficiency's 64 kbps HE-AAC, and Dolby Atmos songs as their version for headphones (binaural rendering) or for speakers (stereo downmix).
+- **Playback & quality**: built on [amcore-go](https://github.com/AMDL-Web/amcore-go) and [native-lite](https://github.com/AMDL-Web/native-lite). Web sign-in plays whole songs as 256 kbps AAC; with built-in **Apple ID** sign-in (native, no VM) or a remote wrapper, it plays lossless up to 24-bit/192 kHz ALAC, High Efficiency's 64 kbps HE-AAC, and Dolby Atmos songs as their version for headphones (binaural rendering) or for speakers (stereo downmix). The player bar shows the active audio quality, and macOS supports matching hardware sample rate.
 - **Sound Check** evens out how loud songs play, by the loudness Apple measured of each; an album played in order keeps the loudness of the album, and so how its songs stand to one another.
 - **Lyrics** that follow the song word by word: the line being sung is sharp and the others soften with distance, a new line comes as a wave down the lines, and light sweeps through each word. A duet's singers take the two sides, backing vocals follow smaller, and dots breathe through an interlude. Translations show where there are any, and lyrics without timing are there to read.
 - **Play Next and Play Last**, adding to the library and taking out of it, Favorite (a thing is added to the library before it's a favorite, as in Apple Music), adding to playlists, making and editing playlists, and AutoPlay.
@@ -37,11 +37,12 @@ Not there yet: playing music videos, Replay, social profiles, concerts.
 
 | | |
 | --- | --- |
-| ![Home](docs/screenshots/home.jpg) | ![New](docs/screenshots/new.jpg) |
-| ![An artist](docs/screenshots/artist.jpg) | ![An album](docs/screenshots/album.jpg) |
-| ![Lyrics](docs/screenshots/lyrics.jpg) | ![Search](docs/screenshots/search.jpg) |
+| ![Home (3:4 editorial cards, Pinned items & quality badge)](docs/screenshots/home.jpg) | ![New (hero banners & shelves)](docs/screenshots/new.jpg) |
+| ![Artist (full-bleed hero & Top Songs)](docs/screenshots/artist.jpg) | ![Album (cover-tinted backdrop, quality badge & notes)](docs/screenshots/album.jpg) |
+| ![Library (sort, favorites filter & search)](docs/screenshots/library.jpg) | ![Word-by-word lyrics & Now Playing](docs/screenshots/lyrics.jpg) |
+| ![Multi-account & built-in Apple ID lossless sign-in](docs/screenshots/accounts.jpg) | ![Search](docs/screenshots/search.jpg) |
 
-The screenshots are of the real window on Linux, signed in to an account of the Japanese storefront, with the app in Simplified Chinese.
+Screenshots of the real window on macOS (Simplified Chinese UI, personal account details redacted), highlighting the native Apple Music views unique to Ringo.
 
 ## Download
 
@@ -51,23 +52,21 @@ The macOS app isn't notarized, so the first launch has to be allowed in System S
 
 ## Signing in
 
-You can sign in to several accounts and switch between them with a click, in the account menu at the foot of the sidebar or in Settings › Account. Settings › Account › Add Account… offers five sign-in methods, and each account keeps its own:
+You can sign in to several accounts and switch between them with a click, in the account menu at the foot of the sidebar or in Settings › Account. The top card displays the active account, and Settings › Account › Add Account… offers three sign-in tabs (covering five account modes), with each account keeping its own:
 
-1. **Web sign-in**: sign in on Apple's own page. The page can't use a passkey or a security key, and the account plays AAC.
-2. **Manual token**: paste the value of the `media-user-token` cookie from [music.apple.com](https://music.apple.com). It plays AAC, and Apple rejecting it asks for a new one.
-3. **Remote wrapper**: give the wrapper's address, its key if it asks for one, and the exact account (Apple ID or instance ID; empty means its only or first ready account). The wrapper supplies and refreshes the token, and the account can play lossless.
-4. **Remote wrapper + token**: paste the token and give the wrapper's address and key. The token is the account; the wrapper only decrypts, and the account can play lossless.
-5. **Built-in wrapper**: sign in with Apple ID, password and the verification code in the app. The bundled wrapper holds the account, which can play lossless.
+1. **Apple ID (default, built-in local wrapper)**: sign in directly with Apple ID, password, and two-factor verification code inside the app. The bundled native [native-lite](https://github.com/AMDL-Web/native-lite) backend holds the account and plays lossless out of the box, with no VM or external setup required (currently macOS Apple silicon; native Windows and Linux x86_64 underway).
+2. **Web (web sign-in / manual token)**: sign in on Apple's own page (passkeys and security keys aren't supported), or paste the `media-user-token` cookie from [music.apple.com](https://music.apple.com). Plays 256 kbps AAC.
+3. **Remote Wrapper (remote account / remote wrapper + token)**: connect to a remote [wrapper-manager](https://github.com/AMDL-Web/wrapper/tree/amdl/manager) using its address, optional key, and exact account (Apple ID or instance ID; empty uses the only or first ready account) so it supplies and refreshes the token; or also paste your own `media-user-token` so the wrapper only decrypts. Both modes play lossless.
 
-Accounts of all five kinds stand side by side in the list, each with its profile picture and name as last seen, its region, its method, and whether it can play lossless. Their menu edits the fields of its method or removes it; an account a wrapper holds has no Sign Out, so switch to another account or remove it.
+All accounts stand side by side in the list with their profile picture and name, region, method badge (`Apple ID` / `Web Sign-In` / `Remote Wrapper`), lossless badge, and uniform **Active / Switch** buttons; each row's `...` menu edits fields, signs out, or removes the account.
 
 Signed out, you can browse the catalog, search and open pages. Playing, the library and recommendations need an account.
 
 ## Lossless, High Efficiency and Dolby Atmos
 
-Lossless, Hi-Res Lossless, High Efficiency and Dolby Atmos play through the current account's wrapper: its own remote [wrapper-manager](https://github.com/AMDL-Web/wrapper/tree/amdl/manager), or the built-in one. Switching accounts switches the wrapper amhelper decrypts through; an account without one plays AAC.
+Lossless, Hi-Res Lossless, High Efficiency and Dolby Atmos play through the current account's wrapper: either the built-in native wrapper (**Apple ID** sign-in) or a remote [wrapper-manager](https://github.com/AMDL-Web/wrapper/tree/amdl/manager). Switching accounts switches the wrapper used to decrypt; the built-in local wrapper starts on demand and shuts down after 5 idle minutes; an account without a wrapper plays AAC.
 
-1. Add the account as **Remote wrapper**, **Remote wrapper + token** or **Built-in wrapper** in Settings › Account.
+1. Add the account under **Apple ID** or **Remote Wrapper** in Settings › Account.
 2. Set Streaming to High Efficiency (HE-AAC, 64 kbps), Lossless (up to 24-bit/48 kHz) or Hi-Res Lossless (up to 24-bit/192 kHz) in Settings › Playback.
 3. Set Dolby Atmos to Headphones or Speakers: songs with a Dolby Atmos version then play as Apple's rendering of it for headphones (heard in space only through headphones, without head tracking), or as Dolby's mix of it down to stereo. Both are 256 kbps AAC, so those songs no longer play lossless. Ringo plays stereo only, and doesn't decode the 5.1 bed.
 
@@ -95,7 +94,7 @@ Every push to `main` and every pull request runs [Test](.github/workflows/test.y
 
 ## Ringo and the plugin
 
-Ringo's Apple Music code began as a MyGo Music plugin, [mygo-music-apple-music](https://github.com/LYJW131/mygo-music-apple-music). A plugin can only hand its host data through the plugin interface; Ringo is that code ported to Go and built into the app, so it can change the app itself, which is how the layouts, the covers that move, several accounts, the reporting of what plays and the levels of quality came to be. The plugin's README [compares the two](https://github.com/LYJW131/mygo-music-apple-music/blob/main/README.en.md#ringo) feature by feature, and says what a plugin can't do.
+Ringo's Apple Music code began as a MyGo Music plugin, [mygo-music-apple-music](https://github.com/LYJW131/mygo-music-apple-music). Today both share the same underlying playback, decryption, Sound Check, listening history, and local/remote wrapper stack via [amcore-go](https://github.com/AMDL-Web/amcore-go) and [native-lite](https://github.com/AMDL-Web/native-lite); the difference is mainly the UI layer and app-level integration. A plugin can only hand its host data through the plugin interface, while Ringo owns the app itself—bringing Apple Music layouts, animated covers, sidebar Pinned items, library sorting and filtering, one-click multi-account switching, quality badges in the player bar, and AutoPlay. See [the plugin's README](https://github.com/LYJW131/mygo-music-apple-music/blob/main/README.en.md#ringo) for the feature table and visual side-by-side comparison.
 
 ## Privacy
 
@@ -109,7 +108,7 @@ Ringo's Apple Music code began as a MyGo Music plugin, [mygo-music-apple-music](
 [AGPL-3.0](LICENSE). What Ringo is built on and ships with, and each one's license, is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 - The player and the base of the interface come from [MyGo Music](https://github.com/egoist/mygo-music) (AGPL-3.0); the UI framework is [MyGo](https://github.com/egoist/mygo).
-- The Apple Music code is a port of [mygo-music-apple-music](https://github.com/LYJW131/mygo-music-apple-music); its lossless part builds on [apple-music-downloader](https://github.com/AMDL-Web/apple-music-downloader), [wrapper](https://github.com/WorldObservationLog/wrapper) and [Temari](https://github.com/WorldObservationLog/Temari).
+- The Apple Music code is a port of [mygo-music-apple-music](https://github.com/LYJW131/mygo-music-apple-music); playback and lossless share [amcore-go](https://github.com/AMDL-Web/amcore-go) and [native-lite](https://github.com/AMDL-Web/native-lite), building on [apple-music-downloader](https://github.com/AMDL-Web/apple-music-downloader), [wrapper](https://github.com/WorldObservationLog/wrapper) and [Temari](https://github.com/WorldObservationLog/Temari).
 - Covers that move are decoded by [FFmpeg](https://ffmpeg.org)'s H.264 decoder (LGPL-2.1 or later), built as WebAssembly and run by [wazero](https://wazero.io) (Apache-2.0); `internal/video/wasm/build.sh` rebuilds it from sources at pinned versions.
 - High Efficiency's HE-AAC is decoded by FFmpeg's AAC decoder (LGPL-2.1 or later), built as WebAssembly and run by wazero too; `player/heaac/wasm/build.sh` in `github.com/AMDL-Web/amcore-go` rebuilds it from sources at pinned versions.
 - The brand is described in [brand/README.md](brand/README.md). Ringo's name and mark use none of Apple's trademarks; Apple Music is a trademark of Apple Inc.
