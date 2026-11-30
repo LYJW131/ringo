@@ -25,8 +25,8 @@ func TestClearNext(t *testing.T) {
 	if p.gen != gen || p.out != out || p.Current().ID != "b" || !p.Playing() {
 		t.Errorf("loaded again: gen %d to %d, same audio %v, on %s", gen, p.gen, p.out == out, p.Current().ID)
 	}
-	if next, ok := p.upNext(); ok || p.ahead != nil {
-		t.Errorf("up next is %+v, ahead %+v", next, p.ahead)
+	if next, ok := p.upNext(); ok || p.engine().AheadKey() != "" {
+		t.Errorf("up next is %+v, ahead %q", next, p.engine().AheadKey())
 	}
 	p.Next()
 	settle(t, ch, p)

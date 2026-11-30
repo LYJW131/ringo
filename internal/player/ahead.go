@@ -1,22 +1,27 @@
 package player
 
-import "ringo/internal/music"
+import (
+	"context"
+	"strings"
+
+	engine "github.com/AMDL-Web/amcore-go/player"
+
+	"ringo/internal/music"
+)
 
 // The next track's audio is asked for once the current one plays, and comes in
 // meanwhile, so that it starts at once when its turn comes: a source may take
-// seconds to give a stream, as one that works it out with programs does.
+// seconds to give a stream, as one that works it out with programs does. The
+// engine owns the download and the decoded stream; the queue owns when the
+// next track is.
 
-// ahead is a track's audio asked for before its turn.
-type ahead struct {
-	id, quality string
-	done        chan struct{} // closed once info, dl and err are in
-	info        *music.Stream
-	dl          *download
-	err         error
-}
+// aheadKey identifies one resolution of one track at one quality.
+func aheadKey(id, quality string) string { return id + "\x00" + quality }
 
-func (a *ahead) is(t music.Track, quality string) bool {
-	return a.id == t.ID && a.quality == quality
+// aheadID is the track of an ahead key, for the player's tests.
+func aheadID(key string) string {
+	id, _, _ := strings.Cut(key, "\x00")
+	return id
 }
 
 // upNext is the track that plays when the current one ends, if one does by
@@ -38,17 +43,19 @@ func (p *Player) upNext() (music.Track, bool) {
 	return p.queue[p.order[at]], true
 }
 
-// getAhead asks for the next track's audio at quality, unless it's kept
-// already. What was asked for before that
+// getAhead asks the engine for the next track's audio at quality, unless it's
+// kept already or the same one is on its way. What was asked for before that
 // isn't next any more is let go.
 func (p *Player) getAhead(quality string) {
 	t, ok := p.upNext()
-	if a := p.ahead; a != nil {
-		if ok && a.is(t, quality) {
-			return
-		}
-		p.dropAhead()
+	key := ""
+	if ok {
+		key = aheadKey(t.ID, quality)
 	}
+	if p.engine().AheadKey() == key {
+		return
+	}
+	p.engine().ClearAhead()
 	if !ok {
 		return
 	}
@@ -56,49 +63,19 @@ func (p *Player) getAhead(quality string) {
 	if src == nil || p.Cache.Has(t.ID, quality) {
 		return
 	}
-	a := &ahead{id: t.ID, quality: quality, done: make(chan struct{})}
-	p.ahead = a
-	go func() {
-		defer close(a.done)
+	p.engine().SetCache(p.Cache)
+	p.engine().Prefetch(context.Background(), key, func(ctx context.Context) (*engine.TrackHandle, error) {
 		info, err := src.Stream(t.ID, quality)
-		if err == nil && info == nil {
-			err = music.ErrUnavailable
-		}
 		if err != nil {
-			a.err = err
-			return
+			return nil, err
 		}
-		a.info = info
-		a.dl = p.Cache.Download(t.ID, quality, engineInfo(info))
-	}()
-}
-
-// takeAhead returns what was asked for ahead of t at quality, if it was, for
-// the caller to open or close.
-func (p *Player) takeAhead(t music.Track, quality string) *ahead {
-	a := p.ahead
-	if a == nil || !a.is(t, quality) {
-		return nil
-	}
-	p.ahead = nil
-	return a
+		if info == nil {
+			return nil, music.ErrUnavailable
+		}
+		return p.openResolved(ctx, t, quality, info)
+	})
 }
 
 // dropAhead lets go of what was asked for ahead, stopping it if it's still
 // coming in. What has all come in stays in the cache.
-func (p *Player) dropAhead() {
-	a := p.ahead
-	p.ahead = nil
-	if a == nil {
-		return
-	}
-	go a.close()
-}
-
-// close stops what was asked for ahead once it's in, if it's still coming in.
-func (a *ahead) close() {
-	<-a.done
-	if a.dl != nil {
-		a.dl.Close()
-	}
-}
+func (p *Player) dropAhead() { p.engine().ClearAhead() }

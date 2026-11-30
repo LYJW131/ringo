@@ -22,29 +22,6 @@ func TestPlayEmptyQueue(t *testing.T) {
 	}
 }
 
-// silence is a long song of nothing.
-type silence struct{}
-
-func (silence) SampleRate() int               { return 48000 }
-func (silence) Channels() int                 { return 2 }
-func (silence) Len() int64                    { return 48000 * 600 }
-func (silence) SetPosition(int64) error       { return nil }
-func (silence) Read(b []float32) (int, error) { clear(b); return len(b), nil }
-
-// posted collects what the player posts to the main thread, for the test
-// to run there.
-func posted() (chan func(), *Player) {
-	ch := make(chan func(), 16)
-	p := New(func(fn func()) { ch <- fn })
-	p.Cue([]music.Track{{ID: "1", Name: "one", Duration: 600000}})
-	out := audio.NewPlayer(silence{})
-	out.SetVolume(0)
-	out.Play()
-	p.Attach(out)
-	p.fade.Attach(out, 1)
-	return ch, p
-}
-
 func next(t *testing.T, ch chan func()) {
 	t.Helper()
 	select {
@@ -52,99 +29,6 @@ func next(t *testing.T, ch chan func()) {
 		fn()
 	case <-time.After(2 * time.Second):
 		t.Fatal("nothing posted")
-	}
-}
-
-// The tests pause as an output that can't stop at once does, whatever the
-// machine's can, but for the one of an output that can.
-func init() { pauseAtOnce = func(*audio.Player) bool { return false } }
-
-// Where the output stops at once, pausing asks it to and fades nothing out,
-// and playing again fades in for no longer than keeps it from a click:
-// before, a pause was heard after what the output held ahead and a fade,
-// and playing again after as much.
-func TestPausesAtOnceWhereTheOutputCan(t *testing.T) {
-	asked := 0
-	pauseAtOnce = func(out *audio.Player) bool {
-		asked++
-		out.Pause()
-		return true
-	}
-	defer func() { pauseAtOnce = func(*audio.Player) bool { return false } }()
-	ch, p := posted()
-	defer p.out.Close()
-	p.TogglePlay()
-	if asked != 1 || p.Playing() || p.out.Playing() || !p.fade.Silent() {
-		t.Fatalf("asked the output %d times; playing %v, the output %v, silent %v", asked, p.Playing(), p.out.Playing(), p.fade.Silent())
-	}
-	select {
-	case <-ch:
-		t.Error("something left to do once it faded out")
-	default:
-	}
-	p.TogglePlay()
-	if !p.Playing() || !p.out.Playing() {
-		t.Fatal("did not play again")
-	}
-}
-
-// Pausing fades out before the music stops; playing again fades it in.
-func TestPauseFades(t *testing.T) {
-	ch, p := posted()
-	defer p.out.Close()
-	p.TogglePlay()
-	if p.Playing() || !p.out.Playing() {
-		t.Fatal("paused at once, or not at all")
-	}
-	next(t, ch)
-	if p.out.Playing() {
-		t.Fatal("still playing after fading out")
-	}
-	if !p.fade.Silent() {
-		t.Error("faded out to something")
-	}
-	p.TogglePlay()
-	if !p.Playing() || !p.out.Playing() {
-		t.Fatal("did not play again")
-	}
-	time.Sleep(fadeIn + 50*time.Millisecond)
-}
-
-// A seek playing pauses, which fades out over a few milliseconds, and
-// plays again once there, its position the one asked for meanwhile.
-func TestSeekWithoutClick(t *testing.T) {
-	ch, p := posted()
-	defer p.out.Close()
-	p.Seek(90 * time.Second)
-	if p.out.Playing() {
-		t.Error("jumped while playing")
-	}
-	if p.Position() != 90*time.Second {
-		t.Errorf("position %v while seeking", p.Position())
-	}
-	next(t, ch)
-	if !p.out.Playing() || p.out.Position() < 90*time.Second {
-		t.Errorf("after the seek: playing %v at %v", p.out.Playing(), p.out.Position())
-	}
-}
-
-// Seeks one after the other, as the progress bar asks when let go, play
-// on from the last.
-func TestSeekTwicePlaysOn(t *testing.T) {
-	ch, p := posted()
-	defer p.out.Close()
-	p.Seek(90 * time.Second)
-	p.Seek(95 * time.Second)
-	next(t, ch)
-	for len(ch) > 0 {
-		next(t, ch)
-	}
-	time.Sleep(seekGap * 2)
-	for len(ch) > 0 {
-		next(t, ch)
-	}
-	if !p.out.Playing() || p.out.Position() < 95*time.Second {
-		t.Errorf("after two seeks: playing %v at %v", p.out.Playing(), p.out.Position())
 	}
 }
 

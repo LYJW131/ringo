@@ -71,14 +71,14 @@ func TestRemoveNextAhead(t *testing.T) {
 	p.PlayQueue(q, 0, music.Origin{})
 	settle(t, ch, p)
 	eventually(t, "b didn't come in ahead", func() bool { return src.count(src.fetched, "/b") == 1 })
-	if p.ahead == nil || p.ahead.id != "b" {
-		t.Fatalf("has %+v ahead", p.ahead)
+	if p.engine().AheadKey() == "" || aheadID(p.engine().AheadKey()) != "b" {
+		t.Fatalf("has %+q ahead", p.engine().AheadKey())
 	}
 	if !p.Remove(1) {
 		t.Fatal("didn't remove b")
 	}
-	if p.ahead == nil || p.ahead.id != "c" {
-		t.Fatalf("after removing b, has %+v ahead", p.ahead)
+	if p.engine().AheadKey() == "" || aheadID(p.engine().AheadKey()) != "c" {
+		t.Fatalf("after removing b, has %+q ahead", p.engine().AheadKey())
 	}
 	p.Next()
 	settle(t, ch, p)
@@ -100,8 +100,8 @@ func TestRemoveLastDropsAhead(t *testing.T) {
 	if !p.Remove(1) {
 		t.Fatal("didn't remove b")
 	}
-	if p.ahead != nil {
-		t.Errorf("still has %s ahead", p.ahead.id)
+	if p.engine().AheadKey() != "" {
+		t.Errorf("still has %s ahead", aheadID(p.engine().AheadKey()))
 	}
 	if len(p.Queue()) != 1 {
 		t.Errorf("queue %v", p.Queue())
@@ -191,8 +191,8 @@ func TestMoveToNextAhead(t *testing.T) {
 	if !p.Move(2, 1) {
 		t.Fatal("didn't move c")
 	}
-	if p.ahead == nil || p.ahead.id != "c" {
-		t.Fatalf("after moving c, has %+v ahead", p.ahead)
+	if p.engine().AheadKey() == "" || aheadID(p.engine().AheadKey()) != "c" {
+		t.Fatalf("after moving c, has %+q ahead", p.engine().AheadKey())
 	}
 	p.Next()
 	settle(t, ch, p)

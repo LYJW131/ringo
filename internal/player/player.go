@@ -1,6 +1,7 @@
 package player
 
 import (
+	"context"
 	"errors"
 	"math/rand/v2"
 	"slices"
@@ -78,34 +79,22 @@ type Player struct {
 	// moreAsked says More was asked at this end of the queue.
 	moreAsked bool
 
-	track   *music.Track
-	out     *audio.Player
-	stream  stream
-	watch   *watched      // stream, as out plays it
-	info    *music.Stream // what the current track streams
-	fade    fader
-	gain    float64 // the current track's normalizing gain
-	loading bool
-	playing bool   // what the listener wants: false while paused
-	quality string // what the current track was asked for at
-	err     string
-	gen     int // counts loads, to drop the results of stale ones
+	track      *music.Track
+	eng        *engine.Engine
+	activation uint64        // the engine activation of the current track
+	out        *audio.Player // the active track's output, kept for fixtures and tests
+	info       *music.Stream // what the current track streams
+	loading    bool
+	playing    bool   // what the listener wants: false while paused
+	quality    string // what the current track was asked for at
+	err        string
+	gen        int // counts loads, to drop the results of stale ones
 
 	lyrics       []lyrics.Line
 	lyricsLoaded bool
 
 	// pending holds a seek asked for while the track loads.
 	pending time.Duration
-	// A seek playing fades out, then lands, then fades in: meanwhile the
-	// position is where it goes.
-	seeking bool
-	seekTo  time.Duration
-	seekGen int
-
-	// after runs fn after d, on another goroutine; tests replace it.
-	after func(d time.Duration, fn func())
-	now   func() time.Time
-
 	// told says the source was told the current track it plays, and not yet
 	// that it stopped: so that what stops is told once, and what never
 	// started isn't told of.
@@ -113,21 +102,33 @@ type Player struct {
 	// sourceTold is told for the source alone, which StopTelling ends while
 	// Heard hears on.
 	sourceTold bool
+}
 
-	ahead *ahead // the next track's audio, asked for before its turn
-
-	// atOnce is the pause having been heard as it was asked for
-	// (audio.Player.PauseAtOnce), so that playing again is too.
-	atOnce bool
+// engine returns the playback engine, making one for a zero-value player as
+// the queue's tests use one. New makes one with its events wired instead.
+func (p *Player) engine() *engine.Engine {
+	if p.eng == nil {
+		p.eng = engine.NewEngine(engine.Events{}, engine.WithFades(), engine.WithSpectrum())
+		if p.volume > 0 {
+			p.engine().SetVolume(p.volume)
+		}
+	}
+	return p.eng
 }
 
 func New(post func(func())) *Player {
-	p := &Player{post: post, at: -1, volume: 0.8, gain: 1}
-	p.after = func(d time.Duration, fn func()) { time.AfterFunc(d, fn) }
-	p.now = time.Now
-	// Music, mixed far enough ahead to play on while macOS keeps the app
-	// waiting, as it does while its appearance changes.
-	audio.SetLatency(audio.LatencyPlayback)
+	p := &Player{post: post, at: -1, volume: 0.8}
+	p.eng = engine.NewEngine(engine.Events{
+		Ended: func(ev engine.EndedEvent) {
+			post(func() {
+				if p.track != nil && ev.TrackID == p.track.ID && ev.Token == p.activation {
+					p.ended()
+				}
+			})
+		},
+		Buffering: func(engine.BufferingEvent) { post(func() {}) },
+	}, engine.WithFades(), engine.WithSpectrum())
+	p.engine().SetVolume(p.volume)
 	// The media keys, and the controls of Control Center.
 	mygo.NowPlaying.OnCommand(func(cmd mygo.MediaCommand, pos time.Duration) {
 		switch cmd {
@@ -185,9 +186,9 @@ func (p *Player) ended() {
 	// At its end, as it ends, not as the next one starts.
 	p.stopped(music.StopEnded)
 	if p.repeat == RepeatOne {
-		p.out.Seek(0)
-		p.out.Play()
-		p.started(music.Started, 0)
+		if _, err := p.engine().Resume(); err == nil {
+			p.started(music.Started, 0)
+		}
 		return
 	}
 	if p.at+1 >= len(p.order) && p.awaitMore() {
@@ -516,10 +517,10 @@ func (p *Player) orderAt(i int) int {
 func (p *Player) afterReorder() {
 	if p.out != nil {
 		p.getAhead(p.quality)
-	} else if a := p.ahead; a != nil {
+	} else if key := p.engine().AheadKey(); key != "" {
 		// Still loading: it's asked for once the track has loaded, but what
 		// isn't next any more needn't wait there until then.
-		if t, ok := p.upNext(); !ok || !a.is(t, p.quality) {
+		if t, ok := p.upNext(); !ok || key != aheadKey(t.ID, p.quality) {
 			p.dropAhead()
 		}
 	}
@@ -604,7 +605,7 @@ func (p *Player) Playing() bool { return p.playing }
 // Loading reports whether the current track is on its way: loading, or
 // waiting for the next of its bytes, after a seek past what has come in.
 func (p *Player) Loading() bool {
-	return p.loading || p.awaiting || p.watch != nil && p.watch.Starved()
+	return p.loading || p.awaiting || p.engine().State().Starved
 }
 
 // Ready reports whether the current track has loaded, to play.
@@ -624,13 +625,7 @@ func (p *Player) Lyrics() ([]lyrics.Line, bool) { return p.lyrics, p.lyricsLoade
 
 // Downloaded returns the share of the current track downloaded so far, or
 // false before it has started to.
-func (p *Player) Downloaded() (float64, bool) {
-	if p.stream == nil {
-		return 0, false
-	}
-	dl, _ := p.stream.Source()
-	return dl.Progress(), true
-}
+func (p *Player) Downloaded() (float64, bool) { return p.engine().Downloaded() }
 
 // PlayOrder returns the queue's indices in play order, and where the
 // current track is among them, -1 for none.
@@ -696,111 +691,51 @@ func (p *Player) TogglePlay() {
 		}
 		return
 	}
-	out := p.out
 	if p.playing {
 		p.playing = false
 		p.stopped(music.StopPaused)
-		// Where the output can stop at once, the pause is heard as it's
-		// asked for, and nothing is left to fade out: otherwise it would
-		// be heard only after what the output holds ahead, and the fade
-		// after that.
-		if p.atOnce = !p.seeking && pauseAtOnce(out); p.atOnce {
-			p.fade.Attach(out, 0)
-			p.sync()
-			return
-		}
-		p.fade.Fade(0, fadeOut, func() {
-			p.post(func() {
-				if p.out == out && !p.playing {
-					out.Pause()
-					p.sync()
-				}
-			})
-		})
+		p.engine().Pause()
 		p.sync()
 		return
 	}
 	p.playing = true
 	// Played again from its start, if it had ended, is a new play.
 	action := music.Resumed
-	if !p.seeking && !out.Playing() {
-		if out.Position() >= out.Duration()-time.Second {
-			out.Seek(0)
-			action = music.Started
-		}
-		out.Play()
+	state := p.engine().State()
+	if state.Ended || state.Duration > 0 && state.Position >= state.Duration-time.Second {
+		action = music.Started
+	}
+	if _, err := p.engine().Resume(); err != nil {
+		p.playing = false
+		p.sync()
+		return
 	}
 	p.started(action, p.Position())
-	// After a pause heard at once, what plays is heard at once too: it
-	// only needs not to start with a click.
-	in := fadeIn
-	if p.atOnce {
-		p.atOnce, in = false, fadeInAtOnce
-	}
-	p.fade.Fade(1, in, nil)
 	p.sync()
 }
 
-// seekGap is how long a seek waits for what plays to fade out, which the
-// audio player does over 5 ms, as it pauses: within the next buffer or
-// two it sends the system.
-const seekGap = 30 * time.Millisecond
-
-// Seek moves to t. Playing, it pauses and plays again around the jump,
-// which the audio player fades over a few milliseconds, rather than
-// cutting from one sound to the other with a click.
+// Seek moves to t. Playing, the engine pauses and plays again around the
+// jump rather than cutting from one sound to the other with a click.
 func (p *Player) Seek(t time.Duration) {
 	if p.out == nil {
 		p.pending = t
 		return
 	}
-	out := p.out
 	if p.told {
 		// From where it is, which a seek still on its way has moved.
 		p.tell(music.PlayEvent{Action: music.Sought, From: p.Position(), Position: t})
 	}
-	// One past what has come in waits for it: a frame once that would show.
-	p.after(seekGap+starvedAfter+20*time.Millisecond, func() { p.post(func() {}) })
-	// Paused, it jumps at once; but a seek on its way paused it only for
-	// the jump, and this one takes its place, playing on from there.
-	if !out.Playing() && !p.seeking {
-		out.Seek(t)
-		p.sync()
-		return
-	}
-	p.seekGen++
-	gen := p.seekGen
-	p.seeking, p.seekTo = true, t
-	out.Pause()
-	time.AfterFunc(seekGap, func() {
-		p.post(func() {
-			if gen != p.seekGen || p.out != out {
-				return
-			}
-			p.seeking = false
-			out.Seek(t)
-			if p.playing || !p.fade.Silent() {
-				out.Play()
-			}
-			p.sync()
-		})
-	})
+	_, _ = p.engine().Seek(t)
 	p.sync()
 }
 
 func (p *Player) SetVolume(v float64) {
-	p.volume = v
-	p.applyGain()
-}
-
-// applyGain sets the volume of what plays: the listener's, which the ear
-// hears in powers, and the track's gain, if normalizing.
-func (p *Player) applyGain() {
-	g := p.volume * p.volume
-	if p.Normalize != nil && p.Normalize() {
-		g *= p.gain
+	if p.Normalize != nil {
+		p.engine().SetSoundCheck(p.Normalize())
+	} else {
+		p.engine().SetSoundCheck(false)
 	}
-	p.fade.SetGain(g)
+	p.volume = p.engine().SetVolume(v)
 }
 
 // albumLoudness reports whether track t, of the stream st, plays at its
@@ -816,13 +751,10 @@ func albumLoudness(t music.Track, shuffle bool, st *music.Stream) bool {
 }
 
 func (p *Player) Position() time.Duration {
-	switch {
-	case p.out == nil:
+	if p.out == nil {
 		return p.pending
-	case p.seeking:
-		return p.seekTo
 	}
-	return p.out.Position()
+	return p.engine().State().Position
 }
 
 func (p *Player) Duration() time.Duration {
@@ -832,29 +764,15 @@ func (p *Player) Duration() time.Duration {
 	case p.track.Duration > 0 || p.out == nil:
 		return p.track.Length()
 	}
-	return p.out.Duration() // a source that didn't say
+	return p.engine().State().Duration // a source that didn't say
 }
 
 // Levels returns the spectrum of what plays now.
-func (p *Player) Levels() ([Bands]float32, bool) {
-	if p.stream == nil || p.out == nil || !p.playing {
-		return [Bands]float32{}, false
-	}
-	_, spec := p.stream.Source()
-	frame := int64(p.Position().Seconds() * float64(p.stream.SampleRate()))
-	return spec.At(frame)
-}
+func (p *Player) Levels() ([Bands]float32, bool) { return p.engine().Levels() }
 
 func (p *Player) stop() {
-	if out := p.out; out != nil {
-		// Paused first, it fades out over a few milliseconds, rather than
-		// stopping with a click.
-		out.Pause()
-		time.AfterFunc(100*time.Millisecond, out.Close)
-	}
-	p.out, p.stream, p.watch, p.info = nil, nil, nil, nil
-	p.seeking, p.atOnce = false, false
-	p.fade.Attach(nil, 1)
+	p.engine().Stop()
+	p.out, p.info, p.activation = nil, nil, 0
 }
 
 // Which way a load goes past a track that can't play: on to the next, back to
@@ -982,13 +900,12 @@ func (p *Player) loadSkipping(at, skipped, dir int, play bool, from time.Duratio
 		quality = p.Quality()
 	}
 	p.quality = quality
-	pre := p.takeAhead(t, quality)
 	go func() {
-		info, s, err := p.open(src, t, quality, pre)
+		info, h, err := p.open(src, t, quality)
 		p.post(func() {
 			if gen != p.gen {
-				if s != nil {
-					s.Close()
+				if h != nil {
+					h.Close()
 				}
 				return
 			}
@@ -997,35 +914,21 @@ func (p *Player) loadSkipping(at, skipped, dir int, play bool, from time.Duratio
 				p.loadFailed(err, at, skipped, dir)
 				return
 			}
-			p.stream, p.info = s, info
+			p.info = info
 			// Chosen as the song starts, and kept to its end: shuffle
 			// switched meanwhile changes the next song's, not this one's
-			// volume.
-			p.gain = normGain(info, albumLoudness(t, p.shuffle, info))
-			p.watch = watchStream(s, p.now, func() { p.post(func() {}) })
-			p.out = audio.NewPlayer(p.watch)
-			// From its middle, as a session picked up again, it fades in.
-			level := 1.0
-			if p.pending > 0 {
-				level = 0
-			}
-			p.fade.Attach(p.out, level)
-			p.applyGain()
-			p.out.OnEnd(func() {
-				p.post(func() {
-					if gen == p.gen {
-						p.ended()
-					}
-				})
-			})
+			// loudness.
+			h.AlbumLoudness = albumLoudness(t, p.shuffle, info)
 			from := p.pending
-			if p.pending > 0 {
-				p.out.Seek(p.pending)
-				p.pending = 0
+			act, err := p.engine().Activate(h, engine.ActivationRequest{Position: p.pending, Paused: !p.playing})
+			if err != nil {
+				p.loadFailed(err, at, skipped, dir)
+				return
 			}
+			p.activation = act.Token
+			p.out = h.Player
+			p.pending = 0
 			if p.playing {
-				p.out.Play()
-				p.fade.Fade(1, fadeIn, nil)
 				p.started(music.Started, from)
 			}
 			p.sync()
@@ -1117,48 +1020,45 @@ func errorText(err error) string {
 
 var errNoSource = errors.New("player: no such source")
 
-// open opens track t's audio at quality: what was asked for ahead of it, if
-// that worked; or kept in the cache, or else streamed into the cache, and
-// kept once it has all come in. What failed ahead is asked for again: it may
-// have been a moment's.
-func (p *Player) open(src music.Source, t music.Track, quality string, pre *ahead) (*music.Stream, stream, error) {
+// open opens track t's audio at quality through the engine: what was asked
+// for ahead of it, if that worked; what the cache keeps, without asking the
+// source again; or the stream the source resolves, which the cache keeps once
+// it has all come in. What failed ahead is asked for again: it may have been
+// a moment's.
+func (p *Player) open(src music.Source, t music.Track, quality string) (*music.Stream, *engine.TrackHandle, error) {
 	if src == nil {
-		if pre != nil {
-			pre.close()
-		}
 		return nil, nil, errNoSource
 	}
-	var dl *download
-	var info *music.Stream
-	ok := false
-	if pre != nil {
-		<-pre.done
-		if pre.err == nil {
-			info, dl, ok = pre.info, pre.dl, true
-		}
+	ctx := context.Background()
+	key := aheadKey(t.ID, quality)
+	p.engine().SetCache(p.Cache)
+	if h := p.engine().ClaimAhead(ctx, key); h != nil {
+		return musicInfo(h.Info), h, nil
 	}
-	if !ok {
-		var kept *engine.StreamInfo
-		dl, kept, ok = p.Cache.Lookup(t.ID, quality)
-		info = musicInfo(kept)
+
+	// A cache probe has no URL: kept songs play without resolving them again,
+	// which is what lets them start at once and play offline.
+	probe := trackRequest(t, quality, nil, key)
+	h, err := p.engine().OpenTrack(ctx, probe)
+	if err == nil {
+		return musicInfo(h.Info), h, nil
 	}
-	if !ok {
-		var err error
-		info, err = src.Stream(t.ID, quality)
-		if err != nil {
-			return nil, nil, err
-		}
-		if info == nil {
-			return nil, nil, music.ErrUnavailable
-		}
-		dl = p.Cache.Download(t.ID, quality, engineInfo(info))
-	}
-	s, err := openMP4Stream(dl)
-	if err != nil {
-		dl.Close()
+	if !errors.Is(err, engine.ErrCacheMiss) {
 		return nil, nil, err
 	}
-	return info, s, nil
+
+	info, err := src.Stream(t.ID, quality)
+	if err != nil {
+		return nil, nil, err
+	}
+	if info == nil {
+		return nil, nil, music.ErrUnavailable
+	}
+	h, err = p.openResolved(ctx, t, quality, info)
+	if err != nil {
+		return nil, nil, err
+	}
+	return musicInfo(h.Info), h, nil
 }
 
 // Session is where playback was left, to pick up again.

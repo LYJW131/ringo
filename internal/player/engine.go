@@ -1,10 +1,9 @@
 package player
 
 import (
-	"time"
+	"context"
 
 	engine "github.com/AMDL-Web/amcore-go/player"
-	"github.com/AMDL-Web/amcore-go/player/audio"
 
 	"ringo/internal/music"
 )
@@ -14,31 +13,14 @@ import (
 // becomes the engine's UI-agnostic stream metadata.
 
 type Cache = engine.Cache
-type download = engine.Download
-type stream = engine.Stream
-type decodedStream = engine.DecodedStream
-type watched = engine.Watched
-type fader = engine.Fader
 
-const (
-	Bands        = engine.Bands
-	starvedAfter = engine.StarvedAfter
-	fadeOut      = engine.FadeOut
-	fadeIn       = engine.FadeIn
-	fadeInAtOnce = engine.FadeInAtOnce
-)
+const Bands = engine.Bands
 
 // NewCache returns the shared song cache, downloading as Ringo.
 func NewCache(dir string, limit int64) *Cache {
 	c := engine.NewCache(dir, limit)
 	c.UserAgent = music.Agent
 	return c
-}
-
-func openMP4Stream(dl *download) (*decodedStream, error) { return engine.OpenMP4Stream(dl) }
-
-func watchStream(s stream, now func() time.Time, ended func()) *watched {
-	return engine.Watch(s, now, ended)
 }
 
 // engineInfo copies what the source says of a stream into the engine's type.
@@ -65,12 +47,26 @@ func musicInfo(st *engine.StreamInfo) *music.Stream {
 	}
 }
 
-// normGain is the shared normalizing gain of st, at its album's loudness when
-// album is true.
-func normGain(st *music.Stream, album bool) float64 {
-	return engine.StreamGain(engineInfo(st), album)
+// trackRequest converts what Ringo's source resolved into the engine's open
+// request. Ringo has no per-request headers; the source's loopback serves the
+// stream it resolved.
+func trackRequest(t music.Track, quality string, st *music.Stream, key string) engine.TrackRequest {
+	format := engine.Format{}
+	var info *engine.StreamInfo
+	url := ""
+	if st != nil {
+		info = engineInfo(st)
+		url = st.URL
+		format.SampleRate = st.SampleRate
+		format.BitDepth = st.BitDepth
+	}
+	return engine.TrackRequest{
+		Key: key, TrackID: t.ID, CacheID: t.ID, Quality: quality,
+		URL: url, ExpectedDuration: t.Length(), Info: info, Format: format,
+	}
 }
 
-// pauseAtOnce pauses out where it is heard, if the output can. Tests
-// replace it: whether it can is the machine's they run on.
-var pauseAtOnce = (*audio.Player).PauseAtOnce
+// openResolved opens an already resolved stream through the engine.
+func (p *Player) openResolved(ctx context.Context, t music.Track, quality string, st *music.Stream) (*engine.TrackHandle, error) {
+	return p.engine().OpenTrack(ctx, trackRequest(t, quality, st, aheadKey(t.ID, quality)))
+}
