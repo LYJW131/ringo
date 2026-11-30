@@ -58,8 +58,6 @@ func (a *app) onboardingPage(c *ui.Context, p palette) {
 				ui.Column(c).AlignItems(ui.Center).Gap(6).Children(func() {
 					ui.Image(c, markRingo).Size(64, 64).Margin(0, 0, 8, 0)
 					ui.Text(c, Tf("Sign in to %s", a.library.name())).FontSize(22).FontWeight(700).LetterSpacing(-0.3).TextAlign(ui.Center)
-					ui.Text(c, T("Choose how to sign in to access your library and play music.")).
-						FontSize(13).TextColor(p.muted).LineHeight(1.4).TextAlign(ui.Center)
 				})
 
 				ui.Column(c.Key("onboarding-card")).AlignSelf(ui.Stretch).Padding(16, 18).Gap(14).

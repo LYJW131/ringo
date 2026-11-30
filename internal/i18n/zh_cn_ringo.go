@@ -256,7 +256,6 @@ var ringoChinese = map[string]string{
 	"The built-in wrapper runtime files weren't found.":                                  "找不到内置 Wrapper 运行时文件。",
 	"The wrapper didn't return a token.":                                                 "Wrapper 未返回有效令牌。",
 	"The sign-in session expired. Try again.":                                            "登录会话已过期，请重试。",
-	"Choose how to sign in to access your library and play music.":                       "选择登录方式，即可访问你的资料库并播放音乐。",
 	"Not Now": "先逛逛",
 	"The verification session expired. Click Sign In to start again.":                                                          "验证码会话已过期，请重新点击登录。",
 	"Connect to a remote wrapper first to choose from its accounts, or sign in with your own account for lossless decryption.": "先连接外部 Wrapper，再从中勾选要添加的账户，或用你自己的 Apple 账户登录（仅由 Wrapper 解密）。",
