@@ -149,12 +149,12 @@ func TestErrSignInAsksOnce(t *testing.T) {
 		t.Fatalf("dialog %+v, needs signing in %v", a.signIn, a.needsSignIn)
 	}
 	settled(tt)
-	if err := tt.Click("Cancel"); err != nil {
+	if err := tt.Click("Not Now"); err != nil {
 		t.Fatal(err)
 	}
 	settled(tt)
 	if a.signIn.open {
-		t.Fatal("Cancel left the dialog open")
+		t.Fatal("Not Now left onboarding open")
 	}
 
 	if err := tt.Click("Try Again"); err != nil {

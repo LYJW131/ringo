@@ -225,7 +225,6 @@ func (a *app) settingsView(c *ui.Context) {
 			edge.Opacity(edgeShown(edge, a.settingsUnderTop || header.Hovered()))
 		})
 	})
-	a.signInDialog(c, p, true)
 }
 
 // settingsSidebarWidth is the width of the list of the settings' pages.

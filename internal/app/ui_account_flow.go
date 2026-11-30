@@ -42,6 +42,45 @@ func addAccountTab(method string) int {
 	}
 }
 
+// onboardingPage is the main window's full-page sign-in guide, shown on first
+// launch when signed out or whenever an action asks the listener to sign in.
+// It reuses the exact same three-way sign-in form as Settings -> Add Account.
+func (a *app) onboardingPage(c *ui.Context, p palette) {
+	c.OnShortcut(0, ui.KeyEscape, func() {
+		a.signIn.open = false
+	})
+	top := max(48, topBar(c)+16)
+	ui.Box(c.Key("onboarding")).Fill().Background(p.bg).DragWindow().Children(func() {
+		scroll := ui.Scroll(c.Key("onboarding-scroll")).Fill().Padding(top, 32, 40, 32)
+		scroll.Children(func() {
+			ui.Column(c).AlignSelf(ui.Center).AlignItems(ui.Center).Width(480).Gap(16).Children(func() {
+				ui.Column(c).AlignItems(ui.Center).Gap(6).Children(func() {
+					ui.Image(c, markRingo).Size(64, 64).Margin(0, 0, 8, 0)
+					ui.Text(c, Tf("Sign in to %s", a.library.name())).FontSize(22).FontWeight(700).LetterSpacing(-0.3).TextAlign(ui.Center)
+					ui.Text(c, T("Choose how to sign in to access your library and play music.")).
+						FontSize(13).TextColor(p.muted).LineHeight(1.4).TextAlign(ui.Center)
+				})
+
+				ui.Column(c.Key("onboarding-card")).AlignSelf(ui.Stretch).Padding(16, 18).Gap(14).
+					Radius(12).Background(p.bg).Border(1, p.hairline).Children(func() {
+					a.accountAddForm(c, p, false)
+				})
+
+				skip := ui.ButtonBase(c.Key("not-now")).Padding(6, 12).Radius(8).FocusRing(false).Label(T("Not Now"))
+				if skip.Hovered() {
+					skip.Background(p.hover)
+				}
+				skip.Children(func() {
+					ui.Text(c, T("Not Now")).FontSize(13).TextColor(p.muted)
+				})
+				if skip.Clicked() {
+					a.signIn.open = false
+				}
+			})
+		})
+	})
+}
+
 // accountFormGroups are the hidden Add Account and Edit Account pages. They
 // are plain settings cards in Ringo's style, not dialogs, as several methods
 // need more than one field.
@@ -65,45 +104,84 @@ func (a *app) accountFormGroups(c *ui.Context, p palette, editing bool) []settin
 				})
 
 				if !editing {
-					tab := addAccountTab(form.method)
-					ui.Row(c).AlignItems(ui.Center).Children(func() {
-						if segmented(c.Key("method-tab"), &tab, T("Web"), T("Built-in Wrapper"), T("Remote Wrapper")) {
-							form.err = ""
-							switch tab {
-							case 0:
-								form.method = music.SignInMethodWeb
-							case 1:
-								form.method = music.SignInMethodBuiltin
-							case 2:
-								form.method = music.SignInMethodRemote
-							}
-						}
-					})
-					a.addAccountTabFields(c, p, form, tab)
+					a.accountAddForm(c, p, true)
 				} else {
 					a.editAccountFields(c, p, form)
-				}
-
-				switch {
-				case form.busy:
-					ui.Text(c, T("Signing in…")).FontSize(12).TextColor(p.muted)
-				case form.err != "":
-					ui.Text(c, form.err).FontSize(12).TextColor(p.accent).LineHeight(1.4)
+					a.accountFormStatus(c, p, form)
 				}
 			})
 		})
 	}}}
 }
 
-func (a *app) addAccountTabFields(c *ui.Context, p palette, form *addingAccount, tab int) {
+// accountAddForm is the shared three-way sign-in form used by both the main
+// window onboarding page and Settings -> Add Account.
+func (a *app) accountAddForm(c *ui.Context, p palette, inSettings bool) {
+	form := &a.adding
+	if form.method == "" {
+		form.method = music.SignInMethodWeb
+	}
+	tab := addAccountTab(form.method)
+	ui.Row(c).AlignItems(ui.Center).Children(func() {
+		if segmented(c.Key("method-tab"), &tab, T("Web"), T("Built-in Wrapper"), T("Remote Wrapper")) {
+			form.err = ""
+			if a.signIn.here == inSettings {
+				a.signIn.err = ""
+			}
+			switch tab {
+			case 0:
+				form.method = music.SignInMethodWeb
+			case 1:
+				form.method = music.SignInMethodBuiltin
+			case 2:
+				form.method = music.SignInMethodRemote
+			}
+		}
+	})
+	a.addAccountTabFields(c, p, form, tab, inSettings)
+	a.accountFormStatus(c, p, form)
+}
+
+func (a *app) accountFormStatus(c *ui.Context, p palette, form *addingAccount) {
+	switch {
+	case form.busy:
+		ui.Text(c, T("Signing in…")).FontSize(12).TextColor(p.muted)
+	case form.err != "":
+		ui.Text(c, form.err).FontSize(12).TextColor(p.accent).LineHeight(1.4)
+	}
+}
+
+func (a *app) webSignInAction(c *ui.Context, p palette, inSettings bool) {
+	d := &a.signIn
+	active := d.here == inSettings
+	waiting := active && d.waiting
+	if waiting {
+		text := T("Waiting for you to finish signing in…")
+		if a.signInWin != nil {
+			text = T("Continue in the window that opened.")
+		}
+		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, text).FontSize(12.5).TextColor(p.muted).Grow(1).Shrink(1).MinWidth(0)
+			if ui.Button(c.Key("cancel-web"), T("Cancel")).Shrink(0).Clicked() {
+				a.cancelSignIn()
+			}
+		})
+		return
+	}
+	if ui.PrimaryButton(c.Key("web-sign-in"), T("Sign In on Apple's Page")).Clicked() {
+		a.startWebSignIn(inSettings)
+	}
+	if active && d.err != "" {
+		ui.Text(c, d.err).FontSize(12).TextColor(p.accent).LineHeight(1.4)
+	}
+}
+
+func (a *app) addAccountTabFields(c *ui.Context, p palette, form *addingAccount, tab int, inSettings bool) {
 	switch tab {
 	case 0:
 		ui.Text(c, T("Sign in on Apple's page. Plays AAC.")).
 			FontSize(12).TextColor(p.muted).LineHeight(1.4)
-		if ui.PrimaryButton(c.Key("web-sign-in"), T("Sign In on Apple's Page")).Clicked() {
-			a.promptSignInInSettings()
-			a.startSignIn()
-		}
+		a.webSignInAction(c, p, inSettings)
 		ui.Box(c).Height(1).Background(p.hairline)
 		toggle := ui.ButtonBase(c.Key("toggle-token")).AlignSelf(ui.Start).Padding(2, 0).Gap(6).AlignItems(ui.Center).FocusRing(false).Label(T("Use a Media User Token"))
 		toggle.Children(func() {
@@ -161,10 +239,7 @@ func (a *app) editAccountFields(c *ui.Context, p palette, form *addingAccount) {
 	case music.SignInMethodWeb:
 		ui.Text(c, T("The account signs in on Apple's page. It plays AAC.")).
 			FontSize(12).TextColor(p.muted).LineHeight(1.4)
-		if ui.PrimaryButton(c.Key("web-sign-in"), T("Sign In on Apple's Page")).Clicked() {
-			a.promptSignInInSettings()
-			a.startSignIn()
-		}
+		a.webSignInAction(c, p, true)
 		return
 	case music.SignInMethodToken:
 		accountInput(c, p, "token", T("Media User Token"), &form.token, true)

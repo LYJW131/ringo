@@ -99,6 +99,13 @@ type Source struct {
 	watch    *wrapperhost.AccountToken
 	watchOf  string
 
+	// While a built-in wrapper 2FA sign-in is waiting for the verification
+	// code, the local VM must stay alive with its in-memory login session.
+	builtinLoginMu      sync.Mutex
+	pendingBuiltinLogin bool
+	builtinLoginRelease func()
+	builtinLoginTimer   *time.Timer
+
 	askMu     sync.Mutex
 	asking    int
 	lastAsked time.Time
@@ -218,6 +225,7 @@ func (s *Source) Close() {
 	case <-done:
 	case <-time.After(5 * time.Second):
 	}
+	s.releaseBuiltinLogin()
 	s.stopHelper()
 }
 

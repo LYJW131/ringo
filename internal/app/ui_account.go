@@ -63,6 +63,10 @@ func (a *app) loadAccount() {
 				a.loadAccounts(false)
 				changed := (was == nil) != (acc == nil) || (was != nil && acc != nil && was.ID != acc.ID)
 				switch {
+				case first && was == nil && acc == nil:
+					// First launch with no account signed in: greet with the
+					// onboarding sign-in page instead of a popup dialog.
+					a.openOnboarding()
 				case first && was == nil && acc != nil && lib.homeErr == "" && !lib.needsSignIn:
 					// Home, as it started, was already this listener's, and loading
 					// it again could only move it. Their playlists wait for them
@@ -103,21 +107,47 @@ func (a *app) afterAccount() {
 	a.warmPages()
 }
 
-// promptSignIn asks the listener to sign in, showing the window it asks in.
-func (a *app) promptSignIn() {
-	a.showMain()
+// openOnboarding opens the main window's full-page sign-in guide, reusing the
+// same three-way sign-in form as Settings -> Add Account.
+func (a *app) openOnboarding() {
+	if a.adding.method == "" || a.adding.editing != "" {
+		a.adding = addingAccount{method: music.SignInMethodWeb}
+	}
 	a.signIn = signInDialog{open: true, lib: a.library, gen: a.signIn.gen + 1}
 }
 
-// promptSignInInSettings asks it in the settings window, where they asked,
-// instead of bringing up the main window behind it.
-func (a *app) promptSignInInSettings() {
-	a.signIn = signInDialog{open: true, lib: a.library, here: true, gen: a.signIn.gen + 1}
+// promptSignIn asks the listener to sign in, showing the main window's
+// onboarding sign-in page.
+func (a *app) promptSignIn() {
+	a.showMain()
+	a.openOnboarding()
 }
 
-// startSignIn begins the sign-in the dialog offers. The source opens its
-// own page and answers once it finishes there; the dialog waits, and says
-// what went wrong if it doesn't.
+// promptSignInInSettings navigates to Settings -> Add Account so signing in
+// from Settings reuses the same form without a separate popup dialog.
+func (a *app) promptSignInInSettings() {
+	a.openAddAccount()
+}
+
+// startWebSignIn starts web sign-in directly from the onboarding page or
+// Settings -> Add Account, anchoring the WebView window over the window it
+// was requested from.
+func (a *app) startWebSignIn(inSettings bool) {
+	a.signIn = signInDialog{open: !inSettings && a.signIn.open, lib: a.library, here: inSettings, gen: a.signIn.gen + 1}
+	a.startSignIn()
+}
+
+// cancelSignIn aborts an in-flight web sign-in and closes its window.
+func (a *app) cancelSignIn() {
+	a.signIn.gen++
+	a.signIn.waiting = false
+	a.signIn.err = ""
+	a.closeSignInPage()
+}
+
+// startSignIn begins the web sign-in flow. The source opens its own page and
+// answers once it finishes there; the form shows waiting status inline and
+// reports any error if it fails.
 func (a *app) startSignIn() {
 	d := &a.signIn
 	if d.waiting || d.lib == nil {
@@ -277,7 +307,12 @@ func (a *app) addAccount(method string, fields music.AccountFields) {
 					add.err = ""
 					return
 				}
-				add.err = errText(err)
+				msg := errText(err)
+				if add.needsCode && (strings.Contains(msg, "no pending login") || msg == T("The verification session expired. Click Sign In to start again.")) {
+					add.needsCode = false
+					add.code = ""
+				}
+				add.err = msg
 				return
 			}
 			editing := add.editing
@@ -285,6 +320,7 @@ func (a *app) addAccount(method string, fields music.AccountFields) {
 			if editing == "" {
 				a.settingsPage = "account"
 			}
+			a.signIn.open = false
 			lib.account = acc
 			lib.needsSetup, lib.setupReason = false, ""
 			a.afterAccount()
@@ -409,68 +445,6 @@ func menuChoices(all []music.AccountChoice) (shown []music.AccountChoice, more b
 
 // menuAccounts is how many accounts the account menu lists at most.
 const menuAccounts = 6
-
-// signInDialog says which source the listener signs in to, while it waits for
-// them there, in the window it was asked in: settings says whether that's
-// the settings window.
-func (a *app) signInDialog(c *ui.Context, p palette, settings bool) {
-	d := &a.signIn
-	if d.here != settings {
-		return
-	}
-	ui.DialogBase(c.Key("sign-in"), &d.open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.RGBA(0, 0, 0, 0.35))
-		// What it holds changes its height, and it follows at once: a spring
-		// moved it, and its text with it, by fractions of a pixel for as long
-		// as half a second after a sign-in failed.
-		panel.Width(360).Padding(24).Radius(18).Gap(10).
-			Background(p.bg).Border(1, p.hairline).Shadow(0, 24, 60, -12, ui.RGBA(0, 0, 0, 0.4)).
-			Transition(ui.ElementTransition{Animation: &ui.Snappy, Colors: true})
-		dialogIn(c, backdrop, panel)
-		name := ""
-		if d.lib != nil {
-			name = d.lib.name()
-		}
-		ui.Text(c, Tf("Sign in to %s", name)).FontSize(17).FontWeight(700)
-		waiting := d.waiting
-		if waiting {
-			if d.asked.IsZero() {
-				d.asked = c.Now()
-			}
-			if left := signInSettle - c.Now().Sub(d.asked); left > 0 {
-				waiting = false
-				c.After(left)
-			}
-		}
-		text := T("You'll sign in on a page that opens.")
-		switch {
-		case d.err != "":
-			text = d.err
-		case waiting && a.signInWin != nil:
-			text = T("Continue in the window that opened.")
-		case waiting:
-			text = T("Waiting for you to finish signing in…")
-		case d.last != "":
-			text = d.last
-		}
-		ui.Text(c, text).FontSize(13).TextColor(p.muted).LineHeight(1.45)
-		ui.Row(c).Gap(10).Justify(ui.End).Margin(8, 0, 0, 0).Children(func() {
-			if pillButton(c.Key("cancel"), nil, T("Cancel"), p.hover.Over(p.bg), p.text).Clicked() {
-				d.open = false
-				// Its page goes too. Put away otherwise, the dialog leaves it to
-				// finish signing in on.
-				if d.lib != nil {
-					a.closeSignInPage()
-				}
-			}
-			if !waiting {
-				if pillButton(c.Key("ok"), nil, T("Sign In"), p.accent, p.onAccent).Clicked() {
-					a.startSignIn()
-				}
-			}
-		})
-	})
-}
 
 // accountRow sits at the foot of the sidebar: who is signed in to the source,
 // with a dropdown of the settings and signing out; or a way to sign in.

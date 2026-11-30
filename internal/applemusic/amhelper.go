@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/AMDL-Web/amcore-go/amhelper"
 	"github.com/AMDL-Web/amcore-go/wrapperhost"
@@ -120,9 +121,56 @@ func (s *Source) configureWrapperFor(a accountEntry) (*wrapperhost.Host, error) 
 	return h, nil
 }
 
+const builtinLoginHoldTTL = 5 * time.Minute
+
+func (s *Source) holdBuiltinLogin(h *wrapperhost.Host) {
+	s.builtinLoginMu.Lock()
+	defer s.builtinLoginMu.Unlock()
+	if s.builtinLoginTimer != nil {
+		s.builtinLoginTimer.Stop()
+	}
+	if !s.pendingBuiltinLogin {
+		s.pendingBuiltinLogin = true
+		if h != nil {
+			s.builtinLoginRelease = h.HoldBusy()
+		}
+	}
+	s.builtinLoginTimer = time.AfterFunc(builtinLoginHoldTTL, func() {
+		s.releaseBuiltinLogin()
+		_, _ = s.configureCurrentWrapper()
+	})
+}
+
+func (s *Source) releaseBuiltinLogin() {
+	s.builtinLoginMu.Lock()
+	release := s.builtinLoginRelease
+	timer := s.builtinLoginTimer
+	s.pendingBuiltinLogin = false
+	s.builtinLoginRelease = nil
+	s.builtinLoginTimer = nil
+	s.builtinLoginMu.Unlock()
+	if timer != nil {
+		timer.Stop()
+	}
+	if release != nil {
+		release()
+	}
+}
+
+func (s *Source) isBuiltinLoginPending() bool {
+	s.builtinLoginMu.Lock()
+	defer s.builtinLoginMu.Unlock()
+	return s.pendingBuiltinLogin
+}
+
 // configureCurrentWrapper points the host at the current account's wrapper,
-// or at none for an AAC account and while signed out.
+// or at none for an AAC account and while signed out. While a built-in wrapper
+// 2FA login is waiting for its verification code, the local wrapper stays
+// configured so the VM isn't stopped before SubmitCode arrives.
 func (s *Source) configureCurrentWrapper() (*wrapperhost.Host, error) {
+	if s.isBuiltinLoginPending() {
+		return s.wrapperHost()
+	}
 	a, ok := s.currentAccount()
 	if !ok {
 		return s.configureWrapperFor(accountEntry{})
@@ -172,29 +220,36 @@ func (s *Source) HasWrapper() bool {
 // hasWrapper says whether the current account can play through a wrapper.
 func (s *Source) hasWrapper() bool { return s.HasWrapper() }
 
+// localizeWrapperMessage turns known English wrapperhost/wrapper errors into
+// localized messages.
+func localizeWrapperMessage(msg string) string {
+	switch {
+	case msg == "the wrapper holds no ready account":
+		return i18n.T("The wrapper holds no ready account.")
+	case strings.HasPrefix(msg, "the wrapper holds no account "):
+		name := strings.TrimPrefix(msg, "the wrapper holds no account ")
+		return i18n.Tf("The wrapper holds no account %s.", name)
+	case msg == "no wrapper configured and local virtualization is unavailable":
+		return i18n.T("No wrapper is configured and the built-in wrapper isn't available on this machine.")
+	case msg == "local amdl-vz binary or vz-runtime artifacts not found":
+		return i18n.T("The built-in wrapper runtime files weren't found.")
+	case msg == "wrapper returned empty token":
+		return i18n.T("The wrapper didn't return a token.")
+	case msg == "login session not found or expired":
+		return i18n.T("The sign-in session expired. Try again.")
+	case strings.Contains(msg, "no pending login for this account"):
+		return i18n.T("The verification session expired. Click Sign In to start again.")
+	}
+	return msg
+}
+
 // wrapperHostError gives a wrapper host error the kind the app acts on.
 func wrapperHostError(err error) error {
 	var he *wrapperhost.Error
 	if !errors.As(err, &he) {
 		return err
 	}
-	msg := he.Message
-	switch {
-	case msg == "the wrapper holds no ready account":
-		msg = i18n.T("The wrapper holds no ready account.")
-	case strings.HasPrefix(msg, "the wrapper holds no account "):
-		name := strings.TrimPrefix(msg, "the wrapper holds no account ")
-		msg = i18n.Tf("The wrapper holds no account %s.", name)
-	case msg == "no wrapper configured and local virtualization is unavailable":
-		msg = i18n.T("No wrapper is configured and the built-in wrapper isn't available on this machine.")
-	case msg == "local amdl-vz binary or vz-runtime artifacts not found":
-		msg = i18n.T("The built-in wrapper runtime files weren't found.")
-	case msg == "wrapper returned empty token":
-		msg = i18n.T("The wrapper didn't return a token.")
-	case msg == "login session not found or expired":
-		msg = i18n.T("The sign-in session expired. Try again.")
-	}
-	return fail(he.Code, msg)
+	return fail(he.Code, localizeWrapperMessage(he.Message))
 }
 
 // ensureWrapper starts the local wrapper when it's the active one; a remote

@@ -443,21 +443,25 @@ func (s *Source) addBuiltinAccountLocked(fields music.AccountFields) (*music.Acc
 		login, err = h.Login(s.ctx, appleID, fields.Password)
 	}
 	if err != nil {
+		s.releaseBuiltinLogin()
 		s.restoreWrapperAfterFailedAdd()
 		return nil, wrapperHostError(err)
 	}
 	out.NeedsCode, out.SignedIn, out.Message = login.NeedsCode, login.SignedIn, login.Message
 	out.Token, out.Region, out.Account, out.Instance, out.Next = login.Token, login.Region, login.Account, login.Instance, login.Next
 	if out.NeedsCode {
-		s.restoreWrapperAfterFailedAdd()
+		// Keep the local wrapper VM alive until the user submits the 2FA code;
+		// restoring Mode "none" here would stop amdl-vz and drop the pending session.
+		s.holdBuiltinLogin(h)
 		message := out.Message
 		if message == "" {
 			message = i18n.T("Enter the verification code sent to your device.")
 		}
 		return nil, &music.NeedsCodeError{Message: message}
 	}
+	s.releaseBuiltinLogin()
 	if !out.SignedIn || out.Token == "" {
-		message := out.Message
+		message := localizeWrapperMessage(out.Message)
 		if message == "" {
 			message = i18n.T("Apple Music didn't sign you in")
 		}

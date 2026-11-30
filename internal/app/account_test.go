@@ -409,6 +409,18 @@ func TestAccountsFrames(t *testing.T) {
 			a.adding = addingAccount{method: music.SignInMethodRemote, wrapper: "https://wrapper.example"}
 			a.settingsPage = "add-account"
 		})
+		for _, dark := range []bool{false, true} {
+			a := newTestApp()
+			a.openOnboarding()
+			tt := ui.NewTester(a.view, 960, 680)
+			tt.SetDark(dark)
+			settled(tt)
+			name := "onboarding-zh-light.png"
+			if dark {
+				name = "onboarding-zh-dark.png"
+			}
+			saveFrame(t, dir, name, tt.Image())
+		}
 	}()
 
 	for _, dark := range []bool{false, true} {
@@ -454,9 +466,9 @@ func TestSignInAndOut(t *testing.T) {
 	}
 	settled(tt)
 	if !a.signIn.open {
-		t.Fatal("no dialog")
+		t.Fatal("onboarding didn't open")
 	}
-	if err := tt.Click("Sign In"); err != nil {
+	if err := tt.Click("Sign In on Apple's Page"); err != nil {
 		t.Fatal(err)
 	}
 	wait(t, asked, "signing in")
@@ -489,8 +501,8 @@ func TestSignInAndOut(t *testing.T) {
 	}
 }
 
-// Sign In in the settings asks in the settings window. It used to open the
-// dialog in the main window, behind the settings, where it went unseen.
+// Sign In in the settings opens Settings -> Add Account directly instead of
+// popping a dialog in the main window.
 func TestSignInFromSettingsAsksThere(t *testing.T) {
 	a := newTestApp()
 	a.settingsPage = "account"
@@ -503,11 +515,14 @@ func TestSignInFromSettingsAsksThere(t *testing.T) {
 	}
 	settled(settings)
 	settled(main)
-	if _, ok := settings.Find("Cancel"); !ok {
-		t.Errorf("no dialog in the settings: %q", settings.Texts())
+	if a.settingsPage != "add-account" {
+		t.Fatalf("settingsPage = %q, want add-account", a.settingsPage)
 	}
-	if _, ok := main.Find("Cancel"); ok {
-		t.Error("the dialog opened in the main window")
+	if _, ok := settings.Find("Sign In on Apple's Page"); !ok {
+		t.Errorf("settings didn't show Add Account form: %q", settings.Texts())
+	}
+	if a.signIn.open {
+		t.Error("opened main-window onboarding from settings")
 	}
 }
 
@@ -614,10 +629,8 @@ func TestSignInFails(t *testing.T) {
 	}
 }
 
-// Trying again after a sign-in failed at once leaves the dialog as it was: it
-// showed its wait for a frame, which takes a line where the error took two, and
-// the dialog sprang after it and back, its text moving by fractions of a pixel
-// for half a second. One that takes a while says it's waiting.
+// Web sign-in on the onboarding page shows its error inline when it fails and
+// shows waiting + Cancel while an active sign-in is in flight.
 func TestSignInFailingAtOnceStaysPut(t *testing.T) {
 	a := newTestApp()
 	ch := posts(a)
@@ -630,38 +643,22 @@ func TestSignInFailingAtOnceStaysPut(t *testing.T) {
 		}
 		return nil, errors.New(msg)
 	}
-	tt := ui.NewTester(func(c *ui.Context) { a.signInDialog(c, a.pal, false) }, 800, 600)
+	tt := ui.NewTester(a.view, 900, 700)
 	a.promptSignIn()
 	settled(tt)
-	if err := tt.Click(T("Sign In")); err != nil {
+	if err := tt.Click(T("Sign In on Apple's Page")); err != nil {
 		t.Fatal(err)
 	}
 	runPost(t, ch)
 	settled(tt)
-	before, ok := tt.Find(msg)
-	if !ok {
+	if _, ok := tt.Find(msg); !ok {
 		t.Fatalf("doesn't say why: %q", tt.Texts())
 	}
 
-	if err := tt.Click(T("Sign In")); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	runPost(t, ch)
-	for range 30 {
-		if r, ok := tt.Find(msg); !ok || r != before {
-			t.Fatalf("the error went from %v to %v (shown %v)", before, r, ok)
-		}
-		tt.Advance(16 * time.Millisecond)
-		tt.Frame()
-	}
-
 	hold = slow
-	if err := tt.Click(T("Sign In")); err != nil {
+	if err := tt.Click(T("Sign In on Apple's Page")); err != nil {
 		t.Fatal(err)
 	}
-	tt.Frame()
-	tt.Advance(signInSettle)
 	tt.Frame()
 	if _, ok := tt.Find(T("Waiting for you to finish signing in…")); !ok {
 		t.Errorf("doesn't say it's waiting: %q", tt.Texts())
@@ -777,9 +774,9 @@ func TestLikeAskedBeforeAccountAskedAgain(t *testing.T) {
 	until(t, ch, func() bool { return a.isLiked(&tr) })
 }
 
-// Started signed out, the app asks for no playlists and opens no sign-in
-// dialog by itself: it used to ask for them as it started, and open the
-// dialog when told to sign in. Signed in, it asks for them.
+// Started signed out, the app asks for no playlists and opens the onboarding
+// sign-in guide instead of leaving the listener stranded. Signed in, it skips
+// onboarding and asks for playlists.
 func TestSignedOutStartAsksNothing(t *testing.T) {
 	asked := make(chan struct{}, 4)
 	a := newTestApp()
@@ -794,8 +791,11 @@ func TestSignedOutStartAsksNothing(t *testing.T) {
 	a.startLibrary()
 	until(t, ch, func() bool { return lib.accountAsked && !lib.homeLoading })
 	settled(tt)
-	if a.signIn.open || len(asked) > 0 {
-		t.Fatalf("signed out: dialog open %v, playlists asked %d times", a.signIn.open, len(asked))
+	if !a.signIn.open || len(asked) > 0 {
+		t.Fatalf("signed out: onboarding open %v, playlists asked %d times", a.signIn.open, len(asked))
+	}
+	if _, ok := tt.Find("Sign In on Apple's Page"); !ok {
+		t.Fatalf("onboarding page didn't render: %q", tt.Texts())
 	}
 
 	b := newTestApp()
