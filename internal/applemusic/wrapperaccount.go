@@ -42,17 +42,12 @@ type preparedWrapper struct {
 	token    wrapperToken
 }
 
-func checkWrapperFields(rawurl string) error {
-	if strings.TrimSpace(rawurl) == "" {
-		return fail("setup", i18n.T("Enter the wrapper address"))
+func normalizeWrapperURL(rawurl string) (string, error) {
+	u, err := wrapperhost.NormalizeRemoteURL(rawurl)
+	if err != nil {
+		return "", wrapperHostError(err)
 	}
-	// wrapperhost rejects what isn't an HTTP URL when it is asked; saying it
-	// here keeps a mistaken edit from replacing a working account.
-	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(rawurl)), "http://") &&
-		!strings.HasPrefix(strings.ToLower(strings.TrimSpace(rawurl)), "https://") {
-		return fail("setup", i18n.T("The wrapper address has to start with http:// or https://"))
-	}
-	return nil
+	return u, nil
 }
 
 // wrapperOfAccount is the wrapper configuration of an account as one string.

@@ -440,6 +440,7 @@ func (a *app) probeRemoteWrapper() {
 			if add.remoteURL == "" {
 				add.remoteURL = strings.TrimRight(wrapperURL, "/")
 			}
+			add.wrapper = add.remoteURL
 			add.remoteAccounts = info.Accounts
 			add.remoteSelected = map[int]bool{}
 			for i, acct := range info.Accounts {

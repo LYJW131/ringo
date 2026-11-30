@@ -364,10 +364,11 @@ func (s *Source) addTokenAccountLocked(method string, fields music.AccountFields
 	}
 	entry := accountEntry{Method: method, Token: token}
 	if method == SignInMethodRemoteToken {
-		if err := checkWrapperFields(fields.WrapperURL); err != nil {
+		u, err := normalizeWrapperURL(fields.WrapperURL)
+		if err != nil {
 			return nil, err
 		}
-		entry.WrapperURL = strings.TrimRight(strings.TrimSpace(fields.WrapperURL), "/")
+		entry.WrapperURL = u
 		entry.WrapperKey = strings.TrimSpace(fields.WrapperKey)
 	}
 	w, err := s.whoIs(token)
@@ -387,12 +388,13 @@ func (s *Source) addTokenAccountLocked(method string, fields music.AccountFields
 }
 
 func (s *Source) addRemoteAccountLocked(fields music.AccountFields) (*music.Account, error) {
-	if err := checkWrapperFields(fields.WrapperURL); err != nil {
+	u, err := normalizeWrapperURL(fields.WrapperURL)
+	if err != nil {
 		return nil, err
 	}
 	entry := accountEntry{
 		Method:     SignInMethodRemote,
-		WrapperURL: strings.TrimRight(strings.TrimSpace(fields.WrapperURL), "/"),
+		WrapperURL: u,
 		WrapperKey: strings.TrimSpace(fields.WrapperKey),
 		Selector:   strings.TrimSpace(fields.Selector),
 	}
@@ -618,17 +620,19 @@ func (s *Source) updateAccount(id string, fields music.AccountFields) error {
 		}
 		rememberWho(&next, token, w)
 		if a.Method == SignInMethodRemoteToken {
-			if err := checkWrapperFields(fields.WrapperURL); err != nil {
+			u, err := normalizeWrapperURL(fields.WrapperURL)
+			if err != nil {
 				return err
 			}
-			next.WrapperURL = strings.TrimRight(strings.TrimSpace(fields.WrapperURL), "/")
+			next.WrapperURL = u
 			next.WrapperKey = strings.TrimSpace(fields.WrapperKey)
 		}
 	case SignInMethodRemote:
-		if err := checkWrapperFields(fields.WrapperURL); err != nil {
+		u, err := normalizeWrapperURL(fields.WrapperURL)
+		if err != nil {
 			return err
 		}
-		next.WrapperURL = strings.TrimRight(strings.TrimSpace(fields.WrapperURL), "/")
+		next.WrapperURL = u
 		next.WrapperKey = strings.TrimSpace(fields.WrapperKey)
 		next.Selector = strings.TrimSpace(fields.Selector)
 		if s.current() == id {
@@ -745,7 +749,8 @@ func (s *Source) signIn() (*music.Account, error) {
 }
 
 func (s *Source) signInRemoteWeb(wrapperURL, wrapperKey string) (*music.Account, error) {
-	if err := checkWrapperFields(wrapperURL); err != nil {
+	u, err := normalizeWrapperURL(wrapperURL)
+	if err != nil {
 		return nil, err
 	}
 	token, err := s.webSignInToken()
@@ -754,19 +759,21 @@ func (s *Source) signInRemoteWeb(wrapperURL, wrapperKey string) (*music.Account,
 	}
 	return s.addAccount(SignInMethodRemoteToken, music.AccountFields{
 		Token:      token,
-		WrapperURL: wrapperURL,
+		WrapperURL: u,
 		WrapperKey: wrapperKey,
 	})
 }
 
 func (s *Source) probeRemoteWrapper(wrapperURL, wrapperKey string) (*music.RemoteWrapperInfo, error) {
-	if err := checkWrapperFields(wrapperURL); err != nil {
+	if _, err := normalizeWrapperURL(wrapperURL); err != nil {
 		return nil, err
 	}
 	h, err := s.wrapperHost()
 	if err != nil {
 		return nil, err
 	}
+	// Pass raw wrapperURL so ProbeRemote can try the alternate scheme when
+	// the user omitted http:// or https://.
 	probe, err := h.ProbeRemote(s.ctx, wrapperURL, wrapperKey)
 	if err != nil {
 		return nil, wrapperHostError(err)
