@@ -220,6 +220,30 @@ func TestAccountsMigrate(t *testing.T) {
 	if !manual.Current || old.userToken() != "tokCN" {
 		t.Errorf("manual migration %+v", manual)
 	}
+
+	// v0.2.3 user signed in with their own web account + global remote wrapper
+	// for lossless decryption must keep both their token and remote wrapper.
+	ownWithWrapper := newTestSource(t, f.serve(t))
+	ownWithWrapper.setSettings(map[string]string{"wrapper": "http://wrapper.example", "wrapperKey": "k-secret"})
+	ownWithWrapper.storage.set(userTokenKey, "tokCN")
+	ownWithWrapper.storage.set(storefrontKey, "cn")
+	ownWithWrapper.storage.set(profileKey, profile{Name: "Alex", ImageURL: "image", At: ownWithWrapper.now()})
+	ownWithWrapper.storage.set(accountsKey, []accountEntry{{ID: "legacy-1", Token: "tokCN", Name: "Alex", Storefront: "cn"}})
+	ownWithWrapper.storage.set(currentKey, "own:legacy-1")
+	if _, err := ownWithWrapper.Account(); err != nil {
+		t.Fatal(err)
+	}
+	rt := choiceByMethod(t, ownWithWrapper, SignInMethodRemoteToken)
+	if !rt.Current || !rt.Lossless {
+		t.Fatalf("own+wrapper migration = %+v, want Current and Lossless", rt)
+	}
+	fields, err := ownWithWrapper.FieldsOfAccount(rt.ID)
+	if err != nil {
+		t.Fatalf("FieldsOfAccount: %v", err)
+	}
+	if fields.WrapperURL != "http://wrapper.example" || fields.WrapperKey != "k-secret" || fields.Token != "tokCN" {
+		t.Fatalf("migrated fields = %+v", fields)
+	}
 }
 
 // Each method adds with only its own fields, the list shows profile names and

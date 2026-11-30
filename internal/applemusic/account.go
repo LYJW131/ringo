@@ -882,17 +882,6 @@ func (s *Source) migrate() {
 		if given != "" && notAToken.MatchString(given) {
 			given = ""
 		}
-		for i := range list {
-			if list[i].ID == "" {
-				list[i].ID = uuid()
-			}
-			if list[i].Method == "" {
-				list[i].Method = SignInMethodWeb
-				if given != "" && list[i].Token == given {
-					list[i].Method = SignInMethodToken
-				}
-			}
-		}
 		var p profile
 		s.storage.get(profileKey, &p)
 		inUse := s.userToken()
@@ -905,6 +894,22 @@ func (s *Source) migrate() {
 		remoteURL := strings.TrimRight(strings.TrimSpace(s.Setting("wrapper")), "/")
 		remoteKey := strings.TrimSpace(s.Setting("wrapperKey"))
 		named := strings.TrimSpace(s.Setting("wrapperAccount"))
+		for i := range list {
+			if list[i].ID == "" {
+				list[i].ID = uuid()
+			}
+			if list[i].Method == "" {
+				if remoteURL != "" && list[i].Token != "" {
+					list[i].Method = SignInMethodRemoteToken
+					list[i].WrapperURL, list[i].WrapperKey = remoteURL, remoteKey
+				} else {
+					list[i].Method = SignInMethodWeb
+					if given != "" && list[i].Token == given {
+						list[i].Method = SignInMethodToken
+					}
+				}
+			}
+		}
 		oldCurrent := s.current()
 		current := ""
 		upsert := func(entry accountEntry) accountEntry {
@@ -958,11 +963,14 @@ func (s *Source) migrate() {
 				}
 			}
 			if entry == nil {
-				list = append(list, accountEntry{ID: uuid(), Token: inUse, Method: SignInMethodWeb})
-				entry = &list[len(list)-1]
-				if given == inUse {
-					entry.Method = SignInMethodToken
+				e := accountEntry{ID: uuid(), Token: inUse, Method: SignInMethodWeb}
+				if remoteURL != "" {
+					e.Method, e.WrapperURL, e.WrapperKey = SignInMethodRemoteToken, remoteURL, remoteKey
+				} else if given == inUse {
+					e.Method = SignInMethodToken
 				}
+				list = append(list, e)
+				entry = &list[len(list)-1]
 			}
 			entry.Name, entry.ImageURL = firstNonEmptyString(entry.Name, p.Name), firstNonEmptyString(entry.ImageURL, p.ImageURL)
 			entry.Storefront = firstNonEmptyString(entry.Storefront, s.storage.getString(storefrontKey))
@@ -987,7 +995,11 @@ func (s *Source) migrate() {
 			upsert(accountEntry{Method: method, Selector: named})
 		}
 		if given != "" && given != inUse {
-			upsert(accountEntry{Method: SignInMethodToken, Token: given})
+			if remoteURL != "" {
+				upsert(accountEntry{Method: SignInMethodRemoteToken, WrapperURL: remoteURL, WrapperKey: remoteKey, Token: given})
+			} else {
+				upsert(accountEntry{Method: SignInMethodToken, Token: given})
+			}
 		}
 		if current == "" {
 			if own, ok := strings.CutPrefix(oldCurrent, "own:"); ok {
