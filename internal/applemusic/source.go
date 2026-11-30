@@ -89,15 +89,15 @@ type Source struct {
 	// settle signs in as the current account, once, before the first answer.
 	settle sync.Once
 	// migrated turns the one account kept before into the list, once.
-	migrated      sync.Once
-	acctMu        sync.Mutex
-	wrapperFailed *wrapperFailure
-
-	heldMu sync.Mutex
-	held   *heldList
+	migrated sync.Once
+	acctMu   sync.Mutex
+	acctOpMu sync.Mutex
 
 	renewMu  sync.Mutex
 	renewing *renewCall
+	watchMu  sync.Mutex
+	watch    *wrapperhost.AccountToken
+	watchOf  string
 
 	askMu     sync.Mutex
 	asking    int
@@ -229,9 +229,6 @@ func (s *Source) Setting(key string) string { return s.settings.getString(key) }
 func (s *Source) SetSetting(key, value string) error {
 	s.settings.set(key, value)
 	defer s.asked(true)()
-	if key == "wrapper" || key == "wrapperKey" || key == "source" {
-		s.retryWrapper()
-	}
 	return nil
 }
 
@@ -262,10 +259,21 @@ func (s *Source) UseAccount(id string) (*music.Account, error) {
 	return s.useAccount(id)
 }
 
-func (s *Source) AddAccount(token string) (*music.Account, error) {
+func (s *Source) AddAccount(method string, fields music.AccountFields) (*music.Account, error) {
 	defer s.asked(true)()
 	s.stopWarming()
-	return s.addAccount(tokenIn(token))
+	return s.addAccount(method, fields)
+}
+
+func (s *Source) FieldsOfAccount(id string) (music.AccountFields, error) {
+	defer s.asked(false)()
+	return s.fieldsOfAccount(id)
+}
+
+func (s *Source) UpdateAccount(id string, fields music.AccountFields) error {
+	defer s.asked(true)()
+	s.stopWarming()
+	return s.updateAccount(id, fields)
 }
 
 func (s *Source) RemoveAccount(id string) error {

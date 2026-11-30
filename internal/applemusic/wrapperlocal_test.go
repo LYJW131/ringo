@@ -33,18 +33,23 @@ func TestWrapperModeSelection(t *testing.T) {
 	if got := ts.wrapperMode(); got != "none" {
 		t.Fatalf("web sign-in uses no wrapper: %s", got)
 	}
-	ts.setSettings(map[string]string{"source": "local"})
+	put := func(a accountEntry) {
+		ts.storage.set(accountsKey, []accountEntry{a})
+		ts.storage.set(currentKey, a.choiceID())
+	}
+	put(accountEntry{ID: "local", Method: SignInMethodBuiltin})
 	if got := ts.wrapperMode(); got != "local" {
 		t.Fatalf("local with artifacts: %s", got)
 	}
-	ts.setSettings(map[string]string{"source": "remote", "wrapper": "http://wrapper.example"})
+	put(accountEntry{ID: "remote", Method: SignInMethodRemote, WrapperURL: "http://wrapper.example"})
 	if got := ts.wrapperMode(); got != "remote" {
 		t.Fatalf("remote with an address: %s", got)
 	}
-	ts.setSettings(map[string]string{"source": "remote", "wrapper": ""})
+	put(accountEntry{ID: "manual", Method: SignInMethodToken})
 	if got := ts.wrapperMode(); got != "none" {
-		t.Fatalf("remote without an address: %s", got)
+		t.Fatalf("a manual-token account uses no wrapper: %s", got)
 	}
+
 }
 
 // TestLocalWrapperSmoke exercises Ringo's own source path against the real
@@ -57,7 +62,8 @@ func TestLocalWrapperSmoke(t *testing.T) {
 	}
 	s := New(Options{DataDir: t.TempDir()})
 	defer s.Close()
-	s.settings.set("source", "local")
+	s.storage.set(accountsKey, []accountEntry{{ID: "local", Method: SignInMethodBuiltin}})
+	s.storage.set(currentKey, accountPrefix+"local")
 	if !s.HasWrapper() {
 		t.Fatal("the local wrapper artifacts are unavailable")
 	}

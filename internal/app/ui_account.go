@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"runtime"
 	"slices"
 	"strings"
@@ -60,6 +61,7 @@ func (a *app) loadAccount() {
 			lib.account = acc
 			a.adoptPages()
 			a.loadAccounts(false)
+			a.loadAccount()
 			switch {
 			case first && was == nil && acc != nil && lib.homeErr == "" && !lib.needsSignIn:
 				// Home, as it started, was already this listener's, and loading
@@ -104,108 +106,41 @@ func (a *app) promptSignInInSettings() {
 	a.signIn = signInDialog{open: true, lib: a.library, here: true, gen: a.signIn.gen + 1}
 }
 
-type wrapperSignInSource interface {
-	UsesWrapperSignIn() bool
-	SignInWrapper(appleID, password, code string) (acc *music.Account, needsCode bool, message string, err error)
-}
-
-func wrapperSignInOf(src music.Source) (wrapperSignInSource, bool) {
-	ws, ok := src.(wrapperSignInSource)
-	return ws, ok && ws.UsesWrapperSignIn()
-}
-
-// startSignIn signs in to the source asked about, off the main thread: it
-// waits for the listener at the source. A sign-in that ends after they closed
-// the dialog still counts.
+// startSignIn begins the sign-in the dialog offers. The source opens its
+// own page and answers once it finishes there; the dialog waits, and says
+// what went wrong if it doesn't.
 func (a *app) startSignIn() {
 	d := &a.signIn
+	if d.waiting || d.lib == nil {
+		return
+	}
+	gen := d.gen + 1
+	d.gen, d.waiting, d.err, d.last, d.asked = gen, true, "", d.err, time.Time{}
 	lib := d.lib
-	if lib == nil || d.waiting {
-		return
-	}
-	if ws, ok := wrapperSignInOf(lib.src); ok {
-		a.startWrapperSignIn(d, ws)
-		return
-	}
-	d.waiting, d.err, d.last = true, "", d.err
-	d.asked = time.Time{}
-	gen := d.gen
-	over := a.win
-	if d.here && a.settingsWin != nil {
-		over = a.settingsWin
-	}
-	if a.signInOver != nil {
-		a.signInOver.Store(over)
-	}
 	go func() {
 		acc, err := lib.src.SignIn()
 		a.post(func() {
-			current := a.signIn.gen == gen
-			if current {
-				a.signIn.waiting = false
-			}
-			if err != nil {
-				log := err.Error()
-				if current {
-					a.signIn.err = log
-				}
+			if d.gen != gen {
 				return
 			}
+			d.waiting = false
+			if err != nil {
+				d.err = errText(err)
+				return
+			}
+			current := d.lib == a.library
 			if current {
-				a.signIn.open = false
+				d.open = false
+				if a.settingsPage == "add-account" || a.settingsPage == "edit-account" {
+					a.settingsPage = "account"
+					a.adding = addingAccount{}
+				}
 			}
 			lib.account = acc
-			a.afterAccount()
-		})
-	}()
-}
-
-// startWrapperSignIn drives the built-in wrapper login form in the dialog.
-func (a *app) startWrapperSignIn(d *signInDialog, ws wrapperSignInSource) {
-	if d.waiting || strings.TrimSpace(d.appleID) == "" || d.password == "" {
-		return
-	}
-	d.waiting, d.err, d.last = true, "", d.err
-	d.asked = time.Time{}
-	gen := d.gen
-	appleID, password, code := strings.TrimSpace(d.appleID), d.password, strings.TrimSpace(d.code)
-	go func() {
-		acc, needsCode, message, err := ws.SignInWrapper(appleID, password, code)
-		a.post(func() {
-			current := a.signIn.gen == gen
 			if current {
-				a.signIn.waiting = false
+				a.closeSignInPage()
+				a.afterAccount()
 			}
-			if err != nil {
-				if current {
-					a.signIn.err = errText(err)
-				}
-				return
-			}
-			if needsCode {
-				if current {
-					a.signIn.needsCode = true
-					a.signIn.code = ""
-					a.signIn.last = T("Enter the verification code sent to your device.")
-				}
-				return
-			}
-			if acc == nil {
-				if current {
-					if message == "" {
-						message = T("Apple Music didn't sign you in")
-					}
-					a.signIn.err = message
-				}
-				return
-			}
-			if current {
-				a.signIn.open = false
-				a.signIn.password = ""
-				a.signIn.code = ""
-			}
-			d.lib.account = acc
-			a.afterAccount()
 		})
 	}()
 }
@@ -302,9 +237,10 @@ func (a *app) useAccount(id string) {
 	}()
 }
 
-// addAccount signs in with a media-user-token the listener pasted, as an
-// account to switch to, and switches to it.
-func (a *app) addAccount(token string) {
+// addAccount adds an account by its method, off the main thread: a remote
+// wrapper or Apple may be asked. The form stays open with what went wrong;
+// a two-factor answer asked for is a state of the form, not a failure.
+func (a *app) addAccount(method string, fields music.AccountFields) {
 	lib := a.library
 	sw := lib.switcher()
 	add := &a.adding
@@ -313,14 +249,25 @@ func (a *app) addAccount(token string) {
 	}
 	add.busy, add.err = true, ""
 	go func() {
-		acc, err := sw.AddAccount(token)
+		acc, err := sw.AddAccount(method, fields)
 		a.post(func() {
 			add.busy = false
 			if err != nil {
+				var need *music.NeedsCodeError
+				if errors.As(err, &need) {
+					add.needsCode = true
+					add.code = ""
+					add.err = ""
+					return
+				}
 				add.err = errText(err)
 				return
 			}
+			editing := add.editing
 			*add = addingAccount{}
+			if editing == "" {
+				a.settingsPage = "account"
+			}
 			lib.account = acc
 			lib.needsSetup, lib.setupReason = false, ""
 			a.afterAccount()
@@ -328,8 +275,33 @@ func (a *app) addAccount(token string) {
 	}()
 }
 
-// removeAccount forgets an account the listener signed in to, other than
-// the current one, whose way out is signing out.
+// updateAccount saves an account's edited fields off the main thread.
+func (a *app) updateAccount(id string, fields music.AccountFields) {
+	lib := a.library
+	sw := lib.switcher()
+	add := &a.adding
+	if sw == nil || add.busy {
+		return
+	}
+	add.busy, add.err = true, ""
+	go func() {
+		err := sw.UpdateAccount(id, fields)
+		a.post(func() {
+			add.busy = false
+			if err != nil {
+				add.err = errText(err)
+				return
+			}
+			*add = addingAccount{}
+			a.settingsPage = "account"
+			lib.choicesAt = time.Time{}
+			a.loadAccount()
+		})
+	}()
+}
+
+// removeAccount forgets an account. Removing the current one may switch to
+// the account used last, or sign out, which loadAccount sees.
 func (a *app) removeAccount(id string) {
 	lib := a.library
 	sw := lib.switcher()
@@ -352,10 +324,30 @@ func (a *app) removeAccount(id string) {
 // addingAccount is the Add Account… of the settings, opened: the ways to
 // add one, and the token being pasted.
 type addingAccount struct {
-	open, token bool
-	text        string
-	busy        bool
-	err         string
+	method    string
+	editing   string
+	token     string
+	wrapper   string
+	key       string
+	selector  string
+	appleID   string
+	password  string
+	code      string
+	needsCode bool
+	busy      bool
+	err       string
+}
+
+func (a addingAccount) fields() music.AccountFields {
+	return music.AccountFields{
+		Token:      a.token,
+		WrapperURL: a.wrapper,
+		WrapperKey: a.key,
+		Selector:   a.selector,
+		AppleID:    a.appleID,
+		Password:   a.password,
+		Code:       a.code,
+	}
 }
 
 // menuChoices are the accounts the account menu lists: none for one alone,
@@ -424,21 +416,7 @@ func (a *app) signInDialog(c *ui.Context, p palette, settings bool) {
 				c.After(left)
 			}
 		}
-		wrapperForm := false
-		if d.lib != nil {
-			_, wrapperForm = wrapperSignInOf(d.lib.src)
-		}
-		if wrapperForm && !waiting {
-			ui.TextInput(c.Key("apple-id"), &d.appleID).Label(T("Apple ID")).Placeholder(T("Apple ID")).FontSize(13)
-			ui.TextInput(c.Key("password"), &d.password).Label(T("Password")).Placeholder(T("Password")).Password().FontSize(13)
-			if d.needsCode {
-				ui.TextInput(c.Key("code"), &d.code).Label(T("Verification Code")).Placeholder(T("Verification Code")).FontSize(13).AutoFocus()
-			}
-		}
 		text := T("You'll sign in on a page that opens.")
-		if wrapperForm {
-			text = T("Sign in with your Apple ID and password. Apple may ask for a verification code.")
-		}
 		switch {
 		case d.err != "":
 			text = d.err
@@ -460,15 +438,7 @@ func (a *app) signInDialog(c *ui.Context, p palette, settings bool) {
 				}
 			}
 			if !waiting {
-				label := T("Sign In")
-				if wrapperForm && d.needsCode {
-					label = T("Verify")
-				}
-				ready := true
-				if wrapperForm {
-					ready = strings.TrimSpace(d.appleID) != "" && d.password != "" && (!d.needsCode || strings.TrimSpace(d.code) != "")
-				}
-				if pillButton(c.Key("ok"), nil, label, p.accent, p.onAccent).Disabled(!ready).Clicked() {
+				if pillButton(c.Key("ok"), nil, T("Sign In"), p.accent, p.onAccent).Clicked() {
 					a.startSignIn()
 				}
 			}

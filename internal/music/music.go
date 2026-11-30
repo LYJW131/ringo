@@ -220,26 +220,59 @@ type Account struct {
 	Shared bool `json:"shared,omitempty"`
 }
 
+// The sign-in methods an account carries.
+const (
+	SignInMethodWeb         = "web"
+	SignInMethodToken       = "token"
+	SignInMethodRemote      = "remote"
+	SignInMethodRemoteToken = "remote-token"
+	SignInMethodBuiltin     = "builtin"
+)
+
+// AccountFields are what adding or editing an account takes. A source uses
+// the fields of the sign-in method chosen and ignores the rest. Secrets are
+// kept only as the source already keeps its accounts, and never logged.
+type AccountFields struct {
+	Token      string `json:"token,omitempty"`
+	WrapperURL string `json:"wrapperUrl,omitempty"`
+	WrapperKey string `json:"wrapperKey,omitempty"`
+	Selector   string `json:"selector,omitempty"`
+	AppleID    string `json:"appleId,omitempty"`
+	Password   string `json:"-"`
+	Code       string `json:"-"`
+}
+
+// NeedsCodeError says a sign-in needs Apple's two-factor code before it can
+// go on. Message is what the listener is told while they type it.
+type NeedsCodeError struct{ Message string }
+
+func (e *NeedsCodeError) Error() string { return e.Message }
+
 // A Switcher is a source a listener can be signed in to with several
 // accounts at once, and switch between them without signing in again.
 // Switching is the source's own business, done on this computer: Apple, or
 // whoever holds an account, isn't told.
 type Switcher interface {
-	// Accounts lists what can be switched to: the accounts signed in to
-	// here, and those the source can borrow, the current one among them.
-	// Others it borrows are listed as last known for a while unless fresh.
-	// An error says what kept some of them from being listed, such as a
-	// wrapper not answering; the rest are listed all the same.
+	// Accounts lists what can be switched to, the current one among them.
+	// An error says what kept some of them from being listed; the rest are
+	// listed all the same.
 	Accounts(fresh bool) ([]AccountChoice, error)
 	// UseAccount switches to the account of that ID, answering it as
 	// Account would. On an error, whoever was signed in stays.
 	UseAccount(id string) (*Account, error)
-	// AddAccount signs in with a media-user-token, or the cookies it was
-	// copied with, and switches to the account. Signing in to one that's
-	// there already gives it the new token.
-	AddAccount(token string) (*Account, error)
+	// AddAccount adds an account by its sign-in method, with that method's
+	// fields, and switches to it. Signing in to one that's there already
+	// gives it the new token or wrapper fields. A *NeedsCodeError says the
+	// method needs Apple's two-factor code and nothing was added yet.
+	AddAccount(method string, fields AccountFields) (*Account, error)
+	// FieldsOfAccount is what editing the account starts from. Secrets the
+	// source keeps are included; a password typed only to sign in never is.
+	FieldsOfAccount(id string) (AccountFields, error)
+	// UpdateAccount replaces an account's editable fields. Editing the
+	// current account applies it at once; on an error nothing changes.
+	UpdateAccount(id string, fields AccountFields) error
 	// RemoveAccount forgets an account signed in to here. Removing the
-	// current one is signing out of it.
+	// current one switches to the one used last, or signs out when none is left.
 	RemoveAccount(id string) error
 }
 
@@ -251,7 +284,16 @@ type AccountChoice struct {
 	// Region is the account's storefront, or the country or region it's
 	// in as whoever lends it says, in lower case; "" when not known.
 	Region string `json:"region,omitempty"`
-	// Shared says it's lent, as Account.Shared: it can't be removed.
+	// Method is the source's sign-in method, for the list to badge. Its
+	// values are the source's own.
+	Method string `json:"method,omitempty"`
+	// Lossless says the account can play lossless audio.
+	Lossless bool `json:"lossless,omitempty"`
+	// TokenRejected says the account's manually pasted token was rejected
+	// and has to be replaced.
+	TokenRejected bool `json:"tokenRejected,omitempty"`
+	// Shared says it's lent, as Account.Shared: signing out here doesn't
+	// sign it out where it is lent from.
 	Shared  bool `json:"shared,omitempty"`
 	Current bool `json:"current,omitempty"`
 	// Used is when it was last switched to, for a menu to keep to the

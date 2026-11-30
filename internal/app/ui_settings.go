@@ -132,6 +132,7 @@ type settingsPage struct {
 	id, title string
 	icon      *ui.SVG
 	groups    []settingsGroup
+	hidden    bool
 }
 
 // settingsMatch reports whether a search, lower case, finds any of the texts.
@@ -174,7 +175,9 @@ func (a *app) settingsView(c *ui.Context) {
 		ui.Column(c).Width(settingsSidebarWidth).Shrink(0).Padding(top, 12, 14, 12).Gap(2).Background(p.sidebar).DragWindow().Children(func() {
 			a.settingsSearch(c, p)
 			for _, pg := range pages {
-				a.settingsNavItem(c, p, pg, query == "" && pg.id == current.id)
+				if !pg.hidden {
+					a.settingsNavItem(c, p, pg, query == "" && pg.id == current.id)
+				}
 			}
 		})
 		ui.Box(c).Width(1).Shrink(0).Background(p.hairline)
@@ -196,7 +199,7 @@ func (a *app) settingsView(c *ui.Context) {
 				}
 				found := false
 				for _, pg := range pages {
-					if settingsFinds(pg, query) {
+					if !pg.hidden && settingsFinds(pg, query) {
 						found = true
 						a.settingsPageView(c, p, pg, query)
 					}
@@ -541,35 +544,6 @@ func (a *app) settingsPages(c *ui.Context, p palette) []settingsPage {
 				a.changed()
 			}
 		})
-		sources := []struct {
-			value string
-			label string
-		}{
-			{"", T("Apple Music Web Sign-In (AAC only)")},
-			{"local", T("Built-in Wrapper (Lossless)")},
-			{"remote", T("Remote Wrapper (Lossless)")},
-		}
-		source := strings.ToLower(strings.TrimSpace(a.library.src.Setting("source")))
-		if source != "local" && source != "remote" {
-			source = ""
-		}
-		row(T("Sign-in Source"), T("Web sign-in plays AAC only. A wrapper is needed for lossless."), func() {
-			labels := make([]string, len(sources))
-			at := 0
-			for i, mode := range sources {
-				labels[i] = mode.label
-				if mode.value == source {
-					at = i
-				}
-			}
-			if i, ok := choice(c, "signin-source", T("Sign-in Source"), labels, at); ok {
-				a.keepSetting("source", sources[i].value)
-			}
-		})
-		if source == "remote" {
-			a.textSetting(c, p, block, "wrapper", T("Wrapper Address"), T("Remote wrapper URL. Remote mode only."), false)
-			a.textSetting(c, p, block, "wrapperKey", T("Wrapper Key"), T("Remote wrapper API key. Remote mode only."), true)
-		}
 	}}, settingsGroup{"", func(row settingsRow, block settingsBlock) {
 		row(T("Sound Check"), T("Plays every song at the same volume"), func() {
 			if ui.Switch(c.Key("normalize"), &s.Normalize).Label(T("Sound Check")).Changed() {
@@ -649,5 +623,7 @@ func (a *app) settingsPages(c *ui.Context, p palette) []settingsPage {
 		})
 	}})
 
-	return []settingsPage{general, account, playback, advanced}
+	add := settingsPage{id: "add-account", title: T("Add Account"), icon: iconPlus, hidden: true, groups: a.accountFormGroups(c, p, false)}
+	edit := settingsPage{id: "edit-account", title: T("Edit Account"), icon: iconUser, hidden: true, groups: a.accountFormGroups(c, p, true)}
+	return []settingsPage{general, account, playback, advanced, add, edit}
 }

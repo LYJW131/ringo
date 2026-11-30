@@ -46,18 +46,28 @@ func wrapperArtifactRoots() []string {
 	return []string{filepath.Clean(filepath.Join(filepath.Dir(exe), "..", "Resources"))}
 }
 
-func (s *Source) wrapperConfig() wrapperhost.Config {
-	return wrapperhost.Config{
+// wrapperConfigFor is the wrapper of one account: its own remote endpoint,
+// the built-in local wrapper, or none for an AAC account. DataDir and the
+// artifact roots are the source's either way.
+func (s *Source) wrapperConfigFor(a accountEntry) wrapperhost.Config {
+	cfg := wrapperhost.Config{
 		DataDir:       s.dataDir,
 		ArtifactRoots: wrapperArtifactRoots(),
-		Mode:          wrapperConfigMode(s.Setting("source")),
-		RemoteURL:     strings.TrimSpace(s.Setting("wrapper")),
-		RemoteKey:     strings.TrimSpace(s.Setting("wrapperKey")),
+		Mode:          "none",
 	}
+	switch a.Method {
+	case SignInMethodRemote, SignInMethodRemoteToken:
+		cfg.Mode = "remote"
+		cfg.RemoteURL = strings.TrimRight(strings.TrimSpace(a.WrapperURL), "/")
+		cfg.RemoteKey = strings.TrimSpace(a.WrapperKey)
+	case SignInMethodBuiltin:
+		cfg.Mode = "local"
+	}
+	return cfg
 }
 
-// sourceMode is how the listener signs in and where lossless keys come from:
-// Apple's web sign-in with no wrapper, the built-in wrapper, or a remote one.
+// sourceMode is the wrapper mode kept before accounts carried their own
+// methods. Migration reads it; new settings no longer have one.
 func sourceMode(v string) string {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "local":
@@ -68,15 +78,6 @@ func sourceMode(v string) string {
 		return ""
 	}
 }
-
-func wrapperConfigMode(v string) string {
-	if mode := sourceMode(v); mode != "" {
-		return mode
-	}
-	return "none"
-}
-
-func (s *Source) sourceMode() string { return sourceMode(s.Setting("source")) }
 
 // wrapperHost is the source's one wrapper host, made when first needed so
 // tests can stand amhelper in before then.
@@ -104,21 +105,41 @@ func (s *Source) wrapperHost() (*wrapperhost.Host, error) {
 	return h, nil
 }
 
-func (s *Source) configuredWrapperHost() (*wrapperhost.Host, error) {
+// configureWrapperFor points the host and a running amhelper at the wrapper of
+// a. It is passive for a remote endpoint and doesn't boot the local VM.
+func (s *Source) configureWrapperFor(a accountEntry) (*wrapperhost.Host, error) {
 	h, err := s.wrapperHost()
 	if err != nil {
 		return nil, err
 	}
-	if err := h.Configure(s.wrapperConfig()); err != nil {
+	if err := h.Configure(s.wrapperConfigFor(a)); err != nil {
 		return nil, err
 	}
 	return h, nil
 }
 
+// configureCurrentWrapper points the host at the current account's wrapper,
+// or at none for an AAC account and while signed out.
+func (s *Source) configureCurrentWrapper() (*wrapperhost.Host, error) {
+	a, ok := s.currentAccount()
+	if !ok {
+		return s.configureWrapperFor(accountEntry{})
+	}
+	return s.configureWrapperFor(a)
+}
+
+func (s *Source) configuredWrapperHost() (*wrapperhost.Host, error) {
+	return s.configureCurrentWrapper()
+}
+
 func (s *Source) wrapperMode() string {
+	a, ok := s.currentAccount()
+	if !ok || !methodUsesWrapper(a.Method) {
+		return "none"
+	}
 	h, err := s.configuredWrapperHost()
 	if err != nil {
-		if strings.TrimSpace(s.Setting("wrapper")) != "" {
+		if a.Method == SignInMethodRemote || a.Method == SignInMethodRemoteToken {
 			return "remote"
 		}
 		return "none"
@@ -126,10 +147,27 @@ func (s *Source) wrapperMode() string {
 	return h.Mode()
 }
 
-// HasWrapper says whether a wrapper is available, remote or local.
-func (s *Source) HasWrapper() bool { return s.wrapperMode() != "none" }
+// accountLossless says whether the account can play lossless: a remote
+// account with an endpoint, or a built-in one on a machine with the local
+// wrapper's artifacts.
+func (s *Source) accountLossless(a accountEntry) bool {
+	switch a.Method {
+	case SignInMethodRemote, SignInMethodRemoteToken:
+		return strings.TrimSpace(a.WrapperURL) != ""
+	case SignInMethodBuiltin:
+		h, err := s.wrapperHost()
+		return err == nil && h.LocalSupported()
+	}
+	return false
+}
 
-// hasWrapper says whether a wrapper is available, remote or local.
+// HasWrapper says whether the current account can play through a wrapper.
+func (s *Source) HasWrapper() bool {
+	a, ok := s.currentAccount()
+	return ok && methodUsesWrapper(a.Method) && s.accountLossless(a)
+}
+
+// hasWrapper says whether the current account can play through a wrapper.
 func (s *Source) hasWrapper() bool { return s.HasWrapper() }
 
 // wrapperHostError gives a wrapper host error the kind the app acts on.

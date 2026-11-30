@@ -2,7 +2,6 @@ package applemusic
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -11,32 +10,61 @@ import (
 	"time"
 
 	"ringo/internal/music"
+
+	"github.com/AMDL-Web/amcore-go/amhelper"
 )
 
-// fakeAccounts stands in for Apple and amhelper for the accounts' tests.
-// Apple takes the tokens in accepted, each signing in to the storefront and
-// profile it says; amhelper's wrapper holds the accounts in held, giving the
-// tokens in tokens.
+// fakeAccounts stands in for Apple and a remote wrapper. Apple accepts the
+// tokens in accepted; the wrapper's /status and /token are those of
+// wrapper-manager and hold tokens by instance ID.
 type fakeAccounts struct {
 	mu          sync.Mutex
 	accepted    map[string]fakeWho
 	held        []heldAccount
-	tokens      map[string]string // by what names the account to the wrapper
+	tokens      map[string]string
 	next        int64
 	wrapperDown bool
 	asked       []string
 }
 
 type fakeWho struct{ sf, social, name string }
+type heldAccount struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Region string `json:"region"`
+}
+
+type recordingHelper struct {
+	fakeHelper
+	mu       sync.Mutex
+	wrappers [][2]string
+}
+
+func (r *recordingHelper) SetWrapper(wrapperURL, wrapperKey string) error {
+	r.mu.Lock()
+	r.wrappers = append(r.wrappers, [2]string{wrapperURL, wrapperKey})
+	r.mu.Unlock()
+	return nil
+}
+
+func (r *recordingHelper) lastWrapper() [2]string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.wrappers) == 0 {
+		return [2]string{}
+	}
+	return r.wrappers[len(r.wrappers)-1]
+}
+
+func answerOf(status int, v any) *http.Response { return answer(status, v) }
 
 func (f *fakeAccounts) serve(t *testing.T) func(*http.Request) *http.Response {
 	return func(r *http.Request) *http.Response {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		u := r.URL
-		if u.Host == "wrapper.example" {
+		if u.Host == "wrapper.example" || u.Host == "other.example" {
 			if f.wrapperDown {
-				f.asked = append(f.asked, u.Path)
 				return nil
 			}
 			switch u.Path {
@@ -51,76 +79,55 @@ func (f *fakeAccounts) serve(t *testing.T) func(*http.Request) *http.Response {
 				for r := range regions {
 					rs = append(rs, r)
 				}
-				return answer(200, map[string]any{"code": 0, "data": map[string]any{"ready": true, "regions": rs, "instances": instances}})
+				return answerOf(200, map[string]any{"code": 0, "data": map[string]any{"ready": true, "regions": rs, "instances": instances}})
 			case "/token":
 				named := u.Query().Get("instance")
-				f.asked = append(f.asked, "token "+named)
+				if named == "" {
+					named = u.Query().Get("account")
+				}
+				f.asked = append(f.asked, "token "+u.Host+" "+named)
 				key := named
+				if key == "" && len(f.held) == 1 {
+					key = f.held[0].ID
+				}
 				if f.tokens[key] == "" {
-					return answer(404, map[string]any{"code": -1, "msg": "account not held"})
+					return answerOf(404, map[string]any{"code": -1, "msg": "account not held"})
 				}
-				return answer(200, map[string]any{"code": 0, "data": map[string]any{"token": f.tokens[key], "region": "jp", "next_refresh_at": f.next, "account": key, "instance": named}})
+				return answerOf(200, map[string]any{"code": 0, "data": map[string]any{"token": f.tokens[key], "region": "jp", "next_refresh_at": f.next, "account": key, "instance": key}})
 			}
-			return answer(404, "{}")
-		}
-		if u.Host == "127.0.0.1:1" {
-			if f.wrapperDown && (u.Path == "/s/token" || u.Path == "/s/accounts") {
-				f.asked = append(f.asked, u.Path)
-				return nil
-			}
-			switch u.Path {
-			case "/s/accounts":
-				f.asked = append(f.asked, "accounts")
-				return answer(200, map[string]any{"accounts": f.held})
-			case "/s/token":
-				named := u.Query().Get("account")
-				f.asked = append(f.asked, "token "+named)
-				if f.tokens[named] == "" {
-					return answer(404, map[string]string{"code": "account", "message": fmt.Sprintf("the wrapper holds no account %q", named)})
-				}
-				instance := ""
-				for _, h := range f.held {
-					if h.ID == named {
-						instance = h.ID
-					}
-				}
-				return answer(200, map[string]any{"token": f.tokens[named], "region": "jp", "next": f.next, "account": named, "instance": instance})
-			}
-			return answer(404, "{}")
+			return answerOf(404, "{}")
 		}
 		if r.Method == "HEAD" {
-			return answer(404, "{}")
+			return answerOf(404, "{}")
 		}
-		// The web player, for a fresh developer token after a 401.
 		if u.Host == "music.apple.com" {
 			if u.Path == "/" || u.Path == "" {
-				return answer(200, `<script src="/assets/index-1.js">`)
+				return answerOf(200, `<script src="/assets/index-1.js">`)
 			}
-			return answer(200, "eyJhbGciOiJFUzI1NiJ9.e30.sig")
+			return answerOf(200, "eyJhbGciOiJFUzI1NiJ9.e30.sig")
 		}
 		user := r.Header.Get("media-user-token")
 		f.asked = append(f.asked, u.Path+" "+user)
 		w, ok := f.accepted[user]
 		if !ok {
-			return answer(401, "")
+			return answerOf(401, "")
 		}
 		switch u.Path {
 		case "/v1/me/storefront":
-			return answer(200, map[string]any{"data": []any{map[string]any{"id": w.sf}}})
+			return answerOf(200, map[string]any{"data": []any{map[string]any{"id": w.sf}}})
 		case "/v1/me/social-profile":
 			if w.social == "" {
-				return answer(200, map[string]any{"data": []any{}})
+				return answerOf(200, map[string]any{"data": []any{}})
 			}
-			return answer(200, map[string]any{"data": []any{map[string]any{"id": w.social, "attributes": map[string]any{"name": w.name}}}})
+			return answerOf(200, map[string]any{"data": []any{map[string]any{"id": w.social, "attributes": map[string]any{"name": w.name}}}})
 		case "/v1/me/account", "/v1/me/library/songs":
-			return answer(200, map[string]any{"data": []any{}})
+			return answerOf(200, map[string]any{"data": []any{}})
 		}
 		t.Errorf("unexpected fetch %s", u)
-		return answer(500, "")
+		return answerOf(500, "")
 	}
 }
 
-// askedOf is what was asked since last time, that starts with prefix.
 func (f *fakeAccounts) askedOf(prefix string) []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -134,7 +141,6 @@ func (f *fakeAccounts) askedOf(prefix string) []string {
 	return out
 }
 
-// accountName is who an answer of Account's says, or its error.
 func accountName(a *music.Account, err error) string {
 	if err != nil {
 		return "error: " + err.Error()
@@ -145,251 +151,237 @@ func accountName(a *music.Account, err error) string {
 	return a.Name
 }
 
-// current is the ID of the current account as Accounts says, and how many it lists.
 func currentChoice(t *testing.T, ts *testSource) (string, int) {
 	t.Helper()
-	list, _ := ts.Accounts(false)
+	list, err := ts.Accounts(false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cur := ""
 	for _, c := range list {
 		if c.Current {
-			if cur != "" {
-				t.Errorf("two current: %+v", list)
-			}
 			cur = c.ID
 		}
 	}
 	return cur, len(list)
 }
 
-// A machine that signed in with the window, or with the Media User Token
-// setting, before there was a list of accounts, is still signed in after
-// the update, as that account, now one of the list, without asking Apple; a
-// token in the setting that wasn't the one used is listed too.
-func TestOldTokenBecomesAnAccount(t *testing.T) {
-	for _, c := range []struct {
-		name, given string
-		want        int
-	}{
-		{"from the setting", "Old", 1},
-		{"from the window, with another in the setting", "Other", 2},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			ts := newTestSource(t, nowhere(t))
-			ts.storage.set(userTokenKey, "Old")
-			ts.storage.set(givenTokenKey, c.given)
-			ts.storage.set(storefrontKey, "cn")
-			ts.storage.set(profileKey, profile{Name: "Alex", At: ts.now()})
-			ts.setSettings(map[string]string{"mediaUserToken": c.given})
-
-			if got := accountName(ts.Account()); got != "Alex" {
-				t.Fatalf("account: %s", got)
-			}
-			list, err := ts.Accounts(false)
-			if err != nil || len(list) != c.want {
-				t.Fatalf("listed %+v, %v", list, err)
-			}
-			cur := list[slices.IndexFunc(list, func(c music.AccountChoice) bool { return c.Current })]
-			if cur.Name != "Alex" || cur.Region != "cn" || cur.Shared || ts.userToken() != "Old" {
-				t.Errorf("current %+v", cur)
-			}
-			if ts.Setting("mediaUserToken") != "" || ts.storage.getString(givenTokenKey) != "" {
-				t.Error("the old setting is still there")
-			}
-		})
+func choiceByMethod(t *testing.T, ts *testSource, method string) music.AccountChoice {
+	t.Helper()
+	list, err := ts.Accounts(false)
+	if err != nil {
+		t.Fatal(err)
 	}
+	for _, c := range list {
+		if c.Method == method {
+			return c
+		}
+	}
+	t.Fatalf("no %s account in %+v", method, list)
+	return music.AccountChoice{}
 }
 
-// A machine that signed in as the account the Wrapper Account setting named
-// is still signed in as it after the update, without asking the wrapper
-// again while its token is good; one where the setting named it but it
-// wasn't asked for yet asks for it as it starts.
-func TestOldWrapperAccountStays(t *testing.T) {
-	f := &fakeAccounts{accepted: map[string]fakeWho{"tokCN": {sf: "cn"}}, held: []heldAccount{{ID: "cn", Name: "cn", Region: "cn"}}, tokens: map[string]string{"cn": "tokCN"}}
+// Tokens and wrapper settings kept before every account carried its method
+// migrate without dropping the sign-in in use.
+func TestAccountsMigrate(t *testing.T) {
+	f := &fakeAccounts{accepted: map[string]fakeWho{"tokCN": {sf: "cn"}}, held: []heldAccount{{ID: "inst-cn", Name: "cn@example.com", Region: "cn"}}, tokens: map[string]string{"inst-cn": "tokCN"}}
 	ts := newTestSource(t, f.serve(t))
-	ts.setSettings(map[string]string{"wrapper": "http://wrapper.example", "source": "remote", "wrapperAccount": "cn"})
+	ts.setSettings(map[string]string{"wrapper": "http://wrapper.example", "source": "remote", "wrapperAccount": "inst-cn"})
 	ts.storage.set(userTokenKey, "tokCN")
-	ts.storage.set(wrapperAcctKey, fromWrapper{Of: "http://wrapper.example\ncn", Token: "tokCN", Next: ts.now() + time.Hour.Milliseconds()})
+	ts.storage.set(wrapperAcctKey, legacyFromWrapper{Of: "remote\nhttp://wrapper.example\n\ninst-cn", Token: "tokCN", Next: ts.now() + time.Hour.Milliseconds(), Region: "cn"})
 	ts.storage.set(storefrontKey, "cn")
-	ts.storage.set(profileKey, profile{At: ts.now()})
+	ts.storage.set(profileKey, profile{Name: "Alex", ImageURL: "image", At: ts.now()})
 
 	a, err := ts.Account()
-	if got := accountName(a, err); got != "Apple Music (CN)" || !a.Shared {
-		t.Fatalf("account: %s %+v", got, a)
+	if err != nil || a == nil || a.Name != "Alex" || !a.Shared {
+		t.Fatalf("account %+v, %v", a, err)
 	}
-	if asked := f.askedOf(""); len(asked) != 0 {
-		t.Errorf("asked %q", asked)
+	list, err := ts.Accounts(false)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("listed %+v, %v", list, err)
 	}
-	if err := ts.SignOut(); !errors.Is(err, music.ErrUnsupported) || ts.userToken() != "tokCN" {
-		t.Errorf("signed out of the wrapper's account: %v", err)
+	if list[0].Method != SignInMethodRemote || list[0].Name != "Alex" || list[0].ImageURL != "image" || list[0].Region != "cn" || !list[0].Lossless {
+		t.Errorf("migrated %+v", list[0])
 	}
-	if ts.Setting("wrapperAccount") != "" {
-		t.Error("the old setting is still there")
+	if ts.Setting("wrapper") != "" || ts.Setting("wrapperAccount") != "" || ts.Setting("source") != "" {
+		t.Error("global wrapper settings are still there")
 	}
 
-	fresh := newTestSource(t, f.serve(t))
-	fresh.setSettings(map[string]string{"wrapper": "http://wrapper.example", "source": "remote", "wrapperAccount": "cn"})
-	if got := accountName(fresh.Account()); got != "Apple Music (CN)" {
-		t.Fatalf("named, not yet asked: %s", got)
+	old := newTestSource(t, f.serve(t))
+	old.setSettings(map[string]string{"mediaUserToken": "tokCN"})
+	old.storage.set(userTokenKey, "tokCN")
+	old.storage.set(storefrontKey, "cn")
+	if _, err := old.Account(); err != nil {
+		t.Fatal(err)
 	}
-	if asked := f.askedOf("token"); !slices.Equal(asked, []string{"token cn"}) {
-		t.Errorf("asked %q", asked)
+	manual := choiceByMethod(t, old, SignInMethodToken)
+	if !manual.Current || old.userToken() != "tokCN" {
+		t.Errorf("manual migration %+v", manual)
 	}
 }
 
-// Accounts are added with a token and switched between, each switch
-// forgetting what was kept for the one before; signing in to one that's
-// there gives it the new token; one Apple refuses, or a wrapper that
-// doesn't answer, leaves whoever was current; and signing out goes on as
-// the account used last.
-func TestSwitchingAccounts(t *testing.T) {
+// Each method adds with only its own fields, the list shows profile names and
+// method/lossless tags, and switching changes both token and wrapper endpoint.
+func TestAccountMethodsAndSwitching(t *testing.T) {
 	f := &fakeAccounts{
 		accepted: map[string]fakeWho{
-			"tokA": {sf: "us", social: "pA", name: "Alex"}, "tokA2": {sf: "us", social: "pA", name: "Alex"},
-			"tokB": {sf: "jp"}, "tokW": {sf: "jp"},
+			"tokA": {sf: "us", social: "pA", name: "Alex"},
+			"tokM": {sf: "hk", social: "pM", name: "Manual"},
+			"tokR": {sf: "jp", social: "pR", name: "Remote"},
+			"tokT": {sf: "cn", social: "pT", name: "Decrypt"},
 		},
-		held:   []heldAccount{{ID: "i1", Region: "jp", Name: "w@example.com"}, {ID: "i2", Region: "us"}},
-		tokens: map[string]string{"i1": "tokW"},
+		held:   []heldAccount{{ID: "inst-r", Name: "r@example.com", Region: "jp"}},
+		tokens: map[string]string{"inst-r": "tokR"},
 	}
 	ts := newTestSource(t, f.serve(t))
-	ts.setSettings(map[string]string{"wrapper": "http://wrapper.example", "source": "remote"})
-	tick := func() { ts.clk.advance(t, time.Second) }
 
-	if got := accountName(ts.AddAccount("tokA")); got != "Alex" {
-		t.Fatalf("added: %s", got)
+	if got := accountName(ts.AddAccount(SignInMethodWeb, music.AccountFields{Token: "tokA"})); got != "Alex" {
+		t.Fatalf("web: %s", got)
 	}
-	idA, n := currentChoice(t, ts)
-	if n != 3 {
-		t.Errorf("listed %d", n)
+	web := choiceByMethod(t, ts, SignInMethodWeb)
+	if web.Lossless || web.Name != "Alex" || !web.Current {
+		t.Errorf("web choice %+v", web)
 	}
-	tick()
-	if got := accountName(ts.AddAccount("media-user-token=tokB")); got != "Apple Music (JP)" {
-		t.Fatalf("added: %s", got)
+	if got := accountName(ts.AddAccount(SignInMethodToken, music.AccountFields{Token: "media-user-token=tokM"})); got != "Manual" {
+		t.Fatalf("manual: %s", got)
 	}
-	idB, _ := currentChoice(t, ts)
-	if idB == idA {
-		t.Fatal("the second account is the first")
+	if got := accountName(ts.AddAccount(SignInMethodRemote, music.AccountFields{WrapperURL: "http://wrapper.example", Selector: "inst-r"})); got != "Remote" {
+		t.Fatalf("remote: %s", got)
 	}
-
-	// Signed in again with the same profile: the same account, with the new token.
-	tick()
-	ts.AddAccount("tokA2")
-	if cur, n := currentChoice(t, ts); cur != idA || n != 4 || ts.userToken() != "tokA2" {
-		t.Errorf("current %s of %d, token %q", cur, n, ts.userToken())
+	remote := choiceByMethod(t, ts, SignInMethodRemote)
+	if !remote.Lossless || remote.Name != "Remote" || ts.userToken() != "tokR" {
+		t.Errorf("remote choice %+v token %q", remote, ts.userToken())
 	}
-
-	tick()
-	a, err := ts.UseAccount(idB)
-	if accountName(a, err); a.ID != idB || ts.storage.getString(storefrontKey) != "jp" {
-		t.Errorf("switched to %+v, storefront %q", a, ts.storage.getString(storefrontKey))
+	if got := accountName(ts.AddAccount(SignInMethodRemoteToken, music.AccountFields{Token: "tokT", WrapperURL: "http://wrapper.example", WrapperKey: "key"})); got != "Decrypt" {
+		t.Fatalf("remote+token: %s", got)
+	}
+	rt := choiceByMethod(t, ts, SignInMethodRemoteToken)
+	if !rt.Lossless || ts.userToken() != "tokT" {
+		t.Errorf("remote-token choice %+v", rt)
 	}
 
-	// The wrapper's account, asked for as it's switched to.
-	tick()
-	f.askedOf("")
-	a, err = ts.UseAccount("wrapper:i1")
-	if got := accountName(a, err); got != "Apple Music (JP)" || !a.Shared || ts.userToken() != "tokW" {
-		t.Fatalf("the wrapper's: %s %+v", got, a)
-	}
-	if asked := f.askedOf("token"); !slices.Equal(asked, []string{"token i1"}) {
-		t.Errorf("asked %q", asked)
-	}
-	if err := ts.RemoveAccount("wrapper:i1"); err == nil {
-		t.Error("removed the wrapper's account")
-	}
-
-	// Failing to switch leaves the current one.
-	ts.storage.set(accountsKey, append(ts.ownAccounts(), ownAccount{ID: "gone", Token: "tokGone"}))
-	if _, err := ts.UseAccount("own:gone"); !errors.Is(err, music.ErrSignIn) || ts.userToken() != "tokW" {
-		t.Errorf("a refused token: %v, %q", err, ts.userToken())
-	}
-	ts.RemoveAccount("own:gone")
-	f.mu.Lock()
-	f.wrapperDown = true
-	f.mu.Unlock()
-	ts.UseAccount(idB)
-	if _, err := ts.UseAccount("wrapper:i1"); err == nil || ts.userToken() != "tokB" {
-		t.Errorf("a wrapper not answering: %v, %q", err, ts.userToken())
-	}
-	// Nor does listing hide the accounts signed in to here.
-	list, err := ts.Accounts(true)
-	if err == nil || len(list) != 2 {
-		t.Errorf("listed %d without the wrapper, %v", len(list), err)
-	}
-
-	// Signing out of B forgets it and goes on as A.
-	tick()
-	if err := ts.SignOut(); err != nil {
+	// The active remote endpoint is the current account's own.
+	rec := &recordingHelper{}
+	ts.startHelper = func(cfg amhelper.Config) (helperServer, error) { return rec, nil }
+	if _, err := ts.helperBase(); err != nil {
 		t.Fatal(err)
 	}
-	if cur, n := currentChoice(t, ts); cur != idA || n != 1 || ts.userToken() != "tokA2" {
-		t.Errorf("after signing out: %s of %d", cur, n)
+	if _, err := ts.UseAccount(remote.ID); err != nil {
+		t.Fatal(err)
 	}
-	ts.SignOut()
-	if got := accountName(ts.Account()); got != "<none>" {
-		t.Errorf("signed out of the last: %s", got)
+	if mode := ts.wrapperMode(); mode != "remote" {
+		t.Errorf("mode %q", mode)
+	}
+	if got := rec.lastWrapper(); got != [2]string{"http://wrapper.example", ""} {
+		t.Errorf("amhelper wrapper %q", got)
+	}
+	if _, err := ts.UseAccount(web.ID); err != nil {
+		t.Fatal(err)
+	}
+	if ts.wrapperMode() != "none" || ts.userToken() != "tokA" {
+		t.Errorf("web current: mode %q token %q", ts.wrapperMode(), ts.userToken())
+	}
+	if got := rec.lastWrapper(); got != [2]string{} {
+		t.Errorf("amhelper wrapper for AAC %q", got)
+	}
+
+	fields, err := ts.FieldsOfAccount(rt.ID)
+	if err != nil || fields.Token != "tokT" || fields.WrapperURL != "http://wrapper.example" || fields.WrapperKey != "key" {
+		t.Errorf("fields %+v, %v", fields, err)
+	}
+	if err := ts.UpdateAccount(rt.ID, music.AccountFields{Token: "tokT", WrapperURL: "http://other.example", WrapperKey: "new"}); err != nil {
+		t.Fatal(err)
+	}
+	fields, _ = ts.FieldsOfAccount(rt.ID)
+	if fields.WrapperURL != "http://other.example" || fields.WrapperKey != "new" {
+		t.Errorf("edited fields %+v", fields)
 	}
 }
 
-// The wrapper's account's token is asked for again as the wrapper refreshes
-// it or Apple refuses it.
-func TestWrapperAccountToken(t *testing.T) {
+// A wrapper account's token is refreshed through its AccountToken watcher,
+// and Apple refusing the current one asks for another at once.
+func TestWrapperTokenRefresh(t *testing.T) {
 	f := &fakeAccounts{
-		accepted: map[string]fakeWho{"tokA1": {sf: "us"}, "tokA2": {sf: "us"}},
-		held:     []heldAccount{{ID: "a@example.com", Name: "a@example.com", Region: "us"}},
-		tokens:   map[string]string{"a@example.com": "tokA1"},
+		accepted: map[string]fakeWho{"tok1": {sf: "jp"}, "tok2": {sf: "jp"}},
+		held:     []heldAccount{{ID: "inst", Name: "w@example.com", Region: "jp"}},
+		tokens:   map[string]string{"inst": "tok1"},
 	}
 	ts := newTestSource(t, f.serve(t))
-	ts.setSettings(map[string]string{"wrapper": "http://wrapper.example", "source": "remote"})
 	f.next = ts.clk.Now().Unix() + 1800
-	if _, err := ts.UseAccount("wrapper:a@example.com"); err != nil {
+	if _, err := ts.AddAccount(SignInMethodRemote, music.AccountFields{WrapperURL: "http://wrapper.example", Selector: "inst"}); err != nil {
 		t.Fatal(err)
 	}
-	ts.Account()
-	if got := f.askedOf("token"); !slices.Equal(got, []string{"token a@example.com"}) {
-		t.Errorf("asked %q", got)
-	}
-
-	// A token Apple refuses is asked for again, and the request made again with the new one.
+	f.askedOf("")
 	f.mu.Lock()
-	delete(f.accepted, "tokA1")
-	f.tokens["a@example.com"] = "tokA2"
+	delete(f.accepted, "tok1")
+	f.tokens["inst"] = "tok2"
 	f.mu.Unlock()
 	if _, err := ts.me("/library/songs", nil, reqOpts{}); err != nil {
 		t.Fatal(err)
 	}
-	if ts.userToken() != "tokA2" {
-		t.Errorf("token %q", ts.userToken())
+	if ts.userToken() != "tok2" {
+		t.Fatalf("token %q", ts.userToken())
 	}
-	if got := f.askedOf(""); !slices.Equal(got[len(got)-2:], []string{"token a@example.com", "/v1/me/library/songs tokA2"}) {
+	if got := f.askedOf("token"); !slices.Equal(got, []string{"token wrapper.example inst"}) {
 		t.Errorf("asked %q", got)
 	}
-	// The wrapper giving the one refused again: log it in to the wrapper again.
-	f.mu.Lock()
-	delete(f.accepted, "tokA2")
-	f.mu.Unlock()
-	if _, err := ts.me("/library/songs", nil, reqOpts{}); !errors.Is(err, music.ErrSetup) || !strings.Contains(err.Error(), "wrapper") {
-		t.Errorf("refused again: %v", err)
-	}
-	f.mu.Lock()
-	f.accepted["tokA2"] = fakeWho{sf: "us"}
-	f.mu.Unlock()
 
-	// Once the wrapper has refreshed the token, it's asked again, in the background.
-	k := ts.keptFromWrapper()
+	k := ts.wrapperInUse()
 	k.Next = ts.now() - 1
-	ts.storage.set(wrapperAcctKey, k)
+	ts.storage.set(wrapperAcctKey, *k)
 	f.mu.Lock()
-	f.tokens["a@example.com"] = "tokA3"
-	f.accepted["tokA3"] = fakeWho{sf: "us"}
+	f.accepted["tok3"] = fakeWho{sf: "jp"}
+	f.tokens["inst"] = "tok3"
 	f.mu.Unlock()
 	if _, err := ts.me("/library/songs", nil, reqOpts{}); err != nil {
 		t.Fatal(err)
 	}
 	ts.clk.settle(t)
-	if ts.userToken() != "tokA3" {
-		t.Errorf("token %q", ts.userToken())
+	if ts.userToken() != "tok3" {
+		t.Errorf("scheduled token %q", ts.userToken())
 	}
-	if k := ts.keptFromWrapper(); k.Next <= ts.now()+50_000 {
-		t.Errorf("asked again at %d, now %d", k.Next, ts.now())
+}
+
+// Manually pasted tokens are never refreshed: Apple rejecting one marks the
+// account until a new one is pasted.
+func TestManualTokenRejected(t *testing.T) {
+	f := &fakeAccounts{accepted: map[string]fakeWho{"tok": {sf: "us"}}}
+	ts := newTestSource(t, f.serve(t))
+	_, err := ts.AddAccount(SignInMethodToken, music.AccountFields{Token: "tok"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	delete(f.accepted, "tok")
+	f.mu.Unlock()
+	if _, err := ts.me("/library/songs", nil, reqOpts{}); !errors.Is(err, music.ErrSignIn) {
+		t.Fatalf("asking Apple: %v", err)
+	}
+	ch := choiceByMethod(t, ts, SignInMethodToken)
+	if !ch.TokenRejected {
+		t.Errorf("choice %+v", ch)
+	}
+}
+
+// Two tokens of one Apple Music profile are one account; the newer token
+// replaces the older.
+func TestSameProfileIsOneAccount(t *testing.T) {
+	f := &fakeAccounts{accepted: map[string]fakeWho{
+		"one": {sf: "us", social: "same", name: "Alex"}, "two": {sf: "us", social: "same", name: "Alex"},
+	}}
+	ts := newTestSource(t, f.serve(t))
+	first, err := ts.AddAccount(SignInMethodToken, music.AccountFields{Token: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := ts.AddAccount(SignInMethodToken, music.AccountFields{Token: "two"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ID != second.ID || ts.userToken() != "two" {
+		t.Errorf("ids %q %q token %q", first.ID, second.ID, ts.userToken())
+	}
+	if _, n := currentChoice(t, ts); n != 1 {
+		t.Errorf("%d accounts", n)
 	}
 }

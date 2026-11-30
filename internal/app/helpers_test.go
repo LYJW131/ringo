@@ -96,10 +96,12 @@ type fakeSource struct {
 	autoplay     func(ids []string) ([]music.Track, error)
 
 	// music.Switcher.
-	accounts      func(fresh bool) ([]music.AccountChoice, error)
-	useAccount    func(id string) (*music.Account, error)
-	addAccount    func(token string) (*music.Account, error)
-	removeAccount func(id string) error
+	accounts        func(fresh bool) ([]music.AccountChoice, error)
+	useAccount      func(id string) (*music.Account, error)
+	addAccount      func(method string, fields music.AccountFields) (*music.Account, error)
+	fieldsOfAccount func(id string) (music.AccountFields, error)
+	updateAccount   func(id string, fields music.AccountFields) error
+	removeAccount   func(id string) error
 }
 
 func newFakeSource() *fakeSource { return &fakeSource{vals: map[string]string{}} }
@@ -315,11 +317,23 @@ func (s *fakeSource) UseAccount(id string) (*music.Account, error) {
 	}
 	return s.useAccount(id)
 }
-func (s *fakeSource) AddAccount(token string) (*music.Account, error) {
+func (s *fakeSource) AddAccount(method string, fields music.AccountFields) (*music.Account, error) {
 	if s.addAccount == nil {
 		return nil, music.ErrUnsupported
 	}
-	return s.addAccount(token)
+	return s.addAccount(method, fields)
+}
+func (s *fakeSource) FieldsOfAccount(id string) (music.AccountFields, error) {
+	if s.fieldsOfAccount == nil {
+		return music.AccountFields{}, nil
+	}
+	return s.fieldsOfAccount(id)
+}
+func (s *fakeSource) UpdateAccount(id string, fields music.AccountFields) error {
+	if s.updateAccount == nil {
+		return nil
+	}
+	return s.updateAccount(id, fields)
 }
 func (s *fakeSource) RemoveAccount(id string) error {
 	if s.removeAccount == nil {

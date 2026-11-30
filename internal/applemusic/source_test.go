@@ -67,11 +67,11 @@ func TestTokenIn(t *testing.T) {
 // What isn't a token is said before Apple is asked, and whoever is signed in stays.
 func TestAddingWhatIsntAToken(t *testing.T) {
 	ts := newTestSource(t, nowhere(t))
-	ts.storage.set(accountsKey, []ownAccount{{ID: "a", Token: "Kept"}})
-	ts.storage.set(currentKey, ownPrefix+"a")
+	ts.storage.set(accountsKey, []accountEntry{{ID: "a", Method: SignInMethodToken, Token: "Kept"}})
+	ts.storage.set(currentKey, accountPrefix+"a")
 	ts.storage.set(userTokenKey, "Kept")
 	for _, pasted := range []string{"geo=US; itspod=55", ""} {
-		if _, err := ts.AddAccount(pasted); !errors.Is(err, music.ErrSetup) || ts.userToken() != "Kept" {
+		if _, err := ts.AddAccount(SignInMethodToken, music.AccountFields{Token: pasted}); !errors.Is(err, music.ErrSetup) || ts.userToken() != "Kept" {
 			t.Errorf("%q: %v, %q", pasted, err, ts.userToken())
 		}
 	}
@@ -106,8 +106,8 @@ func TestHelperFollowsSettings(t *testing.T) {
 	if again, _ := s.helperBase(); again != base {
 		t.Error("started again with the same settings")
 	}
-	s.settings.set("wrapper", wrapper.URL)
-	s.settings.set("source", "remote")
+	s.storage.set(accountsKey, []accountEntry{{ID: "remote", Method: SignInMethodRemote, WrapperURL: wrapper.URL}})
+	s.storage.set(currentKey, accountPrefix+"remote")
 	if again, _ := s.helperBase(); again != base {
 		t.Error("started again for a new wrapper instead of following it")
 	}

@@ -51,23 +51,25 @@ The macOS app isn't notarized, so the first launch has to be allowed in System S
 
 ## Signing in
 
-You can sign in to several accounts and switch between them with a click, in the account menu at the foot of the sidebar or in Settings › Account. An account is added in one of two ways:
+You can sign in to several accounts and switch between them with a click, in the account menu at the foot of the sidebar or in Settings › Account. Settings › Account › Add Account… offers five sign-in methods, and each account keeps its own:
 
-1. **On Apple's page**: click Sign In at the foot of the sidebar, or Settings › Account › Add Account…, and sign in on Apple's own page. The page can't use a passkey or a security key.
-2. **With a media-user-token**: at [music.apple.com](https://music.apple.com), signed in, open the developer tools, copy the value of the `media-user-token` cookie, and paste it in Settings › Account › Add Account… › Use a Media User Token.
+1. **Web sign-in**: sign in on Apple's own page. The page can't use a passkey or a security key, and the account plays AAC.
+2. **Manual token**: paste the value of the `media-user-token` cookie from [music.apple.com](https://music.apple.com). It plays AAC, and Apple rejecting it asks for a new one.
+3. **Remote wrapper**: give the wrapper's address, its key if it asks for one, and the exact account (Apple ID or instance ID; empty means its only or first ready account). The wrapper supplies and refreshes the token, and the account can play lossless.
+4. **Remote wrapper + token**: paste the token and give the wrapper's address and key. The token is the account; the wrapper only decrypts, and the account can play lossless.
+5. **Built-in wrapper**: sign in with Apple ID, password and the verification code in the app. The bundled wrapper holds the account, which can play lossless.
 
-With a Wrapper Address filled in, and a wrapper-manager that gives its accounts' tokens (AMDL-Web's does), the accounts ready in it are in the list too, to switch to without adding them. They have no Sign Out: to leave one, switch to another account.
+Accounts of all five kinds stand side by side in the list, each with its profile picture and name as last seen, its region, its method, and whether it can play lossless. Their menu edits the fields of its method or removes it; an account a wrapper holds has no Sign Out, so switch to another account or remove it.
 
 Signed out, you can browse the catalog, search and open pages. Playing, the library and recommendations need an account.
 
 ## Lossless, High Efficiency and Dolby Atmos
 
-Lossless, Hi-Res Lossless, High Efficiency and Dolby Atmos play through a [wrapper-manager](https://github.com/AMDL-Web/wrapper/tree/amdl/manager):
+Lossless, Hi-Res Lossless, High Efficiency and Dolby Atmos play through the current account's wrapper: its own remote [wrapper-manager](https://github.com/AMDL-Web/wrapper/tree/amdl/manager), or the built-in one. Switching accounts switches the wrapper amhelper decrypts through; an account without one plays AAC.
 
-1. Run one and log an Apple Music account in to it.
-2. Fill in **Wrapper Address** in Settings › Playback, and **Wrapper Key** if the wrapper is behind a gateway that asks for one.
-3. Set Streaming to High Efficiency (HE-AAC, 64 kbps), Lossless (up to 24-bit/48 kHz) or Hi-Res Lossless (up to 24-bit/192 kHz) in Settings › Playback.
-4. Set Dolby Atmos to Headphones or Speakers: songs with a Dolby Atmos version then play as Apple's rendering of it for headphones (heard in space only through headphones, without head tracking), or as Dolby's mix of it down to stereo. Both are 256 kbps AAC, so those songs no longer play lossless. Ringo plays stereo only, and doesn't decode the 5.1 bed.
+1. Add the account as **Remote wrapper**, **Remote wrapper + token** or **Built-in wrapper** in Settings › Account.
+2. Set Streaming to High Efficiency (HE-AAC, 64 kbps), Lossless (up to 24-bit/48 kHz) or Hi-Res Lossless (up to 24-bit/192 kHz) in Settings › Playback.
+3. Set Dolby Atmos to Headphones or Speakers: songs with a Dolby Atmos version then play as Apple's rendering of it for headphones (heard in space only through headphones, without head tracking), or as Dolby's mix of it down to stereo. Both are 256 kbps AAC, so those songs no longer play lossless. Ringo plays stereo only, and doesn't decode the 5.1 bed.
 
 Without a wrapper, or where a song has none of what's asked, it plays as 256 kbps AAC. Anyone who can reach the wrapper's port can use the accounts it holds: don't expose one without a key to the internet.
 

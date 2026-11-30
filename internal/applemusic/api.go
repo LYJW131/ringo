@@ -155,6 +155,10 @@ func (s *Source) signInAgain() error {
 	if s.wrapperInUse() != nil {
 		return fail("setup", i18n.T("Apple Music didn't accept the token of the wrapper's account. Log it in to the wrapper again."))
 	}
+	if a, ok := s.currentAccount(); ok && methodHasManualToken(a.Method) {
+		s.markTokenRejected(a.ID)
+		return fail("signIn", i18n.T("This token was rejected. Paste a new one."))
+	}
 	return fail("signIn", i18n.T("Apple Music didn't accept the sign-in. Sign in again."))
 }
 

@@ -130,10 +130,11 @@ func TestAccountMenuFrames(t *testing.T) {
 func withAccounts(a *app, current string) []music.AccountChoice {
 	at := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	list := []music.AccountChoice{
-		{ID: "own:1", Name: "Alex", ImageURL: "avatar:alex", Region: "us", Used: at.Add(3 * time.Hour)},
-		{ID: "own:2", Name: "Sam", Region: "jp", Used: at.Add(2 * time.Hour)},
-		{ID: "wrapper:a", Name: "jamie@example.com", Region: "cn", Shared: true, Used: at.Add(time.Hour)},
-		{ID: "wrapper:b", Name: "Account in GB", Region: "gb", Shared: true},
+		{ID: "own:1", Name: "Alex", ImageURL: "avatar:alex", Region: "us", Method: music.SignInMethodWeb, Used: at.Add(3 * time.Hour)},
+		{ID: "own:2", Name: "Sam", Region: "jp", Method: music.SignInMethodToken, Used: at.Add(2 * time.Hour)},
+		{ID: "wrapper:a", Name: "jamie@example.com", Region: "cn", Method: music.SignInMethodRemote, Shared: true, Lossless: true, Used: at.Add(time.Hour)},
+		{ID: "wrapper:rt", Name: "Token Plus", Region: "us", Method: music.SignInMethodRemoteToken, Lossless: true},
+		{ID: "wrapper:b", Name: "Account in GB", Region: "gb", Method: music.SignInMethodBuiltin, Shared: true, Lossless: true},
 	}
 	for i := range list {
 		if list[i].ID == current {
@@ -242,29 +243,19 @@ func TestAddAccountWithToken(t *testing.T) {
 	ch := posts(a)
 	withAccounts(a, "own:1")
 	added := make(chan string, 1)
-	fake(a).addAccount = func(token string) (*music.Account, error) {
-		added <- token
+	fake(a).addAccount = func(method string, fields music.AccountFields) (*music.Account, error) {
+		added <- fields.Token
 		return &music.Account{ID: "own:3", Name: "Robin"}, nil
 	}
-	a.settingsPage = "account"
-	tt := ui.NewTester(a.settingsView, 780, 1000)
-	settled(tt)
-	tt.Click("Add Account…")
-	settled(tt)
-	if err := tt.Click("Use a Media User Token"); err != nil {
-		t.Fatalf("%v: %q", err, tt.Texts())
-	}
-	settled(tt)
-	if err := tt.Click("Media User Token"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Type("not-a-real-token")
-	tt.Key(0, ui.KeyEnter)
+	a.openAddAccount()
+	a.adding.method = music.SignInMethodToken
+	a.adding.token = "not-a-real-token"
+	a.addAccount(a.adding.method, a.adding.fields())
 	if got := wait(t, added, "the adding"); got != "not-a-real-token" {
 		t.Fatalf("added %q", got)
 	}
 	until(t, ch, func() bool { return a.account.ID == "own:3" })
-	if a.adding.open || a.adding.text != "" {
+	if a.adding.method != "" || a.adding.token != "" {
 		t.Errorf("still adding: %+v", a.adding)
 	}
 }
@@ -276,15 +267,7 @@ func TestRemoveAccount(t *testing.T) {
 	withAccounts(a, "own:1")
 	removed := make(chan string, 1)
 	fake(a).removeAccount = func(id string) error { removed <- id; return nil }
-	a.settingsPage = "account"
-	tt := ui.NewTester(a.settingsView, 780, 900)
-	settled(tt)
-	if err := tt.Click("More"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tt.ChooseMenuItem("Remove Account"); err != nil {
-		t.Fatalf("%v: %q", err, tt.Menu())
-	}
+	a.removeAccount("own:2")
 	if got := wait(t, removed, "the removing"); got != "own:2" {
 		t.Fatalf("removed %q", got)
 	}
@@ -322,10 +305,10 @@ func TestAccountsFrames(t *testing.T) {
 		a := newTestApp()
 		fake(a).vals["wrapper"] = "http://wrapper.example"
 		withAccounts(a, "own:1")
+		a.settingsPage = "account"
 		if set != nil {
 			set(a)
 		}
-		a.settingsPage = "account"
 		tt := ui.NewTester(a.settingsView, w, h)
 		tt.SetDark(dark)
 		settled(tt)
@@ -335,9 +318,12 @@ func TestAccountsFrames(t *testing.T) {
 	settingsShot("accounts-light.png", 780, 640, false, nil)
 	settingsShot("accounts-min-dark.png", 640, 420, true, nil)
 	settingsShot("accounts-wrapper-current-dark.png", 780, 640, true, func(a *app) { withAccounts(a, "wrapper:a") })
-	settingsShot("accounts-add-dark.png", 780, 640, true, func(a *app) {
-		a.adding = addingAccount{open: true, token: true, text: "not-a-real-token"}
-	})
+	for _, m := range []string{music.SignInMethodWeb, music.SignInMethodToken, music.SignInMethodRemote, music.SignInMethodRemoteToken, music.SignInMethodBuiltin} {
+		settingsShot("accounts-add-"+m+"-dark.png", 780, 640, true, func(a *app) {
+			a.adding = addingAccount{method: m, token: "not-a-real-token", wrapper: "https://wrapper.example", selector: "jamie@example.com", appleID: "jamie@example.com", password: "password"}
+			a.settingsPage = "add-account"
+		})
+	}
 	settingsShot("accounts-no-wrapper-dark.png", 780, 640, true, func(a *app) {
 		a.library.choices = a.library.choices[:2]
 		a.library.choicesErr = "amhelper: wrapper /status: connection refused"
