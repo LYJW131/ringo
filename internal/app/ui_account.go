@@ -61,7 +61,6 @@ func (a *app) loadAccount() {
 			lib.account = acc
 			a.adoptPages()
 			a.loadAccounts(false)
-			a.loadAccount()
 			switch {
 			case first && was == nil && acc != nil && lib.homeErr == "" && !lib.needsSignIn:
 				// Home, as it started, was already this listener's, and loading
