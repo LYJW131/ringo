@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -13,21 +14,43 @@ import (
 // artifacts here only have to exist: choosing a mode never boots the VM.
 func TestWrapperModeSelection(t *testing.T) {
 	root := t.TempDir()
-	bin := filepath.Join(root, "amdl-vz")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	rt := filepath.Join(root, "vz-runtime")
-	if err := os.MkdirAll(rt, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"Image", "amdl-vz-initramfs.cpio.gz"} {
-		if err := os.WriteFile(filepath.Join(rt, name), []byte("test"), 0o644); err != nil {
+	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
+		bin := filepath.Join(root, "amdl-vz")
+		if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
+		rt := filepath.Join(root, "vz-runtime")
+		if err := os.MkdirAll(rt, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"Image", "amdl-vz-initramfs.cpio.gz"} {
+			if err := os.WriteFile(filepath.Join(rt, name), []byte("test"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Setenv("WRAPPERHOST_VZ_BIN", bin)
+		t.Setenv("WRAPPERHOST_VZ_RUNTIME", rt)
+	} else {
+		mgrName := "wrapper-manager"
+		srvName := "native-lite-server"
+		if runtime.GOOS == "windows" {
+			mgrName += ".exe"
+			srvName += ".exe"
+		}
+		mgr := filepath.Join(root, mgrName)
+		if err := os.WriteFile(mgr, []byte("stub"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		rt := filepath.Join(root, "native-runtime")
+		if err := os.MkdirAll(rt, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(rt, srvName), []byte("stub"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("WRAPPERHOST_NATIVE_MANAGER", mgr)
+		t.Setenv("WRAPPERHOST_NATIVE_RUNTIME", rt)
 	}
-	t.Setenv("WRAPPERHOST_VZ_BIN", bin)
-	t.Setenv("WRAPPERHOST_VZ_RUNTIME", rt)
 
 	ts := newTestSource(t, nowhere(t))
 	if got := ts.wrapperMode(); got != "none" {

@@ -3,3 +3,4 @@
 mygo_windows_*.syso
 /ringo
 /node_modules/
+/resources/windows-amd64/
