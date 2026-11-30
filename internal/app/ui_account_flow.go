@@ -149,7 +149,7 @@ func (a *app) accountFormStatus(c *ui.Context, p palette, form *addingAccount) {
 	switch {
 	case form.remoteProbing:
 		ui.Text(c, T("Connecting to wrapper…")).FontSize(12).TextColor(p.muted)
-	case form.busy:
+	case form.busy && form.method != music.SignInMethodBuiltin:
 		ui.Text(c, T("Signing in…")).FontSize(12).TextColor(p.muted)
 	case form.err != "":
 		ui.Text(c, form.err).FontSize(12).TextColor(p.accent).LineHeight(1.4)
@@ -220,6 +220,9 @@ func (a *app) addAccountTabFields(c *ui.Context, p palette, form *addingAccount,
 		label := T("Sign In")
 		if form.needsCode {
 			label = T("Verify")
+		}
+		if form.busy {
+			label = T("Signing in…")
 		}
 		ready := strings.TrimSpace(form.appleID) != "" && form.password != "" && (!form.needsCode || strings.TrimSpace(form.code) != "")
 		if ui.PrimaryButton(c.Key("submit"), label).Disabled(form.busy || !ready).Clicked() {

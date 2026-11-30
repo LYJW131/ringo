@@ -938,3 +938,39 @@ func TestAccountRowWaitsForTheAccount(t *testing.T) {
 		t.Error("who's signed in doesn't show")
 	}
 }
+
+// Built-in sign-in shows "Signing in…" directly on the submit button instead of
+// adding a separate status line below it.
+func TestBuiltinSignInBusyButton(t *testing.T) {
+	a := newTestApp()
+	a.signIn.open = true
+	a.adding = addingAccount{
+		method:   music.SignInMethodBuiltin,
+		appleID:  "user@example.com",
+		password: "secret",
+		busy:     true,
+	}
+	tt := ui.NewTester(a.view, 900, 680)
+	tt.SetDark(true)
+	tt.Frame()
+
+	count := 0
+	for _, txt := range tt.Texts() {
+		if txt == "Signing in…" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("expected exactly 1 \"Signing in…\" text (on button only), got %d in %q", count, tt.Texts())
+	}
+	if tt.HasText("Sign In") {
+		t.Fatalf("submit button should say Signing in… while busy, got %q", tt.Texts())
+	}
+
+	if dir := os.Getenv("MM_FRAMES"); dir != "" {
+		i18n.SetLanguage(i18n.Chinese)
+		t.Cleanup(func() { i18n.SetLanguage(i18n.English) })
+		tt.Frame()
+		saveFrame(t, dir, "builtin-signin-busy-zh.png", tt.Image())
+	}
+}
