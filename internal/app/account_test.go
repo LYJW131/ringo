@@ -974,3 +974,53 @@ func TestBuiltinSignInBusyButton(t *testing.T) {
 		saveFrame(t, dir, "builtin-signin-busy-zh.png", tt.Image())
 	}
 }
+
+// Pressing Enter in the built-in sign-in inputs submits both the initial Sign
+// In step and the 2FA Verify step (whose code input auto-focuses).
+func TestBuiltinSignInEnterSubmits(t *testing.T) {
+	a := newTestApp()
+	ch := posts(a)
+	calls := make(chan music.AccountFields, 4)
+	fake(a).addAccount = func(method string, fields music.AccountFields) (*music.Account, error) {
+		if method != music.SignInMethodBuiltin {
+			t.Errorf("unexpected method %q", method)
+		}
+		calls <- fields
+		if fields.Code == "" {
+			return nil, &music.NeedsCodeError{}
+		}
+		return &music.Account{ID: "1", Name: fields.AppleID}, nil
+	}
+	a.signIn.open = true
+	a.adding = addingAccount{
+		method:   music.SignInMethodBuiltin,
+		appleID:  "user@example.com",
+		password: "secret",
+	}
+	tt := ui.NewTester(a.view, 900, 680)
+	tt.Frame()
+
+	// Apple ID auto-focuses; Tab moves to Password; Enter submits Sign In.
+	tt.Key(0, ui.KeyTab)
+	tt.Frame()
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+
+	first := wait(t, calls, "first Enter submit")
+	if first.AppleID != "user@example.com" || first.Password != "secret" || first.Code != "" {
+		t.Fatalf("unexpected first submit: %+v", first)
+	}
+	until(t, ch, func() bool { return a.adding.needsCode && !a.adding.busy })
+	tt.Frame()
+
+	// Verification Code auto-focuses; typing digits and pressing Enter submits Verify.
+	tt.Type("123456")
+	tt.Key(0, ui.KeyEnter)
+	tt.Frame()
+
+	second := wait(t, calls, "second Enter submit (verify)")
+	if second.Code != "123456" {
+		t.Fatalf("expected verification code 123456, got %+v", second)
+	}
+	until(t, ch, func() bool { return a.account != nil })
+}
