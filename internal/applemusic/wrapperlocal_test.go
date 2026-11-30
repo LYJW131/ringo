@@ -8,9 +8,9 @@ import (
 	"testing"
 )
 
-// The wrapper mode chooses a remote address first in automatic mode, then the
-// bundled local wrapper, and an explicit remote mode without an address is
-// none. The artifacts here only have to exist: choosing a mode never boots the VM.
+// The source chooses no wrapper for web sign-in, the bundled local wrapper,
+// or a remote one; an explicit remote mode without an address is none. The
+// artifacts here only have to exist: choosing a mode never boots the VM.
 func TestWrapperModeSelection(t *testing.T) {
 	root := t.TempDir()
 	bin := filepath.Join(root, "amdl-vz")
@@ -30,15 +30,18 @@ func TestWrapperModeSelection(t *testing.T) {
 	t.Setenv("WRAPPERHOST_VZ_RUNTIME", rt)
 
 	ts := newTestSource(t, nowhere(t))
-	ts.setSettings(map[string]string{"wrapperMode": "auto"})
+	if got := ts.wrapperMode(); got != "none" {
+		t.Fatalf("web sign-in uses no wrapper: %s", got)
+	}
+	ts.setSettings(map[string]string{"source": "local"})
 	if got := ts.wrapperMode(); got != "local" {
-		t.Fatalf("automatic with local artifacts: %s", got)
+		t.Fatalf("local with artifacts: %s", got)
 	}
-	ts.setSettings(map[string]string{"wrapper": "http://wrapper.example"})
+	ts.setSettings(map[string]string{"source": "remote", "wrapper": "http://wrapper.example"})
 	if got := ts.wrapperMode(); got != "remote" {
-		t.Fatalf("automatic with a remote address: %s", got)
+		t.Fatalf("remote with an address: %s", got)
 	}
-	ts.setSettings(map[string]string{"wrapperMode": "remote", "wrapper": ""})
+	ts.setSettings(map[string]string{"source": "remote", "wrapper": ""})
 	if got := ts.wrapperMode(); got != "none" {
 		t.Fatalf("remote without an address: %s", got)
 	}
@@ -54,7 +57,7 @@ func TestLocalWrapperSmoke(t *testing.T) {
 	}
 	s := New(Options{DataDir: t.TempDir()})
 	defer s.Close()
-	s.settings.set("wrapperMode", "local")
+	s.settings.set("source", "local")
 	if !s.HasWrapper() {
 		t.Fatal("the local wrapper artifacts are unavailable")
 	}

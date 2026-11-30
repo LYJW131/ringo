@@ -21,6 +21,13 @@ type signInDialog struct {
 	gen     int // counts the ones started, to tell the last
 	err     string
 
+	// Built-in-wrapper sign-in fields. The password is kept only while the
+	// two-factor step still needs it and is never written or logged.
+	appleID   string
+	password  string
+	code      string
+	needsCode bool
+
 	// asked is when the dialog first showed this sign-in on its way, by the
 	// view's clock, and last is the error of the one before. Until it has
 	// gone on for signInSettle, the dialog shows what it did, as one that
@@ -97,6 +104,16 @@ func (a *app) promptSignInInSettings() {
 	a.signIn = signInDialog{open: true, lib: a.library, here: true, gen: a.signIn.gen + 1}
 }
 
+type wrapperSignInSource interface {
+	UsesWrapperSignIn() bool
+	SignInWrapper(appleID, password, code string) (acc *music.Account, needsCode bool, message string, err error)
+}
+
+func wrapperSignInOf(src music.Source) (wrapperSignInSource, bool) {
+	ws, ok := src.(wrapperSignInSource)
+	return ws, ok && ws.UsesWrapperSignIn()
+}
+
 // startSignIn signs in to the source asked about, off the main thread: it
 // waits for the listener at the source. A sign-in that ends after they closed
 // the dialog still counts.
@@ -104,6 +121,10 @@ func (a *app) startSignIn() {
 	d := &a.signIn
 	lib := d.lib
 	if lib == nil || d.waiting {
+		return
+	}
+	if ws, ok := wrapperSignInOf(lib.src); ok {
+		a.startWrapperSignIn(d, ws)
 		return
 	}
 	d.waiting, d.err, d.last = true, "", d.err
@@ -134,6 +155,56 @@ func (a *app) startSignIn() {
 				a.signIn.open = false
 			}
 			lib.account = acc
+			a.afterAccount()
+		})
+	}()
+}
+
+// startWrapperSignIn drives the built-in wrapper login form in the dialog.
+func (a *app) startWrapperSignIn(d *signInDialog, ws wrapperSignInSource) {
+	if d.waiting || strings.TrimSpace(d.appleID) == "" || d.password == "" {
+		return
+	}
+	d.waiting, d.err, d.last = true, "", d.err
+	d.asked = time.Time{}
+	gen := d.gen
+	appleID, password, code := strings.TrimSpace(d.appleID), d.password, strings.TrimSpace(d.code)
+	go func() {
+		acc, needsCode, message, err := ws.SignInWrapper(appleID, password, code)
+		a.post(func() {
+			current := a.signIn.gen == gen
+			if current {
+				a.signIn.waiting = false
+			}
+			if err != nil {
+				if current {
+					a.signIn.err = errText(err)
+				}
+				return
+			}
+			if needsCode {
+				if current {
+					a.signIn.needsCode = true
+					a.signIn.code = ""
+					a.signIn.last = T("Enter the verification code sent to your device.")
+				}
+				return
+			}
+			if acc == nil {
+				if current {
+					if message == "" {
+						message = T("Apple Music didn't sign you in")
+					}
+					a.signIn.err = message
+				}
+				return
+			}
+			if current {
+				a.signIn.open = false
+				a.signIn.password = ""
+				a.signIn.code = ""
+			}
+			d.lib.account = acc
 			a.afterAccount()
 		})
 	}()
@@ -353,7 +424,21 @@ func (a *app) signInDialog(c *ui.Context, p palette, settings bool) {
 				c.After(left)
 			}
 		}
+		wrapperForm := false
+		if d.lib != nil {
+			_, wrapperForm = wrapperSignInOf(d.lib.src)
+		}
+		if wrapperForm && !waiting {
+			ui.TextInput(c.Key("apple-id"), &d.appleID).Label(T("Apple ID")).Placeholder(T("Apple ID")).FontSize(13)
+			ui.TextInput(c.Key("password"), &d.password).Label(T("Password")).Placeholder(T("Password")).Password().FontSize(13)
+			if d.needsCode {
+				ui.TextInput(c.Key("code"), &d.code).Label(T("Verification Code")).Placeholder(T("Verification Code")).FontSize(13).AutoFocus()
+			}
+		}
 		text := T("You'll sign in on a page that opens.")
+		if wrapperForm {
+			text = T("Sign in with your Apple ID and password. Apple may ask for a verification code.")
+		}
 		switch {
 		case d.err != "":
 			text = d.err
@@ -374,8 +459,18 @@ func (a *app) signInDialog(c *ui.Context, p palette, settings bool) {
 					a.closeSignInPage()
 				}
 			}
-			if !waiting && pillButton(c.Key("ok"), nil, T("Sign In"), p.accent, p.onAccent).Clicked() {
-				a.startSignIn()
+			if !waiting {
+				label := T("Sign In")
+				if wrapperForm && d.needsCode {
+					label = T("Verify")
+				}
+				ready := true
+				if wrapperForm {
+					ready = strings.TrimSpace(d.appleID) != "" && d.password != "" && (!d.needsCode || strings.TrimSpace(d.code) != "")
+				}
+				if pillButton(c.Key("ok"), nil, label, p.accent, p.onAccent).Disabled(!ready).Clicked() {
+					a.startSignIn()
+				}
 			}
 		})
 	})

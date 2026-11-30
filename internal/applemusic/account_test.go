@@ -34,6 +34,35 @@ func (f *fakeAccounts) serve(t *testing.T) func(*http.Request) *http.Response {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		u := r.URL
+		if u.Host == "wrapper.example" {
+			if f.wrapperDown {
+				f.asked = append(f.asked, u.Path)
+				return nil
+			}
+			switch u.Path {
+			case "/status":
+				instances := make([]map[string]any, 0, len(f.held))
+				regions := map[string]bool{}
+				for _, h := range f.held {
+					instances = append(instances, map[string]any{"id": h.ID, "name": h.Name, "region": h.Region, "ready": true})
+					regions[h.Region] = true
+				}
+				var rs []string
+				for r := range regions {
+					rs = append(rs, r)
+				}
+				return answer(200, map[string]any{"code": 0, "data": map[string]any{"ready": true, "regions": rs, "instances": instances}})
+			case "/token":
+				named := u.Query().Get("instance")
+				f.asked = append(f.asked, "token "+named)
+				key := named
+				if f.tokens[key] == "" {
+					return answer(404, map[string]any{"code": -1, "msg": "account not held"})
+				}
+				return answer(200, map[string]any{"code": 0, "data": map[string]any{"token": f.tokens[key], "region": "jp", "next_refresh_at": f.next, "account": key, "instance": named}})
+			}
+			return answer(404, "{}")
+		}
 		if u.Host == "127.0.0.1:1" {
 			if f.wrapperDown && (u.Path == "/s/token" || u.Path == "/s/accounts") {
 				f.asked = append(f.asked, u.Path)
@@ -175,9 +204,9 @@ func TestOldTokenBecomesAnAccount(t *testing.T) {
 // again while its token is good; one where the setting named it but it
 // wasn't asked for yet asks for it as it starts.
 func TestOldWrapperAccountStays(t *testing.T) {
-	f := &fakeAccounts{accepted: map[string]fakeWho{"tokCN": {sf: "cn"}}, tokens: map[string]string{"cn": "tokCN"}}
+	f := &fakeAccounts{accepted: map[string]fakeWho{"tokCN": {sf: "cn"}}, held: []heldAccount{{ID: "cn", Name: "cn", Region: "cn"}}, tokens: map[string]string{"cn": "tokCN"}}
 	ts := newTestSource(t, f.serve(t))
-	ts.setSettings(map[string]string{"wrapper": "http://wrapper.example", "wrapperAccount": "cn"})
+	ts.setSettings(map[string]string{"wrapper": "http://wrapper.example", "source": "remote", "wrapperAccount": "cn"})
 	ts.storage.set(userTokenKey, "tokCN")
 	ts.storage.set(wrapperAcctKey, fromWrapper{Of: "http://wrapper.example\ncn", Token: "tokCN", Next: ts.now() + time.Hour.Milliseconds()})
 	ts.storage.set(storefrontKey, "cn")
@@ -198,7 +227,7 @@ func TestOldWrapperAccountStays(t *testing.T) {
 	}
 
 	fresh := newTestSource(t, f.serve(t))
-	fresh.setSettings(map[string]string{"wrapper": "http://wrapper.example", "wrapperAccount": "cn"})
+	fresh.setSettings(map[string]string{"wrapper": "http://wrapper.example", "source": "remote", "wrapperAccount": "cn"})
 	if got := accountName(fresh.Account()); got != "Apple Music (CN)" {
 		t.Fatalf("named, not yet asked: %s", got)
 	}
@@ -222,7 +251,7 @@ func TestSwitchingAccounts(t *testing.T) {
 		tokens: map[string]string{"i1": "tokW"},
 	}
 	ts := newTestSource(t, f.serve(t))
-	ts.setSettings(map[string]string{"wrapper": "http://wrapper.example"})
+	ts.setSettings(map[string]string{"wrapper": "http://wrapper.example", "source": "remote"})
 	tick := func() { ts.clk.advance(t, time.Second) }
 
 	if got := accountName(ts.AddAccount("tokA")); got != "Alex" {
@@ -306,10 +335,11 @@ func TestSwitchingAccounts(t *testing.T) {
 func TestWrapperAccountToken(t *testing.T) {
 	f := &fakeAccounts{
 		accepted: map[string]fakeWho{"tokA1": {sf: "us"}, "tokA2": {sf: "us"}},
+		held:     []heldAccount{{ID: "a@example.com", Name: "a@example.com", Region: "us"}},
 		tokens:   map[string]string{"a@example.com": "tokA1"},
 	}
 	ts := newTestSource(t, f.serve(t))
-	ts.setSettings(map[string]string{"wrapper": "http://wrapper.example"})
+	ts.setSettings(map[string]string{"wrapper": "http://wrapper.example", "source": "remote"})
 	f.next = ts.clk.Now().Unix() + 1800
 	if _, err := ts.UseAccount("wrapper:a@example.com"); err != nil {
 		t.Fatal(err)

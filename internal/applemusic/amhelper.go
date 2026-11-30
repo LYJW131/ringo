@@ -50,11 +50,33 @@ func (s *Source) wrapperConfig() wrapperhost.Config {
 	return wrapperhost.Config{
 		DataDir:       s.dataDir,
 		ArtifactRoots: wrapperArtifactRoots(),
-		Mode:          strings.TrimSpace(s.Setting("wrapperMode")),
+		Mode:          wrapperConfigMode(s.Setting("source")),
 		RemoteURL:     strings.TrimSpace(s.Setting("wrapper")),
 		RemoteKey:     strings.TrimSpace(s.Setting("wrapperKey")),
 	}
 }
+
+// sourceMode is how the listener signs in and where lossless keys come from:
+// Apple's web sign-in with no wrapper, the built-in wrapper, or a remote one.
+func sourceMode(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "local":
+		return "local"
+	case "remote":
+		return "remote"
+	default:
+		return ""
+	}
+}
+
+func wrapperConfigMode(v string) string {
+	if mode := sourceMode(v); mode != "" {
+		return mode
+	}
+	return "none"
+}
+
+func (s *Source) sourceMode() string { return sourceMode(s.Setting("source")) }
 
 // wrapperHost is the source's one wrapper host, made when first needed so
 // tests can stand amhelper in before then.
@@ -64,7 +86,9 @@ func (s *Source) wrapperHost() (*wrapperhost.Host, error) {
 	if s.wrapperHostV != nil {
 		return s.wrapperHostV, nil
 	}
+	client := *s.client
 	h, err := wrapperhost.New(wrapperhost.Options{
+		HTTPClient: &client,
 		StartAmhelper: func(cfg amhelper.Config) (wrapperhost.AmhelperServer, error) {
 			helper, err := s.startHelper(cfg)
 			if err != nil {

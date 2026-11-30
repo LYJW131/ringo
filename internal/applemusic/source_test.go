@@ -107,6 +107,7 @@ func TestHelperFollowsSettings(t *testing.T) {
 		t.Error("started again with the same settings")
 	}
 	s.settings.set("wrapper", wrapper.URL)
+	s.settings.set("source", "remote")
 	if again, _ := s.helperBase(); again != base {
 		t.Error("started again for a new wrapper instead of following it")
 	}

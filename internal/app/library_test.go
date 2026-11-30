@@ -195,6 +195,7 @@ func TestErrSetupOffersSettings(t *testing.T) {
 		t.Errorf("the page offers no settings: %q", tt.Texts())
 	}
 
+	fake(a).vals["source"] = "remote"
 	a.settingsPage = "playback"
 	settings := ui.NewTester(a.settingsView, 760, 1400)
 	settings.Frame()

@@ -1,16 +1,15 @@
 package applemusic
 
 import (
-	"encoding/json"
 	"errors"
-	"fmt"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
 
 	"ringo/internal/i18n"
 	"ringo/internal/music"
+
+	"github.com/AMDL-Web/amcore-go/wrapperhost"
 )
 
 // The accounts the listener's wrapper holds, to switch to without signing
@@ -55,18 +54,12 @@ func (s *Source) wrapperAccount() string {
 
 // wrapperOf is the wrapper and an account of it, as one, to tell when either changes.
 func (s *Source) wrapperOf(pick string) string {
-	mode := strings.ToLower(strings.TrimSpace(s.Setting("wrapperMode")))
+	mode := strings.ToLower(strings.TrimSpace(s.Setting("source")))
 	remote := strings.TrimSpace(s.Setting("wrapper"))
-	// Automatic with a remote address keeps the identity machines already
-	// have for that wrapper; the explicit modes name themselves, as the same
-	// address can be ignored in local mode.
 	if mode == "remote" {
 		return "remote\n" + remote + "\n" + pick
 	}
-	if mode == "local" || remote == "" {
-		return "local\n\n" + pick
-	}
-	return remote + "\n" + pick
+	return "local\n\n" + pick
 }
 
 func (s *Source) wrapperAndAccount() string { return s.wrapperOf(s.wrapperAccount()) }
@@ -89,55 +82,30 @@ func (s *Source) askAt(nextRefresh int64) int64 {
 	return now + min(renewLatest.Milliseconds(), max(renewSoonest.Milliseconds(), wait))
 }
 
-// askWrapper asks the wrapper for the token of the account pick names. What
-// it gives is named by the wrapper's id for the account, which a region code
-// kept from before isn't.
+// askWrapper asks the wrapper for the token of the account pick names.
+// wrapperhost owns the exact account selection and the refresh timing.
 func (s *Source) askWrapper(pick string) (*fromWrapper, error) {
 	if !s.hasWrapper() {
 		return nil, fail("setup", i18n.T("Set the Wrapper Address in the settings to use the wrapper's accounts"))
 	}
-	if err := s.ensureWrapper(s.ctx); err != nil {
+	h, err := s.configuredWrapperHost()
+	if err != nil {
 		return nil, wrapperHostError(err)
 	}
-	base, err := s.helperBase()
+	tok, err := h.Token(s.ctx, pick)
 	if err != nil {
-		return nil, err
+		return nil, wrapperHostError(err)
 	}
-	res, err := s.helperDo("GET", base+"/token?account="+url.QueryEscape(pick), nil)
-	if err != nil {
-		return nil, err
-	}
-	var b struct {
-		Token    string `json:"token"`
-		Next     int64  `json:"next"`
-		Region   string `json:"region"`
-		Account  string `json:"account"`
-		Instance string `json:"instance"`
-		Code     string `json:"code"`
-		Message  string `json:"message"`
-	}
-	json.Unmarshal(res.body, &b)
-	if res.status == 404 && b.Code == "account" {
-		return nil, fail("setup", i18n.T("The wrapper doesn't hold this account anymore, or it isn't ready")+" ("+b.Message+")")
-	}
-	if !res.ok() || b.Token == "" {
-		why := b.Message
-		if why == "" {
-			why = fmt.Sprint(res.status)
-		}
-		return nil, errors.New("amhelper: " + why)
-	}
-	if b.Instance != "" {
-		pick = b.Instance
-	}
-	return &fromWrapper{Of: s.wrapperOf(pick), Token: b.Token, Next: s.askAt(b.Next),
-		Name: b.Account, Region: strings.ToLower(b.Region)}, nil
+	next := s.now() + wrapperhost.TokenRefreshDelay(tok.Next, s.clk.Now()).Milliseconds()
+	return &fromWrapper{Of: s.wrapperOf(tok.Account), Token: tok.Token, Next: next,
+		Name: tok.Account, Region: strings.ToLower(tok.Region)}, nil
 }
 
-// pickOf is the account a fromWrapper is for.
+// pickOf is the account a fromWrapper is for: the last line of Of, after the
+// wrapper mode and address.
 func (k *fromWrapper) pickOf() string {
-	_, pick, _ := strings.Cut(k.Of, "\n")
-	return pick
+	parts := strings.Split(k.Of, "\n")
+	return parts[len(parts)-1]
 }
 
 func (s *Source) keptFromWrapper() *fromWrapper {
@@ -236,49 +204,54 @@ func (s *Source) useWrapperToken(got *fromWrapper) error {
 
 // useLocalWrapper says whether signing in should use the wrapper bundled in
 // the app rather than Apple's sign-in window.
-func (s *Source) useLocalWrapper() bool { return s.wrapperMode() == "local" }
+func (s *Source) useLocalWrapper() bool { return s.sourceMode() == "local" }
 
-// signInLocalWrapper opens the wrapper host's one-time loopback page in the
-// browser and waits for its Apple ID and two-factor sign-in. The token stays
-// inside the wrapper host's answer and is never written or logged here.
+// signInLocalWrapper is not a blocking external-window flow in Ringo: the
+// app's in-app sign-in UI drives SignInWrapper instead. SignIn never reaches
+// here in local mode; keeping the error explicit makes a stray caller visible.
 func (s *Source) signInLocalWrapper() (*music.Account, error) {
+	return nil, fail("unsupported", i18n.T("Sign in with the built-in wrapper in the app"))
+}
+
+// UsesWrapperSignIn says Sign In is the in-app built-in-wrapper form.
+func (s *Source) UsesWrapperSignIn() bool { return s.useLocalWrapper() }
+
+// SignInWrapper runs one step of the built-in wrapper's Apple Account login.
+// With code empty it starts it; with a code it submits Apple's two-factor
+// answer. needsCode says the UI should ask for one. Credentials live only in
+// the call's memory and are never logged.
+func (s *Source) SignInWrapper(appleID, password, code string) (acc *music.Account, needsCode bool, message string, err error) {
 	h, err := s.configuredWrapperHost()
 	if err != nil {
-		return nil, wrapperHostError(err)
+		return nil, false, "", wrapperHostError(err)
 	}
-	if _, err := h.Endpoint(s.ctx); err != nil {
-		return nil, wrapperHostError(err)
+	var out wrapperhost.LoginResult
+	if strings.TrimSpace(code) == "" {
+		out, err = h.Login(s.ctx, appleID, password)
+	} else {
+		out, err = h.SubmitCode(s.ctx, appleID, password, code)
 	}
-	loginURL, sessionID, err := h.StartLogin()
 	if err != nil {
-		return nil, err
+		return nil, false, "", wrapperHostError(err)
 	}
-	if s.openURL == nil {
-		return nil, fail("unsupported", i18n.T("This computer can't open the browser to sign in on"))
-	}
-	s.openURL(loginURL)
-	out, err := h.WaitLogin(s.ctx, sessionID, 5*time.Minute)
-	if err != nil {
-		return nil, wrapperHostError(err)
+	if out.NeedsCode {
+		return nil, true, out.Message, nil
 	}
 	if !out.SignedIn || out.Token == "" {
-		return nil, errors.New(i18n.T("Apple Music didn't sign you in"))
-	}
-	pick := out.Account
-	if pick == "" {
-		pick = out.Region
+		return nil, false, out.Message, nil
 	}
 	got := &fromWrapper{
-		Of:     s.wrapperOf(pick),
+		Of:     s.wrapperOf(out.Account),
 		Token:  out.Token,
-		Next:   s.askAt(out.Next),
+		Next:   s.now() + wrapperhost.TokenRefreshDelay(out.Next, s.clk.Now()).Milliseconds(),
 		Name:   out.Account,
 		Region: strings.ToLower(out.Region),
 	}
 	if err := s.useWrapperToken(got); err != nil {
-		return nil, err
+		return nil, false, "", err
 	}
-	return s.account()
+	acc, err = s.account()
+	return acc, false, "", err
 }
 
 func (s *Source) touchWrapper(pick string) {
@@ -318,7 +291,7 @@ func (h heldAccount) pick() string {
 	if h.ID != "" {
 		return h.ID
 	}
-	return h.Region
+	return h.Name
 }
 
 // Listed again after a minute, as the settings and the account menu ask
@@ -368,16 +341,12 @@ func (s *Source) wrapperChoices(fresh bool) ([]music.AccountChoice, error) {
 	return out, h.err
 }
 
-// pickHeld is the index of the account pick names, as amhelper finds it: by
-// its id or Apple ID, else the first of a region, as a region code kept from
-// the Wrapper Account setting names it; -1 for none.
+// pickHeld is the index of the account pick names exactly, by instance id or
+// Apple ID; -1 for none. Region codes are not account identifiers.
 func pickHeld(accounts []heldAccount, pick string) int {
-	if i := slices.IndexFunc(accounts, func(h heldAccount) bool {
-		return strings.EqualFold(h.pick(), pick) || h.Name != "" && strings.EqualFold(h.Name, pick)
-	}); i >= 0 {
-		return i
-	}
-	return slices.IndexFunc(accounts, func(h heldAccount) bool { return strings.EqualFold(h.Region, pick) })
+	return slices.IndexFunc(accounts, func(h heldAccount) bool {
+		return h.ID == pick || h.Name != "" && strings.EqualFold(h.Name, pick)
+	})
 }
 
 // heldName is what a wrapper's account goes by: its Apple ID, which the
@@ -389,33 +358,23 @@ func heldName(name, region string) string {
 	return i18n.Tf("Account in %s", strings.ToUpper(region))
 }
 
-// listHeld asks amhelper for the wrapper's accounts to switch to.
+// listHeld asks the wrapper for its accounts to switch to.
 func (s *Source) listHeld() ([]heldAccount, error) {
-	if err := s.ensureWrapper(s.ctx); err != nil {
+	h, err := s.configuredWrapperHost()
+	if err != nil {
 		return nil, wrapperHostError(err)
 	}
-	base, err := s.helperBase()
+	accts, _, err := h.Accounts(s.ctx)
 	if err != nil {
-		return nil, err
+		return nil, wrapperHostError(err)
 	}
-	res, err := s.helperDo("GET", base+"/accounts", nil)
-	if err != nil {
-		return nil, err
-	}
-	if !res.ok() {
-		why := res.err().Message
-		if why == "" {
-			why = fmt.Sprint(res.status)
+	out := make([]heldAccount, 0, len(accts))
+	for _, a := range accts {
+		if a.Ready {
+			out = append(out, heldAccount{ID: a.ID, Region: strings.ToLower(a.Region), Name: a.Name})
 		}
-		return nil, errors.New("amhelper: " + why)
 	}
-	var b struct {
-		Accounts []heldAccount `json:"accounts"`
-	}
-	if err := json.Unmarshal(res.body, &b); err != nil {
-		return nil, err
-	}
-	return b.Accounts, nil
+	return out, nil
 }
 
 type renewCall struct {

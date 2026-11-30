@@ -371,8 +371,8 @@ func (s *Source) migrate() {
 		case inUse != "" && kept != nil && kept.Token == inUse:
 			// The account of the wrapper's signed in with, as it was named.
 			pick := named
-			if _, after, ok := strings.Cut(kept.Of, "\n"); ok && after != "" {
-				pick = after
+			if parts := strings.Split(kept.Of, "\n"); len(parts) > 1 && parts[len(parts)-1] != "" {
+				pick = parts[len(parts)-1]
 			}
 			current = wrapperPrefix + pick
 			again := *kept

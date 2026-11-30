@@ -142,7 +142,7 @@ func TestSourcesPlayOn(t *testing.T) {
 		}
 		return answer(404, "{}")
 	})
-	ts.setSettings(map[string]string{"wrapper": "https://wrapper.example"})
+	ts.setSettings(map[string]string{"wrapper": "https://wrapper.example", "source": "remote"})
 	// Signed in, and Lossless chosen before.
 	ts.storage.set(userTokenKey, "token")
 	ts.storage.set(storefrontKey, "us")

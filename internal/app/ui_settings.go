@@ -498,7 +498,7 @@ func (a *app) settingsPages(c *ui.Context, p palette) []settingsPage {
 			noWrapper = !src.HasWrapper()
 		}
 		if s.level() != "high" && noWrapper {
-			desc += "\n" + T("High Efficiency, Lossless and Hi-Res Lossless play through a wrapper. Until its address is filled in below, songs play in High Quality.")
+			desc += "\n" + T("High Efficiency, Lossless and Hi-Res Lossless need a wrapper. Choose a wrapper sign-in source below, or songs play in High Quality.")
 		}
 		row(T("Streaming"), desc, func() {
 			labels := make([]string, len(qualityLevels))
@@ -524,7 +524,7 @@ func (a *app) settingsPages(c *ui.Context, p palette) []settingsPage {
 		if s.atmos() != music.AtmosOff {
 			atmosDesc = Tf("%s These versions are AAC, 256 kbps, so those songs no longer play lossless.", atmosDesc)
 			if noWrapper {
-				atmosDesc += "\n" + T("Dolby Atmos plays through a wrapper. Until its address is filled in below, songs play as Streaming is set.")
+				atmosDesc += "\n" + T("Dolby Atmos needs a wrapper. Choose a wrapper sign-in source below, or songs play as Streaming is set.")
 			}
 		}
 		row(T("Dolby Atmos"), atmosDesc, func() {
@@ -541,33 +541,35 @@ func (a *app) settingsPages(c *ui.Context, p palette) []settingsPage {
 				a.changed()
 			}
 		})
-		wrapperModes := []struct {
+		sources := []struct {
 			value string
 			label string
 		}{
-			{"auto", T("Automatic")},
-			{"local", T("Local (Built-in Wrapper)")},
-			{"remote", T("Remote Wrapper")},
+			{"", T("Apple Music Web Sign-In (AAC only)")},
+			{"local", T("Built-in Wrapper (Lossless)")},
+			{"remote", T("Remote Wrapper (Lossless)")},
 		}
-		wrapperMode := strings.ToLower(strings.TrimSpace(a.library.src.Setting("wrapperMode")))
-		if wrapperMode != "local" && wrapperMode != "remote" {
-			wrapperMode = "auto"
+		source := strings.ToLower(strings.TrimSpace(a.library.src.Setting("source")))
+		if source != "local" && source != "remote" {
+			source = ""
 		}
-		row(T("Wrapper Mode"), T("Automatic uses the remote Wrapper Address when set, or the built-in local wrapper on supported machines."), func() {
-			labels := make([]string, len(wrapperModes))
+		row(T("Sign-in Source"), T("Web sign-in plays AAC only. A wrapper is needed for lossless."), func() {
+			labels := make([]string, len(sources))
 			at := 0
-			for i, mode := range wrapperModes {
+			for i, mode := range sources {
 				labels[i] = mode.label
-				if mode.value == wrapperMode {
+				if mode.value == source {
 					at = i
 				}
 			}
-			if i, ok := choice(c, "wrapper-mode", T("Wrapper Mode"), labels, at); ok {
-				a.keepSetting("wrapperMode", wrapperModes[i].value)
+			if i, ok := choice(c, "signin-source", T("Sign-in Source"), labels, at); ok {
+				a.keepSetting("source", sources[i].value)
 			}
 		})
-		a.textSetting(c, p, block, "wrapper", T("Wrapper Address"), T("The wrapper-manager that holds your Apple Music account, such as http://127.0.0.1:8080."), false)
-		a.textSetting(c, p, block, "wrapperKey", T("Wrapper Key"), T("The wrapper's key (API_KEY): for a wrapper-manager on Cloudflare, or one that faces the internet. Empty for one on this computer or your network without a key."), true)
+		if source == "remote" {
+			a.textSetting(c, p, block, "wrapper", T("Wrapper Address"), T("Remote wrapper URL. Remote mode only."), false)
+			a.textSetting(c, p, block, "wrapperKey", T("Wrapper Key"), T("Remote wrapper API key. Remote mode only."), true)
+		}
 	}}, settingsGroup{"", func(row settingsRow, block settingsBlock) {
 		row(T("Sound Check"), T("Plays every song at the same volume"), func() {
 			if ui.Switch(c.Key("normalize"), &s.Normalize).Label(T("Sound Check")).Changed() {
