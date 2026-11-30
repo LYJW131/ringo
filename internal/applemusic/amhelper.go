@@ -231,7 +231,8 @@ func localizeWrapperMessage(msg string) string {
 		return i18n.Tf("The wrapper holds no account %s.", name)
 	case msg == "no wrapper configured and local virtualization is unavailable":
 		return i18n.T("No wrapper is configured and the built-in wrapper isn't available on this machine.")
-	case msg == "local amdl-vz binary or vz-runtime artifacts not found":
+	case msg == "local amdl-vz binary or vz-runtime artifacts not found",
+		msg == "local wrapper runtime artifacts not found":
 		return i18n.T("The built-in wrapper runtime files weren't found.")
 	case msg == "wrapper returned empty token":
 		return i18n.T("The wrapper didn't return a token.")
