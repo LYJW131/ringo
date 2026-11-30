@@ -686,6 +686,21 @@ func (s *Source) removeAccount(id string) error {
 		s.signOut()
 	}
 	s.acctMu.Unlock()
+	if a.Method == SignInMethodBuiltin {
+		selector := firstNonEmptyString(a.Selector, a.AppleID)
+		stillUsed := false
+		for _, other := range list {
+			if other.Method == SignInMethodBuiltin && strings.EqualFold(firstNonEmptyString(other.Selector, other.AppleID), selector) {
+				stillUsed = true
+				break
+			}
+		}
+		if selector != "" && !stillUsed {
+			if h, err := s.wrapperHost(); err == nil {
+				_ = h.LogoutAccount(s.ctx, selector)
+			}
+		}
+	}
 	if !wasCurrent {
 		return nil
 	}

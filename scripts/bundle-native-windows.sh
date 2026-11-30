@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Build Ringo for Windows x64 with the native local wrapper (wrapper-manager.exe +
-# native-lite-server.exe + host DLLs + fetched & slimmed Android x86_64 .so libs)
-# staged into resources/windows-amd64/ for `go tool mygo build` and the NSIS installer.
+# Build Ringo for Windows x64 with the native local wrapper (native-lite-server.exe
+# + host DLLs + fetched & slimmed Android x86_64 .so libs) staged into
+# resources/windows-amd64/ for `go tool mygo build` and the NSIS installer.
 #
 # Apple's proprietary Android .so files are fetched at build/release time from
 # AMDL-Web/wrapper (or copied from WRAPPER_ROOTFS_DIR when offline) and are never
@@ -9,7 +9,6 @@
 set -euo pipefail
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
-MANAGER_DIR="${WRAPPER_MANAGER_DIR:-$ROOT/../wrapper/manager}"
 NATIVE_LITE_DIR="${NATIVE_LITE_DIR:-$ROOT/../native-lite}"
 NATIVE_DIST_DIR="${NATIVE_DIST_DIR:-}"
 NATIVE_RUNTIME_DIR="${NATIVE_RUNTIME_DIR:-}"
@@ -27,11 +26,8 @@ for arg in "$@"; do
   esac
 done
 
-[ -d "$MANAGER_DIR" ] || { echo "wrapper/manager not found: $MANAGER_DIR" >&2; exit 1; }
 [ -d "$NATIVE_LITE_DIR/windows" ] || { echo "native-lite/windows not found: $NATIVE_LITE_DIR/windows" >&2; exit 1; }
 
-# Locate pre-built Windows native-lite outputs either from NATIVE_DIST_DIR (from
-# package-windows-amd64.sh) or NATIVE_RUNTIME_DIR + UCRT_BIN.
 if [ -n "$NATIVE_DIST_DIR" ]; then
   RT_SRC="$NATIVE_DIST_DIR"
 elif [ -n "$NATIVE_RUNTIME_DIR" ]; then
@@ -61,10 +57,7 @@ cleanup() {
 trap cleanup EXIT
 
 rm -rf "$RES_WIN"
-mkdir -p "$RES_WIN/bin" "$RES_WIN/native-runtime/hybris-linker" "$RES_WIN/native-runtime/notices" "$RES_WIN/native-runtime/rootfs/system/lib64"
-
-echo "[ringo-win] building wrapper-manager.exe (windows/amd64)..."
-(cd "$MANAGER_DIR" && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$RES_WIN/bin/wrapper-manager.exe" .)
+mkdir -p "$RES_WIN/native-runtime/hybris-linker" "$RES_WIN/native-runtime/notices" "$RES_WIN/native-runtime/rootfs/system/lib64"
 
 echo "[ringo-win] staging native-lite runtime..."
 cp -f "$RT_SRC/native-lite-server.exe" "$RES_WIN/native-runtime/native-lite-server.exe"

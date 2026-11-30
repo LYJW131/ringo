@@ -70,6 +70,7 @@ func (s *Source) wrapperConfigFor(a accountEntry) wrapperhost.Config {
 		cfg.RemoteKey = strings.TrimSpace(a.WrapperKey)
 	case SignInMethodBuiltin:
 		cfg.Mode = "local"
+		cfg.LocalAccount = firstNonEmptyString(a.Selector, a.AppleID)
 	}
 	return cfg
 }

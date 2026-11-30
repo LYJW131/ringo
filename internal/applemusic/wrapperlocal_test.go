@@ -16,10 +16,6 @@ func setFakeNativeArtifactsEnv(t *testing.T) {
 		ext = ".exe"
 	}
 	root := t.TempDir()
-	mgr := filepath.Join(root, "wrapper-manager"+ext)
-	if err := os.WriteFile(mgr, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	rt := filepath.Join(root, "native-runtime")
 	if err := os.MkdirAll(rt, 0o755); err != nil {
 		t.Fatal(err)
@@ -27,7 +23,6 @@ func setFakeNativeArtifactsEnv(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(rt, "native-lite-server"+ext), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("WRAPPERHOST_NATIVE_MANAGER", mgr)
 	t.Setenv("WRAPPERHOST_NATIVE_RUNTIME", rt)
 }
 

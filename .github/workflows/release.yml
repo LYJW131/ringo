@@ -136,14 +136,10 @@ jobs:
           NATIVE_LITE_REPO: ${{ vars.NATIVE_LITE_REPO || 'AMDL-Web/native-lite' }}
           NATIVE_LITE_REF: ${{ vars.NATIVE_LITE_REF || 'main' }}
           NATIVE_LITE_DIST_LINUX_URL: ${{ vars.NATIVE_LITE_DIST_LINUX_URL }}
-          WRAPPER_REPO: ${{ vars.WRAPPER_REPO || 'AMDL-Web/wrapper' }}
-          WRAPPER_REF: ${{ vars.WRAPPER_REF || 'feat/vz-runner' }}
         run: |
           set -euo pipefail
           test -z "$(git ls-files '*.so')"
           mkdir -p _deps
-          git clone --depth 1 --branch "$WRAPPER_REF" "https://github.com/${WRAPPER_REPO}.git" _deps/wrapper
-          export WRAPPER_MANAGER_DIR="$PWD/_deps/wrapper/manager"
           if [ -n "${NATIVE_LITE_DIST_LINUX_URL:-}" ]; then
             mkdir -p _deps/native-dist
             curl -fsSL "$NATIVE_LITE_DIST_LINUX_URL" | tar -xz -C _deps/native-dist
@@ -167,7 +163,6 @@ jobs:
           WORK="$(pwd)/.deps/win-build"
           RT="$(pwd)/.deps/win-runtime"
           bash .deps/native-lite/windows/scripts/build-windows-amd64.sh "$WORK" "$RT"
-          WRAPPER_MANAGER_DIR="$(pwd)/.deps/wrapper/manager" \
           NATIVE_LITE_DIR="$(pwd)/.deps/native-lite" \
           NATIVE_RUNTIME_DIR="$RT" \
           WRAPPER_ROOTFS_DIR="$(pwd)/.deps/wrapper/rootfs/system/lib64" \

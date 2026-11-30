@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Build Ringo for linux/amd64 with the native local wrapper (wrapper-manager +
-# native-lite-server + host libs + locked Android x86_64 .so runtime fetched
-# from AMDL-Web/wrapper) bundled into the .deb and .tar.gz packages.
+# Build Ringo for linux/amd64 with the native local wrapper (native-lite-server
+# + host libs + locked Android x86_64 .so runtime fetched from AMDL-Web/wrapper)
+# bundled into the .deb and .tar.gz packages.
 #
 # Usage:
 #   scripts/bundle-native-linux.sh [--keep-resources]
 #
 # Environment overrides:
-#   WRAPPER_MANAGER_DIR   path to wrapper/manager (default: ../wrapper/manager)
 #   NATIVE_LITE_DIR       path to native-lite (default: ../native-lite)
 #   NATIVE_BUILD_DIR      path to built native-lite runtime (default: $NATIVE_LITE_DIR/runtime/linux-amd64)
 #   NATIVE_DIST_DIR       optional pre-packaged native-lite-linux-amd64 directory
@@ -16,7 +15,6 @@
 set -euo pipefail
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
-MANAGER_DIR="${WRAPPER_MANAGER_DIR:-$ROOT/../wrapper/manager}"
 NATIVE_LITE_DIR="${NATIVE_LITE_DIR:-$ROOT/../native-lite}"
 NATIVE_BUILD_DIR="${NATIVE_BUILD_DIR:-$NATIVE_LITE_DIR/runtime/linux-amd64}"
 NATIVE_DIST_DIR="${NATIVE_DIST_DIR:-}"
@@ -30,8 +28,6 @@ for arg in "$@"; do
   esac
 done
 
-[ -d "$MANAGER_DIR" ] || { echo "wrapper/manager not found: $MANAGER_DIR" >&2; exit 1; }
-
 STAGE="$(mktemp -d)"
 RES_DIR="$ROOT/resources/linux-amd64"
 cleanup() {
@@ -41,9 +37,6 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
-
-echo "[ringo-linux] building wrapper-manager (linux/amd64)..."
-(cd "$MANAGER_DIR" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$STAGE/wrapper-manager" .)
 
 PKG=""
 if [ -n "$NATIVE_DIST_DIR" ]; then
@@ -77,8 +70,7 @@ for required in \
 done
 
 rm -rf "$RES_DIR"
-mkdir -p "$RES_DIR/bin" "$RES_DIR/native-runtime"
-install -m 755 "$STAGE/wrapper-manager" "$RES_DIR/bin/wrapper-manager"
+mkdir -p "$RES_DIR/native-runtime"
 cp -a "$PKG/." "$RES_DIR/native-runtime/"
 chmod 755 "$RES_DIR/native-runtime/native-lite-server"
 
