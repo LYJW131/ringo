@@ -67,7 +67,7 @@ func (l *activityLog) serve(t *testing.T) func(*http.Request) *http.Response {
 // take is what was sent since it was last asked, once the source has sent all.
 func (l *activityLog) take(t *testing.T, ts *testSource) []activityPost {
 	t.Helper()
-	ts.clk.settle(t)
+	ts.Flush(5 * time.Second)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	out := l.posts

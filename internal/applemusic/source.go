@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/AMDL-Web/amcore-go/activity"
 	"github.com/AMDL-Web/amcore-go/amhelper"
 	"github.com/AMDL-Web/amcore-go/ampapi"
 	amplayback "github.com/AMDL-Web/amcore-go/playback"
@@ -155,17 +156,8 @@ type Source struct {
 	subMu      sync.Mutex
 	subscribed *bool
 
-	// What the player said, and what's left to tell Apple of it (actMu):
-	// the song that plays, what the event before was of (for a start's hint),
-	// and the events in the order to send them, by one drain at a time.
-	actMu     sync.Mutex
-	durations *omap[int64]
-	reported  told
-	hasLast   bool
-	last      music.Origin
-	outbox    []playEvent
-	sending   bool
-	flushed   []chan struct{}
+	// reporter is the shared play-activity state machine and sender.
+	reporter *activity.Reporter
 }
 
 var (
@@ -203,9 +195,9 @@ func New(o Options) *Source {
 		lists:       newOmap[*songList](),
 		runs:        newOmap[[]string](),
 		stationAt:   newOmap[time.Time](),
-		durations:   newOmap[int64](),
 	}
 	s.client = &http.Client{CheckRedirect: s.checkRedirect}
+	s.reporter = s.newReporter()
 	return s
 }
 
@@ -237,7 +229,7 @@ func (s *Source) Setting(key string) string { return s.settings.getString(key) }
 func (s *Source) SetSetting(key, value string) error {
 	s.settings.set(key, value)
 	defer s.asked(true)()
-	if key == "wrapper" || key == "wrapperKey" || key == "wrapperMode" {
+	if key == "wrapper" || key == "wrapperKey" || key == "source" {
 		s.retryWrapper()
 	}
 	return nil
