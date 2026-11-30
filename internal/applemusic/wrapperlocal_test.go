@@ -5,29 +5,37 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
+
+func setFakeNativeArtifactsEnv(t *testing.T) {
+	t.Helper()
+	ext := ""
+	if runtime.GOOS == "windows" {
+		ext = ".exe"
+	}
+	root := t.TempDir()
+	mgr := filepath.Join(root, "wrapper-manager"+ext)
+	if err := os.WriteFile(mgr, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rt := filepath.Join(root, "native-runtime")
+	if err := os.MkdirAll(rt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rt, "native-lite-server"+ext), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WRAPPERHOST_NATIVE_MANAGER", mgr)
+	t.Setenv("WRAPPERHOST_NATIVE_RUNTIME", rt)
+}
 
 // The source chooses no wrapper for web sign-in, the bundled local wrapper,
 // or a remote one; an explicit remote mode without an address is none. The
 // artifacts here only have to exist: choosing a mode never boots the VM.
 func TestWrapperModeSelection(t *testing.T) {
-	root := t.TempDir()
-	bin := filepath.Join(root, "amdl-vz")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	rt := filepath.Join(root, "vz-runtime")
-	if err := os.MkdirAll(rt, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"Image", "amdl-vz-initramfs.cpio.gz"} {
-		if err := os.WriteFile(filepath.Join(rt, name), []byte("test"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("WRAPPERHOST_VZ_BIN", bin)
-	t.Setenv("WRAPPERHOST_VZ_RUNTIME", rt)
+	setFakeNativeArtifactsEnv(t)
 
 	ts := newTestSource(t, nowhere(t))
 	if got := ts.wrapperMode(); got != "none" {

@@ -3,8 +3,6 @@ package applemusic
 import (
 	"errors"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -416,22 +414,7 @@ func TestSameProfileIsOneAccount(t *testing.T) {
 // configureCurrentWrapper must not downgrade the host to Mode "none" (which
 // stops amdl-vz and drops the pending in-memory 2FA session).
 func TestBuiltinLoginHoldKeepsLocalMode(t *testing.T) {
-	root := t.TempDir()
-	bin := filepath.Join(root, "amdl-vz")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	rt := filepath.Join(root, "vz-runtime")
-	if err := os.MkdirAll(rt, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"Image", "amdl-vz-initramfs.cpio.gz"} {
-		if err := os.WriteFile(filepath.Join(rt, name), []byte("test"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("WRAPPERHOST_VZ_BIN", bin)
-	t.Setenv("WRAPPERHOST_VZ_RUNTIME", rt)
+	setFakeNativeArtifactsEnv(t)
 
 	f := &fakeAccounts{accepted: map[string]fakeWho{}}
 	ts := newTestSource(t, f.serve(t))

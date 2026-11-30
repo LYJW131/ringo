@@ -44,9 +44,14 @@ func wrapperArtifactRoots() []string {
 	if err != nil {
 		return nil
 	}
-	// In Ringo.app the executable is Contents/MacOS/Ringo and the VM's runner
-	// and guest runtime are bundled under Contents/Resources.
-	return []string{filepath.Clean(filepath.Join(filepath.Dir(exe), "..", "Resources"))}
+	exeDir := filepath.Dir(exe)
+	// Linux and Windows ship resources next to the executable; in Ringo.app on
+	// macOS the executable is Contents/MacOS/Ringo and resources live under
+	// Contents/Resources.
+	return []string{
+		exeDir,
+		filepath.Clean(filepath.Join(exeDir, "..", "Resources")),
+	}
 }
 
 // wrapperConfigFor is the wrapper of one account: its own remote endpoint,
