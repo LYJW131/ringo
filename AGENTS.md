@@ -5,9 +5,9 @@ Ringo is a desktop client for Apple Music: one Go program, its windows drawn by 
 ## Where things are
 
 - `internal/music`: what the views and the player know of music. `page.go` is how Apple Music's pages reach the views: sections with a `Style`, of `Item`s.
-- `internal/applemusic`: the one source. It asks what the web player at music.apple.com asks. `amhelper` decrypts audio and serves it on 127.0.0.1 for the player; `widevine` and `fairplay` get it its keys.
+- `internal/applemusic`: the one source. It asks what the web player at music.apple.com asks. `amhelper` decrypts audio and serves it on 127.0.0.1 for the player; `widevine` and `fairplay` get it its keys. Wrapper choice, account-token selection/refresh timing and Apple Account login are shared `amcore-go/wrapperhost`.
 - `internal/app`: the windows. `ui_sidebar.go`, `ui_shelf.go` and `ui_detail.go` are where Apple Music's layout lives.
-- `internal/player`: the queue, playlist order, session restore, play reporting and UI glue. Playback orchestration—opening, cache, ahead, fades, seeking, starvation, spectrum, Sound Check and system output—is `github.com/AMDL-Web/amcore-go/player.Engine`'s; High Efficiency audio is its `player/heaac`.
+- `internal/player`: the queue, playlist order, session restore and UI glue. Playback orchestration—opening, cache, ahead, fades, seeking, starvation, spectrum, Sound Check and system output—is `github.com/AMDL-Web/amcore-go/player.Engine`'s; High Efficiency audio is its `player/heaac`. Play reporting is `github.com/AMDL-Web/amcore-go/activity`'s state machine, fed here with real positions and the playing container.
 - `internal/video`: the covers that move. It has an `AGENTS.md` of its own: read it before changing that directory.
 - `icon/`, `brand/`: the icons and the mark, drawn by `go run ./icon` and `go run ./icon/tray` (`brand/README.md`). `brand` is a Go package too, which embeds the mark for the app to show.
 
