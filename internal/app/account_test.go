@@ -261,6 +261,72 @@ func TestAddAccountWithToken(t *testing.T) {
 	}
 }
 
+// Removing the last (current) account signs the UI out completely: the top
+// account card returns to signed-out, playlists and stale switch errors clear,
+// and the list is empty.
+func TestRemoveCurrentLastAccountSignsOutUI(t *testing.T) {
+	a := newTestApp()
+	ch := posts(a)
+	withAccounts(a, "wrapper:b")
+	a.library.choices = []music.AccountChoice{{ID: "wrapper:b", Name: "Account in GB", Region: "gb", Method: music.SignInMethodBuiltin, Shared: true, Current: true}}
+	a.library.mine = []music.Playlist{{ID: "pl:1", Name: "My List", Mine: true}}
+	a.library.switchErr = "The wrapper holds no ready account."
+	a.library.needsSetup, a.library.setupReason = true, "old reason"
+
+	f := fake(a)
+	f.removeAccount = func(id string) error {
+		f.account = func() (*music.Account, error) { return nil, nil }
+		f.accounts = func(bool) ([]music.AccountChoice, error) { return nil, nil }
+		return nil
+	}
+
+	a.removeAccount("wrapper:b")
+	until(t, ch, func() bool { return a.account == nil && len(a.library.choices) == 0 && len(a.mine) == 0 })
+	if a.library.switchErr != "" {
+		t.Fatalf("stale switchErr stayed: %q", a.library.switchErr)
+	}
+	if a.library.needsSetup || a.library.setupReason != "" {
+		t.Fatalf("stale setup state stayed: %v %q", a.library.needsSetup, a.library.setupReason)
+	}
+
+	a.settingsPage = "account"
+	tt := ui.NewTester(a.settingsView, 780, 640)
+	settled(tt)
+	if _, ok := tt.Find("Sign In"); !ok {
+		t.Errorf("signed-out top card didn't offer Sign In: %q", tt.Texts())
+	}
+	if _, ok := tt.Find("Account in GB"); ok {
+		t.Errorf("deleted account still shown: %q", tt.Texts())
+	}
+}
+
+// Removing the current account when the source falls back to another account
+// updates lib.account and reloads personal pages for the fallback account.
+func TestRemoveCurrentAccountSwitchesToFallback(t *testing.T) {
+	a := newTestApp()
+	ch := posts(a)
+	withAccounts(a, "own:1")
+	homes := make(chan struct{}, 4)
+	f := fake(a)
+	f.home = func() (*music.Browse, error) {
+		homes <- struct{}{}
+		return &music.Browse{}, nil
+	}
+	f.removeAccount = func(id string) error {
+		f.account = func() (*music.Account, error) {
+			return &music.Account{ID: "own:2", Name: "Sam"}, nil
+		}
+		f.accounts = func(bool) ([]music.AccountChoice, error) {
+			return []music.AccountChoice{{ID: "own:2", Name: "Sam", Current: true}}, nil
+		}
+		return nil
+	}
+
+	a.removeAccount("own:1")
+	until(t, ch, func() bool { return a.account != nil && a.account.ID == "own:2" })
+	wait(t, homes, "Home reloaded for fallback account")
+}
+
 // An account signed in to here, not the current one, is removed from its
 // row's menu; the current one and the wrapper's have none.
 func TestRemoveAccount(t *testing.T) {

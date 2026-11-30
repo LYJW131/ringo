@@ -44,6 +44,7 @@ const signInSettle = 250 * time.Millisecond
 func (a *app) loadAccount() {
 	lib := a.library
 	if lib.accountBusy {
+		lib.accountAgain = true
 		return
 	}
 	lib.accountBusy = true
@@ -55,24 +56,29 @@ func (a *app) loadAccount() {
 			lib.accountAsked = true
 			if err != nil {
 				a.problem(err, T("Couldn't reach Apple Music"))
-				return
+			} else {
+				was := lib.account
+				lib.account = acc
+				a.adoptPages()
+				a.loadAccounts(false)
+				changed := (was == nil) != (acc == nil) || (was != nil && acc != nil && was.ID != acc.ID)
+				switch {
+				case first && was == nil && acc != nil && lib.homeErr == "" && !lib.needsSignIn:
+					// Home, as it started, was already this listener's, and loading
+					// it again could only move it. Their playlists wait for them
+					// (loadMine). But hearts asked about before they were known are
+					// dropped as someone else's.
+					lib.liked = nil
+					a.loadMine()
+				case changed:
+					a.afterAccount()
+				}
+				a.warmPages()
 			}
-			was := lib.account
-			lib.account = acc
-			a.adoptPages()
-			a.loadAccounts(false)
-			switch {
-			case first && was == nil && acc != nil && lib.homeErr == "" && !lib.needsSignIn:
-				// Home, as it started, was already this listener's, and loading
-				// it again could only move it. Their playlists wait for them
-				// (loadMine). But hearts asked about before they were known are
-				// dropped as someone else's.
-				lib.liked = nil
-				a.loadMine()
-			case (was == nil) != (acc == nil):
-				a.afterAccount()
+			if lib.accountAgain {
+				lib.accountAgain = false
+				a.loadAccount()
 			}
-			a.warmPages()
 		})
 	}()
 }
@@ -82,9 +88,13 @@ func (a *app) afterAccount() {
 	lib := a.library
 	lib.accountAsked = true
 	lib.forget()
+	lib.mine, lib.saved, lib.pins, lib.mineAt = nil, nil, nil, time.Time{}
+	lib.home, lib.recent, lib.homeKept, lib.homeErr = nil, nil, false, ""
 	a.doubtPlayer()
 	a.resetPages()
 	lib.needsSignIn, lib.askedSignIn = false, false
+	lib.needsSetup, lib.askedSetup, lib.setupReason = false, false, ""
+	lib.switchErr = ""
 	lib.choicesAt = time.Time{}
 	a.loadAccounts(false)
 	a.loadMine()
@@ -301,8 +311,14 @@ func (a *app) updateAccount(id string, fields music.AccountFields) {
 			}
 			*add = addingAccount{}
 			a.settingsPage = "account"
+			lib.switchErr = ""
+			lib.needsSetup, lib.askedSetup, lib.setupReason = false, false, ""
 			lib.choicesAt = time.Time{}
+			if lib.account != nil && lib.account.ID == id {
+				a.afterAccount()
+			}
 			a.loadAccount()
+			a.loadAccounts(false)
 		})
 	}()
 }
@@ -315,6 +331,7 @@ func (a *app) removeAccount(id string) {
 	if sw == nil {
 		return
 	}
+	lib.switchErr = ""
 	lib.choices = slices.DeleteFunc(slices.Clone(lib.choices), func(c music.AccountChoice) bool { return c.ID == id })
 	go func() {
 		err := sw.RemoveAccount(id)
@@ -322,10 +339,11 @@ func (a *app) removeAccount(id string) {
 			if err != nil {
 				a.toast = Tf("Couldn't remove the account: %s", errText(err))
 			}
+			lib.choicesAt = time.Time{}
+			a.loadAccount()
 			a.loadAccounts(false)
 		})
 	}()
-	lib.choicesAt = time.Time{}
 }
 
 // addingAccount is the Add Account… of the settings, opened: the ways to

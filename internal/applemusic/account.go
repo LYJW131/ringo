@@ -692,7 +692,6 @@ func (s *Source) removeAccount(id string) error {
 		s.signOut()
 		s.acctMu.Unlock()
 		s.configureCurrentWrapper()
-		return err
 	}
 	return nil
 }

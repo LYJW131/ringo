@@ -13,6 +13,8 @@ import (
 
 	"github.com/AMDL-Web/amcore-go/amhelper"
 	"github.com/AMDL-Web/amcore-go/wrapperhost"
+
+	"ringo/internal/i18n"
 )
 
 // amhelper takes the encryption off Apple's audio as it comes, the AAC with
@@ -176,7 +178,23 @@ func wrapperHostError(err error) error {
 	if !errors.As(err, &he) {
 		return err
 	}
-	return fail(he.Code, he.Message)
+	msg := he.Message
+	switch {
+	case msg == "the wrapper holds no ready account":
+		msg = i18n.T("The wrapper holds no ready account.")
+	case strings.HasPrefix(msg, "the wrapper holds no account "):
+		name := strings.TrimPrefix(msg, "the wrapper holds no account ")
+		msg = i18n.Tf("The wrapper holds no account %s.", name)
+	case msg == "no wrapper configured and local virtualization is unavailable":
+		msg = i18n.T("No wrapper is configured and the built-in wrapper isn't available on this machine.")
+	case msg == "local amdl-vz binary or vz-runtime artifacts not found":
+		msg = i18n.T("The built-in wrapper runtime files weren't found.")
+	case msg == "wrapper returned empty token":
+		msg = i18n.T("The wrapper didn't return a token.")
+	case msg == "login session not found or expired":
+		msg = i18n.T("The sign-in session expired. Try again.")
+	}
+	return fail(he.Code, msg)
 }
 
 // ensureWrapper starts the local wrapper when it's the active one; a remote

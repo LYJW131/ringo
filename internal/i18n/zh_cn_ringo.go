@@ -245,9 +245,15 @@ var ringoChinese = map[string]string{
 	"Built-in Wrapper": "内置 Wrapper",
 	"For passkey or security key accounts: paste the media-user-token cookie from music.apple.com.":                           "使用通行密钥或安全密钥的账户，请从 music.apple.com 复制并粘贴 media-user-token。",
 	"Plays lossless. Leave Account empty for the wrapper's default, or paste a token to use the wrapper only for decryption.": "播放无损。账户留空使用 Wrapper 默认账户；填了令牌则 Wrapper 只负责解密。",
-	"Wrapper Key (optional)":                      "Wrapper 密钥（选填）",
-	"Account (optional, Apple ID or instance ID)": "账户（选填，Apple ID 或实例 ID）",
-	"Media User Token (optional, decrypt only)":   "Media User Token（选填，仅解密）",
+	"Wrapper Key (optional)":                                                             "Wrapper 密钥（选填）",
+	"Account (optional, Apple ID or instance ID)":                                        "账户（选填，Apple ID 或实例 ID）",
+	"Media User Token (optional, decrypt only)":                                          "Media User Token（选填，仅解密）",
+	"The wrapper holds no ready account.":                                                "Wrapper 里没有已就绪的账户。",
+	"The wrapper holds no account %s.":                                                   "Wrapper 里找不到账户 %s。",
+	"No wrapper is configured and the built-in wrapper isn't available on this machine.": "未配置 Wrapper，且本机不支持内置 Wrapper。",
+	"The built-in wrapper runtime files weren't found.":                                  "找不到内置 Wrapper 运行时文件。",
+	"The wrapper didn't return a token.":                                                 "Wrapper 未返回有效令牌。",
+	"The sign-in session expired. Try again.":                                            "登录会话已过期，请重试。",
 }
 
 func init() {
