@@ -293,12 +293,22 @@ func drawBars(p *ui.Painter, r ui.Rect, st *barState, n int, color ui.Color, min
 // on a capsule that slides to the next as it changes. It reports whether
 // the user chose another.
 func segmented(c *ui.Context, selected *int, labels ...string) bool {
+	return segmentedLayout(c, selected, false, labels...)
+}
+
+func segmentedFull(c *ui.Context, selected *int, labels ...string) bool {
+	return segmentedLayout(c, selected, true, labels...)
+}
+
+func segmentedLayout(c *ui.Context, selected *int, stretch bool, labels ...string) bool {
 	t := c.Theme()
 	const height, inset, radius = 24, 2, 6
 	width := float32(0)
-	for _, l := range labels {
-		w, _ := c.MeasureText(0, ui.Span{Text: l, Size: 13})
-		width = max(width, w+26)
+	if !stretch {
+		for _, l := range labels {
+			w, _ := c.MeasureText(0, ui.Span{Text: l, Size: 13})
+			width = max(width, w+26)
+		}
 	}
 	track, capsule, divider := ui.RGBA(0, 0, 0, 0.06), ui.RGB(255, 255, 255), ui.RGBA(0, 0, 0, 0.13)
 	if t.Dark {
@@ -309,16 +319,24 @@ func segmented(c *ui.Context, selected *int, labels ...string) bool {
 	at := parts.Track.AnimateTo("at", float32(*selected), ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.08}})
 	n := len(labels)
 	dark := t.Dark
-	parts.Track.Height(height).Padding(inset).Radius(radius).Background(track).Draw(func(p *ui.Painter, r ui.Rect) {
+	trackEl := parts.Track.Height(height).Padding(inset).Radius(radius).Background(track)
+	if stretch {
+		trackEl.AlignSelf(ui.Stretch)
+	}
+	trackEl.Draw(func(p *ui.Painter, r ui.Rect) {
+		segW := width
+		if stretch && n > 0 {
+			segW = (r.W - 2*inset) / float32(n)
+		}
 		// Hairlines between segments, but beside the capsule.
 		for i := 1; i < n; i++ {
 			if d := float32(i) - at; d > -1 && d < 2 {
 				continue
 			}
-			x := r.X + inset + float32(i)*width
+			x := r.X + inset + float32(i)*segW
 			p.Fill(ui.Rect{X: x - 0.5, Y: r.Y + 6, W: 1, H: r.H - 12}, divider, 0)
 		}
-		pill := ui.Rect{X: r.X + inset + at*width, Y: r.Y + inset, W: width, H: r.H - 2*inset}
+		pill := ui.Rect{X: r.X + inset + at*segW, Y: r.Y + inset, W: segW, H: r.H - 2*inset}
 		if !dark {
 			p.Shadow(pill, radius-1, 0, 0.5, 1, 0, ui.RGBA(0, 0, 0, 0.2))
 			p.Shadow(pill, radius-1, 0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.06))
@@ -326,7 +344,12 @@ func segmented(c *ui.Context, selected *int, labels ...string) bool {
 		p.Fill(pill, capsule, radius-1)
 	}).Children(func() {
 		for i, l := range labels {
-			seg := parts.Segment(i).Width(width).Height(height - 2*inset).Center().Radius(radius - 1)
+			seg := parts.Segment(i).Height(height - 2*inset).Center().Radius(radius - 1)
+			if stretch {
+				seg.Grow(1).MinWidth(0)
+			} else {
+				seg.Width(width)
+			}
 			if seg.Pressed() && i != *selected {
 				seg.Background(divider)
 			}

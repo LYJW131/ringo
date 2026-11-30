@@ -123,24 +123,22 @@ func (a *app) accountAddForm(c *ui.Context, p palette, inSettings bool) {
 		form.method = music.SignInMethodBuiltin
 	}
 	tab := addAccountTab(form.method)
-	ui.Row(c).AlignItems(ui.Center).Children(func() {
-		if segmented(c.Key("method-tab"), &tab, T("Apple ID"), T("Web"), T("Remote Wrapper")) {
-			form.err = ""
-			form.probeGen++
-			form.remoteProbing = false
-			if a.signIn.here == inSettings {
-				a.signIn.err = ""
-			}
-			switch tab {
-			case 0:
-				form.method = music.SignInMethodBuiltin
-			case 1:
-				form.method = music.SignInMethodWeb
-			case 2:
-				form.method = music.SignInMethodRemote
-			}
+	if segmentedFull(c.Key("method-tab"), &tab, T("Apple ID"), T("Web"), T("Remote Wrapper")) {
+		form.err = ""
+		form.probeGen++
+		form.remoteProbing = false
+		if a.signIn.here == inSettings {
+			a.signIn.err = ""
 		}
-	})
+		switch tab {
+		case 0:
+			form.method = music.SignInMethodBuiltin
+		case 1:
+			form.method = music.SignInMethodWeb
+		case 2:
+			form.method = music.SignInMethodRemote
+		}
+	}
 	a.addAccountTabFields(c, p, form, tab, inSettings)
 	a.accountFormStatus(c, p, form)
 }
