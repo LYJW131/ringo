@@ -45,6 +45,11 @@ type Options struct {
 	// jp: signed out, the catalog is the storefront there, if Apple has one,
 	// and the US's otherwise.
 	Region string
+	// OnCoversReady is called (from a background goroutine, debounced) after
+	// one or more uploaded/private playlist covers finish downloading to disk
+	// so the UI can fill in newly available local cover URLs without waiting
+	// for a window focus cycle or re-querying Apple.
+	OnCoversReady func()
 }
 
 // WebSignIn is a sign-in page to show: URL, until a cookie of each name in
@@ -60,10 +65,11 @@ type WebSignIn struct {
 // Source is Apple Music. Its methods may be called from several goroutines
 // at once.
 type Source struct {
-	dataDir   string
-	webSignIn func(WebSignIn) (string, error)
-	openURL   func(string)
-	region    string
+	dataDir       string
+	webSignIn     func(WebSignIn) (string, error)
+	openURL       func(string)
+	onCoversReady func()
+	region        string
 
 	// Where Apple is, and how it's reached; tests put stand-ins here.
 	client                                     *http.Client
@@ -133,10 +139,12 @@ type Source struct {
 	wrapperHostMu sync.Mutex
 	wrapperHostV  *wrapperhost.Host
 
-	coverMu       sync.Mutex
-	coverQueue    []coverJob
-	coverFetching int
-	coverKeptMu   sync.Mutex
+	coverMu          sync.Mutex
+	coverQueue       []coverJob
+	coverFetching    int
+	coverDirty       bool
+	coverNotifyTimer *time.Timer
+	coverKeptMu      sync.Mutex
 
 	playbackMu sync.Mutex
 	playbackR  *amplayback.Resolver
@@ -179,10 +187,11 @@ var (
 func New(o Options) *Source {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Source{
-		dataDir:     o.DataDir,
-		webSignIn:   o.WebSignIn,
-		openURL:     o.OpenURL,
-		region:      o.Region,
+		dataDir:       o.DataDir,
+		webSignIn:     o.WebSignIn,
+		openURL:       o.OpenURL,
+		onCoversReady: o.OnCoversReady,
+		region:        o.Region,
 		sfInfo:      map[string]*storefrontInfo{},
 		gate:        ampapi.NewRequestGate(8, 20, 40),
 		retryDelay:  ampapi.DefaultRetryDelay,
@@ -212,6 +221,13 @@ func New(o Options) *Source {
 // little for it to end.
 func (s *Source) Close() {
 	s.stopWarming()
+	s.coverMu.Lock()
+	if s.coverNotifyTimer != nil {
+		s.coverNotifyTimer.Stop()
+		s.coverNotifyTimer = nil
+	}
+	s.coverDirty = false
+	s.coverMu.Unlock()
 	s.bgMu.Lock()
 	s.closed = true
 	s.bgMu.Unlock()

@@ -13,12 +13,20 @@ import (
 
 const wakeEvery = 5 * time.Minute
 
-// wakeWrapper wakes a remote wrapper ahead of browsing. Starting the local
-// one here would defeat its idle shutdown, so only a configured remote one
-// is asked.
+// wakeWrapper wakes a remote wrapper or pre-warms the lightweight native local
+// wrapper ahead of browsing so the first lossless play does not pay a 3–5s cold
+// boot + FairPlay warmup stall. The heavier amdl-vz VM is still left stopped
+// until playback asks for it.
 func (s *Source) wakeWrapper() {
-	if s.wrapperMode() != "remote" {
+	mode := s.wrapperMode()
+	if mode != "remote" && mode != "local" {
 		return
+	}
+	if mode == "local" {
+		h, err := s.wrapperHost()
+		if err != nil || h.LocalBackend() != "native" {
+			return
+		}
 	}
 	s.llMu.Lock()
 	if s.clk.Now().Sub(s.wokeAt) < wakeEvery {
@@ -44,12 +52,14 @@ func (s *Source) wakeWrapper() {
 		if err != nil {
 			return
 		}
-		_, _ = h.Endpoint(s.ctx)
+		if _, err := h.Endpoint(s.ctx); err != nil {
+			return
+		}
 		base, err := h.AmhelperBase()
 		if err != nil {
 			return
 		}
-		req, err := http.NewRequestWithContext(s.ctx, "GET", base+"/wake", nil)
+		req, err := http.NewRequestWithContext(s.ctx, "POST", base+"/wake", nil)
 		if err == nil {
 			if res, err := s.client.Do(req); err == nil {
 				res.Body.Close()

@@ -19,7 +19,13 @@ type signInPage = applemusic.WebSignIn
 // newSource makes the source, which starts nothing until it's first asked.
 func (a *app) newSource() music.Source {
 	music.ImageHeaders = applemusic.ImageHeaders
-	return applemusic.New(applemusic.Options{DataDir: userDataDir("apple-music"), WebSignIn: a.webSignIn, OpenURL: a.openURL, Region: systemRegion()})
+	return applemusic.New(applemusic.Options{
+		DataDir:       userDataDir("apple-music"),
+		WebSignIn:     a.webSignIn,
+		OpenURL:       a.openURL,
+		OnCoversReady: a.onCoversReady,
+		Region:        systemRegion(),
+	})
 }
 
 // systemRegion is the country or region of the first of the system's
