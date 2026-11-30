@@ -1071,10 +1071,12 @@ func TestAccountListButtonsAndFrames(t *testing.T) {
 	}
 
 	if dir := os.Getenv("MM_FRAMES"); dir != "" {
+		a.library.switching = "own:2"
 		i18n.SetLanguage(i18n.Chinese)
 		t.Cleanup(func() { i18n.SetLanguage(i18n.English) })
 		settled(tt)
 		saveFrame(t, dir, "account-settings-zh-dark.png", tt.Image())
+		a.library.switching = ""
 
 		a.settingsPage = "playback"
 		a.settings.Quality = "efficient"

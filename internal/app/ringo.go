@@ -99,17 +99,14 @@ func (a *app) choiceRow(c *ui.Context, p palette, ch music.AccountChoice) {
 		if b.Clicked() && !ch.Current {
 			a.useAccount(ch.ID)
 		}
+		const switchBtnWidth = 96
 		switch {
 		case a.library.switching == ch.ID:
-			ui.Button(c.Key("switch"), T("Switching…")).Disabled(true).Shrink(0)
+			ui.Button(c.Key("switch"), T("Switching…")).Width(switchBtnWidth).Disabled(true).Shrink(0)
 		case ch.Current:
-			ui.Row(c.Key("active")).Padding(5, 10).Gap(5).Radius(6).AlignItems(ui.Center).
-				Background(p.accent.Alpha(0.12)).Border(1, p.accent.Alpha(0.32)).Shrink(0).Children(func() {
-				ui.Icon(c, iconCheck).Size(12, 12).TextColor(p.accent)
-				ui.Text(c, T("Active")).FontSize(12).FontWeight(600).TextColor(p.accent).SingleLine()
-			})
+			ui.PrimaryButton(c.Key("switch"), T("Active")).Width(switchBtnWidth).Shrink(0)
 		default:
-			if ui.Button(c.Key("switch"), T("Switch")).Shrink(0).Clicked() {
+			if ui.Button(c.Key("switch"), T("Switch")).Width(switchBtnWidth).Shrink(0).Clicked() {
 				a.useAccount(ch.ID)
 			}
 		}
