@@ -18,6 +18,7 @@ this says where its source is and how that form is rebuilt.
 | [FFmpeg](https://ffmpeg.org) 8.1.3, its H.264 decoder | LGPL-2.1 or later ([text](licenses/LGPL-2.1.txt)) | `wasm/h264.wasm` in `github.com/AMDL-Web/amcore-go/motionvideo`: libavcodec's H.264 decoder and libavutil alone, as WebAssembly, which plays the covers that move. |
 | [FFmpeg](https://ffmpeg.org) 8.1.3, its AAC decoder | LGPL-2.1 or later ([text](licenses/LGPL-2.1.txt)) | `player/heaac/wasm/aac.wasm` in `github.com/AMDL-Web/amcore-go`: libavcodec's AAC decoder and libavutil alone, as WebAssembly, which decodes High Efficiency (HE-AAC). |
 | [wrapper](https://github.com/AMDL-Web/wrapper), `vz/amdl-vz` and its guest runtime | MIT | `bin/amdl-vz` and `vz-runtime/` in macOS builds made by `scripts/bundle-vz.sh`: the Apple Virtualization runner and guest that run the local wrapper. |
+| [wrapper](https://github.com/AMDL-Web/wrapper) (`manager/`) and [native-lite](https://github.com/AMDL-Web/native-lite) | MIT / LGPL-2.1 / Apache-2.0 / BSD (see `native-runtime/notices/`) | `bin/wrapper-manager.exe` and `native-runtime/` in Windows x64 builds made by `scripts/bundle-native-windows.sh`: the local wrapper manager, host loader (`libhybris-core.dll`, `q.so`), FairPlay client (`libdrm_client.dll`), and MinGW runtime DLLs. |
 
 Neither is built with FFmpeg's GPL or nonfree parts. Their source is FFmpeg's release 8.1.3
 (`https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz`, SHA-256
