@@ -24,6 +24,7 @@ import (
 
 	"github.com/AMDL-Web/amcore-go/amhelper"
 	"github.com/AMDL-Web/amcore-go/ampapi"
+	amplayback "github.com/AMDL-Web/amcore-go/playback"
 	"github.com/AMDL-Web/amcore-go/wrapperhost"
 	"ringo/internal/music"
 )
@@ -71,7 +72,6 @@ type Source struct {
 	web, amp, playURL, licenseURL, activityURL string
 	clk                                        clock
 	startHelper                                func(amhelper.Config) (helperServer, error)
-	newCDM                                     func(kid []byte) (cdm, error)
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -130,21 +130,14 @@ type Source struct {
 	coverFetching int
 	coverKeptMu   sync.Mutex
 
-	songsMu   sync.Mutex
-	songs     *omap[keptSong]
-	resolving map[string]*resolveCall
+	playbackMu sync.Mutex
+	playbackR  *amplayback.Resolver
 
 	qualityMu sync.Mutex
 	quality   *string
 
-	llMu      sync.Mutex
-	audio     *omap[audioInfo]
-	known     *omap[*knownQ]
-	keptLL    *omap[keptLossless]
-	saving    func() bool
-	preparing map[string]*prepareCall
-	found     map[string]string // the level each song's playlists were read at
-	wokeAt    time.Time
+	llMu   sync.Mutex
+	wokeAt time.Time
 
 	pfMu      sync.Mutex
 	playedAt  time.Time
@@ -201,18 +194,12 @@ func New(o Options) *Source {
 		activityURL: activityURL,
 		clk:         realClock{},
 		startHelper: startHelper,
-		newCDM:      newWidevine,
 		ctx:         ctx,
 		cancel:      cancel,
 		storage:     &jsonFile{path: filepath.Join(o.DataDir, "storage.json")},
 		settings:    &jsonFile{path: filepath.Join(o.DataDir, "settings.json")},
 		entries:     newOmap[*keptEntry](),
 		lib:         libraryState{changed: map[string]string{}},
-		resolving:   map[string]*resolveCall{},
-		audio:       newOmap[audioInfo](),
-		known:       newOmap[*knownQ](),
-		preparing:   map[string]*prepareCall{},
-		found:       map[string]string{},
 		lists:       newOmap[*songList](),
 		runs:        newOmap[[]string](),
 		stationAt:   newOmap[time.Time](),
@@ -230,13 +217,6 @@ func (s *Source) Close() {
 	s.closed = true
 	s.bgMu.Unlock()
 	s.cancel()
-	s.llMu.Lock()
-	pending := s.saving != nil && s.saving()
-	s.saving = nil
-	s.llMu.Unlock()
-	if pending {
-		s.flushKnown()
-	}
 	done := make(chan struct{})
 	go func() {
 		s.bg.Wait()

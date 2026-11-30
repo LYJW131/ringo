@@ -5,7 +5,8 @@ go 1.27.3
 tool github.com/egoist/mygo/cmd/mygo
 
 require (
-	github.com/AMDL-Web/amcore-go v0.1.1
+	github.com/AMDL-Web/amcore-go v0.1.3
+	github.com/AMDL-Web/amcore-go/playback v0.1.0
 	github.com/AMDL-Web/amcore-go/motionvideo v0.1.0
 	github.com/Eyevinn/mp4ff v0.62.0
 	github.com/ebitengine/purego v0.11.1
