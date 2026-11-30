@@ -566,6 +566,10 @@ func TestSignInFromSettingsTargetsSettingsWindow(t *testing.T) {
 	a.openAddAccount()
 	tt := ui.NewTester(a.settingsView, 780, 640)
 	settled(tt)
+	if err := tt.Click("Web"); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
 	if err := tt.Click("Sign In on Apple's Page"); err != nil {
 		t.Fatal(err)
 	}
@@ -575,8 +579,8 @@ func TestSignInFromSettingsTargetsSettingsWindow(t *testing.T) {
 	}
 }
 
-// Add Account switches cleanly between Web (with collapsible manual token),
-// Built-in Wrapper, and the two-step Remote Wrapper flow:
+// Add Account defaults to Apple ID and switches cleanly between Apple ID, Web
+// (with collapsible manual token), and the two-step Remote Wrapper flow:
 //  1. Connect -> lists ready accounts from the wrapper for multi-select batch add.
 //  2. Connect to a wrapper without accounts -> offers Apple Web sign-in and
 //     Media User Token (decrypt-only) sign-in.
@@ -607,6 +611,13 @@ func TestAddAccountTabsAndRemoteOptionalToken(t *testing.T) {
 
 	a.openAddAccount()
 	tt := ui.NewTester(a.settingsView, 780, 640)
+	settled(tt)
+	if a.adding.method != music.SignInMethodBuiltin {
+		t.Fatalf("default method = %q, want builtin", a.adding.method)
+	}
+	if err := tt.Click("Web"); err != nil {
+		t.Fatal(err)
+	}
 	settled(tt)
 	if _, ok := tt.Find("Media User Token"); ok {
 		t.Fatal("manual token field should start collapsed")
@@ -892,8 +903,8 @@ func TestSignedOutStartAsksNothing(t *testing.T) {
 	if !a.signIn.open || len(asked) > 0 {
 		t.Fatalf("signed out: onboarding open %v, playlists asked %d times", a.signIn.open, len(asked))
 	}
-	if _, ok := tt.Find("Sign In on Apple's Page"); !ok {
-		t.Fatalf("onboarding page didn't render: %q", tt.Texts())
+	if _, ok := tt.Find("Apple ID"); !ok || !tt.HasText("Sign In") {
+		t.Fatalf("onboarding page didn't render default Apple ID tab: %q", tt.Texts())
 	}
 
 	b := newTestApp()

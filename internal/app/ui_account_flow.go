@@ -12,7 +12,7 @@ import (
 // openAddAccount opens the hidden settings page where a new account chooses
 // its sign-in method and only that method's fields.
 func (a *app) openAddAccount() {
-	a.adding = addingAccount{method: music.SignInMethodWeb}
+	a.adding = addingAccount{method: music.SignInMethodBuiltin}
 	a.settingsPage, a.settingsQuery = "add-account", ""
 }
 
@@ -31,10 +31,10 @@ func (a *app) openEditAccount(ch music.AccountChoice) {
 }
 
 // addAccountTab maps a sign-in method to one of the three Add Account tabs:
-// Web (0), Built-in Wrapper (1), or Remote Wrapper (2).
+// Apple ID (0), Web (1), or Remote Wrapper (2).
 func addAccountTab(method string) int {
 	switch method {
-	case music.SignInMethodBuiltin:
+	case music.SignInMethodWeb, music.SignInMethodToken:
 		return 1
 	case music.SignInMethodRemote, music.SignInMethodRemoteToken:
 		return 2
@@ -120,11 +120,11 @@ func (a *app) accountFormGroups(c *ui.Context, p palette, editing bool) []settin
 func (a *app) accountAddForm(c *ui.Context, p palette, inSettings bool) {
 	form := &a.adding
 	if form.method == "" {
-		form.method = music.SignInMethodWeb
+		form.method = music.SignInMethodBuiltin
 	}
 	tab := addAccountTab(form.method)
 	ui.Row(c).AlignItems(ui.Center).Children(func() {
-		if segmented(c.Key("method-tab"), &tab, T("Web"), T("Built-in Wrapper"), T("Remote Wrapper")) {
+		if segmented(c.Key("method-tab"), &tab, T("Apple ID"), T("Web"), T("Remote Wrapper")) {
 			form.err = ""
 			form.probeGen++
 			form.remoteProbing = false
@@ -133,9 +133,9 @@ func (a *app) accountAddForm(c *ui.Context, p palette, inSettings bool) {
 			}
 			switch tab {
 			case 0:
-				form.method = music.SignInMethodWeb
-			case 1:
 				form.method = music.SignInMethodBuiltin
+			case 1:
+				form.method = music.SignInMethodWeb
 			case 2:
 				form.method = music.SignInMethodRemote
 			}
@@ -188,6 +188,26 @@ func (a *app) webSignInActionWith(c *ui.Context, p palette, inSettings bool, sta
 func (a *app) addAccountTabFields(c *ui.Context, p palette, form *addingAccount, tab int, inSettings bool) {
 	switch tab {
 	case 0:
+		ui.Text(c, T("Sign in with Apple ID, password and verification code in the app. Plays lossless.")).
+			FontSize(12).TextColor(p.muted).LineHeight(1.4)
+		submit := accountInput(c, p, "apple-id", T("Apple ID"), &form.appleID, false, !form.needsCode)
+		submit = accountInput(c, p, "password", T("Password"), &form.password, true, false) || submit
+		if form.needsCode {
+			submit = accountInput(c, p, "code", T("Verification Code"), &form.code, false, true) || submit
+		}
+		label := T("Sign In")
+		if form.needsCode {
+			label = T("Verify")
+		}
+		if form.busy {
+			label = T("Signing in…")
+		}
+		ready := strings.TrimSpace(form.appleID) != "" && form.password != "" && (!form.needsCode || strings.TrimSpace(form.code) != "")
+		if ui.PrimaryButton(c.Key("submit"), label).Disabled(form.busy || !ready).Clicked() || (submit && !form.busy && ready) {
+			a.addAccount(music.SignInMethodBuiltin, form.fields())
+		}
+
+	case 1:
 		ui.Text(c, T("Sign in on Apple's page. Plays AAC.")).
 			FontSize(12).TextColor(p.muted).LineHeight(1.4)
 		a.webSignInAction(c, p, inSettings)
@@ -208,26 +228,6 @@ func (a *app) addAccountTabFields(c *ui.Context, p palette, form *addingAccount,
 			if ui.PrimaryButton(c.Key("submit"), T("Add Account")).Disabled(form.busy || !ready).Clicked() || (submit && !form.busy && ready) {
 				a.addAccount(music.SignInMethodToken, form.fields())
 			}
-		}
-
-	case 1:
-		ui.Text(c, T("Sign in with Apple ID, password and verification code in the app. Plays lossless.")).
-			FontSize(12).TextColor(p.muted).LineHeight(1.4)
-		submit := accountInput(c, p, "apple-id", T("Apple ID"), &form.appleID, false, !form.needsCode)
-		submit = accountInput(c, p, "password", T("Password"), &form.password, true, false) || submit
-		if form.needsCode {
-			submit = accountInput(c, p, "code", T("Verification Code"), &form.code, false, true) || submit
-		}
-		label := T("Sign In")
-		if form.needsCode {
-			label = T("Verify")
-		}
-		if form.busy {
-			label = T("Signing in…")
-		}
-		ready := strings.TrimSpace(form.appleID) != "" && form.password != "" && (!form.needsCode || strings.TrimSpace(form.code) != "")
-		if ui.PrimaryButton(c.Key("submit"), label).Disabled(form.busy || !ready).Clicked() || (submit && !form.busy && ready) {
-			a.addAccount(music.SignInMethodBuiltin, form.fields())
 		}
 
 	case 2:
@@ -434,7 +434,7 @@ func (a *app) editAccountFields(c *ui.Context, p palette, form *addingAccount) {
 		submit = accountInput(c, p, "token", T("Media User Token"), &form.token, true, false) || submit
 		ui.Text(c, T("The token is the account. The wrapper only decrypts lossless audio.")).FontSize(12).TextColor(p.muted).LineHeight(1.4)
 	case music.SignInMethodBuiltin:
-		ui.Text(c, T("A built-in wrapper account signs in inside the app and has nothing to edit.")).FontSize(12).TextColor(p.muted).LineHeight(1.4)
+		ui.Text(c, T("An Apple ID account signs in inside the app and has nothing to edit.")).FontSize(12).TextColor(p.muted).LineHeight(1.4)
 		return
 	}
 	ready := accountFormReady(form)

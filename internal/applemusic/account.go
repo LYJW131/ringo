@@ -657,7 +657,7 @@ func (s *Source) updateAccount(id string, fields music.AccountFields) error {
 		}
 		next.Selector, next.AppleID = selector, firstNonEmptyString(appleID, next.AppleID)
 	case SignInMethodBuiltin:
-		return fail("unsupported", i18n.T("A built-in wrapper account has nothing to edit"))
+		return fail("unsupported", i18n.T("An Apple ID account has nothing to edit"))
 	}
 	s.acctMu.Lock()
 	s.updateAccountLocked(next.ID, func(stored *accountEntry) { *stored = next })
