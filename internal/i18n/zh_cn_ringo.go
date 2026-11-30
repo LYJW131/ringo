@@ -86,7 +86,7 @@ var ringoChinese = map[string]string{
 	"Wrapper Mode":             "Wrapper 模式",
 	"Automatic":                "自动",
 	"Local (Built-in Wrapper)": "本地（内置 wrapper）",
-	"Remote Wrapper":           "远程 wrapper",
+	"Remote Wrapper":           "远程 Wrapper",
 	"Automatic uses the remote Wrapper Address when set, or the built-in local wrapper on supported machines.": "“自动”会在填写远程 Wrapper 地址时使用它，否则在支持的电脑上使用内置本地 wrapper。",
 	"Wrapper Address":              "Wrapper 地址",
 	"Wrapper Key":                  "Wrapper 密钥",
@@ -239,8 +239,15 @@ var ringoChinese = map[string]string{
 	"Enter the wrapper address":                                        "请输入 Wrapper 地址",
 	"The wrapper address has to start with http:// or https://":        "Wrapper 地址必须以 http:// 或 https:// 开头",
 	"This account's wrapper doesn't supply its token":                  "此账户的 Wrapper 不提供它的令牌",
-	"Back":     "返回",
-	"Lossless": "无损",
+	"Back":             "返回",
+	"Lossless":         "无损",
+	"Web":              "网页",
+	"Built-in Wrapper": "内置 Wrapper",
+	"For passkey or security key accounts: paste the media-user-token cookie from music.apple.com.":                           "使用通行密钥或安全密钥的账户，请从 music.apple.com 复制并粘贴 media-user-token。",
+	"Plays lossless. Leave Account empty for the wrapper's default, or paste a token to use the wrapper only for decryption.": "播放无损。账户留空使用 Wrapper 默认账户；填了令牌则 Wrapper 只负责解密。",
+	"Wrapper Key (optional)":                      "Wrapper 密钥（选填）",
+	"Account (optional, Apple ID or instance ID)": "账户（选填，Apple ID 或实例 ID）",
+	"Media User Token (optional, decrypt only)":   "Media User Token（选填，仅解密）",
 }
 
 func init() {

@@ -29,21 +29,24 @@ func (a *app) openEditAccount(ch music.AccountChoice) {
 	a.settingsPage, a.settingsQuery = "edit-account", ""
 }
 
+// addAccountTab maps a sign-in method to one of the three Add Account tabs:
+// Web (0), Built-in Wrapper (1), or Remote Wrapper (2).
+func addAccountTab(method string) int {
+	switch method {
+	case music.SignInMethodBuiltin:
+		return 1
+	case music.SignInMethodRemote, music.SignInMethodRemoteToken:
+		return 2
+	default:
+		return 0
+	}
+}
+
 // accountFormGroups are the hidden Add Account and Edit Account pages. They
 // are plain settings cards in Ringo's style, not dialogs, as several methods
 // need more than one field.
 func (a *app) accountFormGroups(c *ui.Context, p palette, editing bool) []settingsGroup {
 	form := &a.adding
-	methods := []struct {
-		value string
-		desc  string
-	}{
-		{music.SignInMethodWeb, T("Sign in on Apple's page. Plays AAC.")},
-		{music.SignInMethodToken, T("Paste a media-user-token. Plays AAC.")},
-		{music.SignInMethodRemote, T("The wrapper signs in, supplies the token and refreshes it. Plays lossless.")},
-		{music.SignInMethodRemoteToken, T("Paste the token; the wrapper only decrypts. Plays lossless.")},
-		{music.SignInMethodBuiltin, T("Sign in with Apple ID, password and verification code in the app. Plays lossless.")},
-	}
 	title := T("Add Account")
 	if editing {
 		title = T("Edit Account")
@@ -56,70 +59,29 @@ func (a *app) accountFormGroups(c *ui.Context, p palette, editing bool) []settin
 						a.settingsPage = "account"
 						a.adding = addingAccount{}
 					}
-					ui.Text(c, title).FontSize(15).FontWeight(700)
-				})
-				if !editing {
-					ui.Column(c).Gap(7).AlignSelf(ui.Stretch).Children(func() {
-						ui.Text(c, T("Sign-in Method")).FontSize(13).FontWeight(600)
-						for _, m := range methods {
-							name := accountMethodName(m.value)
-							b := ui.ButtonBase(c.Key("method:"+m.value)).Radius(9).Padding(9, 11).Gap(9).AlignItems(ui.Center).Justify(ui.Start).
-								FocusRing(false).Label(name + " " + m.desc)
-							if form.method == m.value {
-								b.Background(p.accent.Alpha(0.12)).Border(1, p.accent.Alpha(0.5))
-							} else if b.Hovered() {
-								b.Background(p.hover)
-							} else {
-								b.Border(1, p.hairline)
-							}
-							value := m.value
-							b.Children(func() {
-								ui.Text(c, name).FontSize(13).FontWeight(500).Shrink(0)
-								ui.Text(c, m.desc).FontSize(12).TextColor(p.muted).LineHeight(1.3).Grow(1).Shrink(1).MinWidth(0)
-							})
-							if b.Clicked() {
-								form.method, form.err = value, ""
-							}
-						}
-					})
-				} else {
-					ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-						regionBadge(c, p, accountMethodName(form.method))
-					})
-				}
-
-				switch form.method {
-				case music.SignInMethodWeb:
-					ui.Text(c, T("The account signs in on Apple's page. It plays AAC.")).
-						FontSize(12).TextColor(p.muted).LineHeight(1.4)
-					if ui.PrimaryButton(c.Key("web-sign-in"), T("Sign In on Apple's Page")).Clicked() {
-						a.promptSignInInSettings()
-						a.startSignIn()
-					}
-				case music.SignInMethodToken:
-					accountInput(c, "token", T("Media User Token"), &form.token, true)
-					ui.Text(c, T("For an Apple Account that signs in with a passkey or security key: sign in at music.apple.com in your browser, and paste the value of its media-user-token cookie here.")).
-						FontSize(12).TextColor(p.muted).LineHeight(1.4)
-				case music.SignInMethodRemote:
-					accountInput(c, "wrapper", T("Wrapper Address"), &form.wrapper, false)
-					accountInput(c, "key", T("Wrapper Key"), &form.key, true)
-					accountInput(c, "selector", T("Account (Apple ID or instance ID)"), &form.selector, false)
-					ui.Text(c, T("Leave Account empty to use the wrapper's only or first ready account.")).FontSize(12).TextColor(p.muted).LineHeight(1.4)
-				case music.SignInMethodRemoteToken:
-					accountInput(c, "token", T("Media User Token"), &form.token, true)
-					accountInput(c, "wrapper", T("Wrapper Address"), &form.wrapper, false)
-					accountInput(c, "key", T("Wrapper Key"), &form.key, true)
-					ui.Text(c, T("The token is the account. The wrapper only decrypts lossless audio.")).FontSize(12).TextColor(p.muted).LineHeight(1.4)
-				case music.SignInMethodBuiltin:
 					if editing {
-						ui.Text(c, T("A built-in wrapper account signs in inside the app and has nothing to edit.")).FontSize(12).TextColor(p.muted).LineHeight(1.4)
-					} else {
-						accountInput(c, "apple-id", T("Apple ID"), &form.appleID, false)
-						accountInput(c, "password", T("Password"), &form.password, true)
-						if form.needsCode {
-							accountInput(c, "code", T("Verification Code"), &form.code, false)
-						}
+						regionBadge(c, p, accountMethodName(form.method))
 					}
+				})
+
+				if !editing {
+					tab := addAccountTab(form.method)
+					ui.Row(c).AlignItems(ui.Center).Children(func() {
+						if segmented(c.Key("method-tab"), &tab, T("Web"), T("Built-in Wrapper"), T("Remote Wrapper")) {
+							form.err = ""
+							switch tab {
+							case 0:
+								form.method = music.SignInMethodWeb
+							case 1:
+								form.method = music.SignInMethodBuiltin
+							case 2:
+								form.method = music.SignInMethodRemote
+							}
+						}
+					})
+					a.addAccountTabFields(c, p, form, tab)
+				} else {
+					a.editAccountFields(c, p, form)
 				}
 
 				switch {
@@ -128,37 +90,113 @@ func (a *app) accountFormGroups(c *ui.Context, p palette, editing bool) []settin
 				case form.err != "":
 					ui.Text(c, form.err).FontSize(12).TextColor(p.accent).LineHeight(1.4)
 				}
-				if form.method == music.SignInMethodWeb {
-					return
-				}
-				if editing && form.method == music.SignInMethodBuiltin {
-					return
-				}
-				label := T("Add Account")
-				if editing {
-					label = T("Save")
-				} else if form.method == music.SignInMethodBuiltin && form.needsCode {
-					label = T("Verify")
-				} else if form.method == music.SignInMethodBuiltin {
-					label = T("Sign In")
-				}
-				if ui.PrimaryButton(c.Key("submit"), label).Disabled(form.busy || !accountFormReady(form)).Clicked() {
-					if editing {
-						a.updateAccount(form.editing, form.fields())
-					} else {
-						a.addAccount(form.method, form.fields())
-					}
-				}
 			})
 		})
 	}}}
 }
 
-func accountInput(c *ui.Context, key, label string, value *string, secret bool) {
-	in := ui.TextInput(c.Key(key), value).Label(label).Placeholder(label).FontSize(13)
-	if secret {
-		in.Password()
+func (a *app) addAccountTabFields(c *ui.Context, p palette, form *addingAccount, tab int) {
+	switch tab {
+	case 0:
+		ui.Text(c, T("Sign in on Apple's page. Plays AAC.")).
+			FontSize(12).TextColor(p.muted).LineHeight(1.4)
+		if ui.PrimaryButton(c.Key("web-sign-in"), T("Sign In on Apple's Page")).Clicked() {
+			a.promptSignInInSettings()
+			a.startSignIn()
+		}
+		ui.Box(c).Height(1).Background(p.hairline)
+		toggle := ui.ButtonBase(c.Key("toggle-token")).AlignSelf(ui.Start).Padding(2, 0).Gap(6).AlignItems(ui.Center).FocusRing(false).Label(T("Use a Media User Token"))
+		toggle.Children(func() {
+			ui.Text(c, T("Use a Media User Token")).FontSize(12.5).FontWeight(500).TextColor(p.accent)
+		})
+		if toggle.Clicked() {
+			form.showToken = !form.showToken
+			form.err = ""
+		}
+		if form.showToken || form.method == music.SignInMethodToken {
+			accountInput(c, p, "token", T("Media User Token"), &form.token, true)
+			ui.Text(c, T("For passkey or security key accounts: paste the media-user-token cookie from music.apple.com.")).
+				FontSize(12).TextColor(p.muted).LineHeight(1.4)
+			if ui.PrimaryButton(c.Key("submit"), T("Add Account")).Disabled(form.busy || strings.TrimSpace(form.token) == "").Clicked() {
+				a.addAccount(music.SignInMethodToken, form.fields())
+			}
+		}
+
+	case 1:
+		ui.Text(c, T("Sign in with Apple ID, password and verification code in the app. Plays lossless.")).
+			FontSize(12).TextColor(p.muted).LineHeight(1.4)
+		accountInput(c, p, "apple-id", T("Apple ID"), &form.appleID, false)
+		accountInput(c, p, "password", T("Password"), &form.password, true)
+		if form.needsCode {
+			accountInput(c, p, "code", T("Verification Code"), &form.code, false)
+		}
+		label := T("Sign In")
+		if form.needsCode {
+			label = T("Verify")
+		}
+		ready := strings.TrimSpace(form.appleID) != "" && form.password != "" && (!form.needsCode || strings.TrimSpace(form.code) != "")
+		if ui.PrimaryButton(c.Key("submit"), label).Disabled(form.busy || !ready).Clicked() {
+			a.addAccount(music.SignInMethodBuiltin, form.fields())
+		}
+
+	case 2:
+		ui.Text(c, T("Plays lossless. Leave Account empty for the wrapper's default, or paste a token to use the wrapper only for decryption.")).
+			FontSize(12).TextColor(p.muted).LineHeight(1.4)
+		accountInput(c, p, "wrapper", T("Wrapper Address"), &form.wrapper, false)
+		accountInput(c, p, "key", T("Wrapper Key (optional)"), &form.key, true)
+		accountInput(c, p, "selector", T("Account (optional, Apple ID or instance ID)"), &form.selector, false)
+		accountInput(c, p, "token", T("Media User Token (optional, decrypt only)"), &form.token, true)
+		if ui.PrimaryButton(c.Key("submit"), T("Add Account")).Disabled(form.busy || strings.TrimSpace(form.wrapper) == "").Clicked() {
+			method := music.SignInMethodRemote
+			if strings.TrimSpace(form.token) != "" {
+				method = music.SignInMethodRemoteToken
+			}
+			a.addAccount(method, form.fields())
+		}
 	}
+}
+
+func (a *app) editAccountFields(c *ui.Context, p palette, form *addingAccount) {
+	switch form.method {
+	case music.SignInMethodWeb:
+		ui.Text(c, T("The account signs in on Apple's page. It plays AAC.")).
+			FontSize(12).TextColor(p.muted).LineHeight(1.4)
+		if ui.PrimaryButton(c.Key("web-sign-in"), T("Sign In on Apple's Page")).Clicked() {
+			a.promptSignInInSettings()
+			a.startSignIn()
+		}
+		return
+	case music.SignInMethodToken:
+		accountInput(c, p, "token", T("Media User Token"), &form.token, true)
+		ui.Text(c, T("For passkey or security key accounts: paste the media-user-token cookie from music.apple.com.")).
+			FontSize(12).TextColor(p.muted).LineHeight(1.4)
+	case music.SignInMethodRemote:
+		accountInput(c, p, "wrapper", T("Wrapper Address"), &form.wrapper, false)
+		accountInput(c, p, "key", T("Wrapper Key (optional)"), &form.key, true)
+		accountInput(c, p, "selector", T("Account (optional, Apple ID or instance ID)"), &form.selector, false)
+		ui.Text(c, T("Leave Account empty to use the wrapper's only or first ready account.")).FontSize(12).TextColor(p.muted).LineHeight(1.4)
+	case music.SignInMethodRemoteToken:
+		accountInput(c, p, "wrapper", T("Wrapper Address"), &form.wrapper, false)
+		accountInput(c, p, "key", T("Wrapper Key (optional)"), &form.key, true)
+		accountInput(c, p, "token", T("Media User Token"), &form.token, true)
+		ui.Text(c, T("The token is the account. The wrapper only decrypts lossless audio.")).FontSize(12).TextColor(p.muted).LineHeight(1.4)
+	case music.SignInMethodBuiltin:
+		ui.Text(c, T("A built-in wrapper account signs in inside the app and has nothing to edit.")).FontSize(12).TextColor(p.muted).LineHeight(1.4)
+		return
+	}
+	if ui.PrimaryButton(c.Key("submit"), T("Save")).Disabled(form.busy || !accountFormReady(form)).Clicked() {
+		a.updateAccount(form.editing, form.fields())
+	}
+}
+
+func accountInput(c *ui.Context, p palette, key, label string, value *string, secret bool) {
+	ui.Column(c.Key(key)).Gap(4).Children(func() {
+		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(p.muted)
+		in := ui.TextInput(c.Key("value"), value).Label(label).FontSize(13)
+		if secret {
+			in.Password()
+		}
+	})
 }
 
 func accountFormReady(form *addingAccount) bool {

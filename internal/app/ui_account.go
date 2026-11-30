@@ -113,8 +113,16 @@ func (a *app) startSignIn() {
 	if d.waiting || d.lib == nil {
 		return
 	}
+	a.closeSignInPage()
 	gen := d.gen + 1
 	d.gen, d.waiting, d.err, d.last, d.asked = gen, true, "", d.err, time.Time{}
+	over := a.win
+	if d.here && a.settingsWin != nil {
+		over = a.settingsWin
+	}
+	if a.signInOver != nil {
+		a.signInOver.Store(over)
+	}
 	lib := d.lib
 	go func() {
 		acc, err := lib.src.SignIn()
@@ -325,6 +333,7 @@ func (a *app) removeAccount(id string) {
 type addingAccount struct {
 	method    string
 	editing   string
+	showToken bool
 	token     string
 	wrapper   string
 	key       string

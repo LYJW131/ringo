@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/i18n"
@@ -334,6 +335,14 @@ func TestAccountsFrames(t *testing.T) {
 		settingsShot("accounts-zh-dark.png", 780, 640, true, func(a *app) {
 			a.library.choices[3].Name = i18n.Tf("Account in %s", "GB")
 		})
+		settingsShot("accounts-add-web-zh-light.png", 780, 640, false, func(a *app) {
+			a.adding = addingAccount{method: music.SignInMethodWeb}
+			a.settingsPage = "add-account"
+		})
+		settingsShot("accounts-add-remote-zh-light.png", 780, 640, false, func(a *app) {
+			a.adding = addingAccount{method: music.SignInMethodRemote, wrapper: "https://wrapper.example"}
+			a.settingsPage = "add-account"
+		})
 	}()
 
 	for _, dark := range []bool{false, true} {
@@ -434,6 +443,93 @@ func TestSignInFromSettingsAsksThere(t *testing.T) {
 	if _, ok := main.Find("Cancel"); ok {
 		t.Error("the dialog opened in the main window")
 	}
+}
+
+// Sign In from Add Account in settings anchors the web sign-in window to the
+// settings window so it opens above Settings instead of behind it.
+func TestSignInFromSettingsTargetsSettingsWindow(t *testing.T) {
+	a := newTestApp()
+	mainWin := &mygo.Window{}
+	settingsWin := &mygo.Window{}
+	a.win = mainWin
+	a.settingsWin = settingsWin
+	asked := make(chan struct{}, 1)
+	fake(a).signIn = func() (*music.Account, error) {
+		asked <- struct{}{}
+		return nil, errors.New("cancelled")
+	}
+	a.openAddAccount()
+	tt := ui.NewTester(a.settingsView, 780, 640)
+	settled(tt)
+	if err := tt.Click("Sign In on Apple's Page"); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, asked, "web sign-in")
+	if got := a.signInOver.Load(); got != settingsWin {
+		t.Fatalf("signInOver = %p, want settingsWin %p (mainWin %p)", got, settingsWin, mainWin)
+	}
+}
+
+// Add Account switches cleanly between Web (with collapsible manual token),
+// Built-in Wrapper, and Remote Wrapper (where an optional token switches the
+// submission from remote to remote-token).
+func TestAddAccountTabsAndRemoteOptionalToken(t *testing.T) {
+	a := newTestApp()
+	ch := posts(a)
+	withAccounts(a, "own:1")
+	type req struct {
+		method string
+		fields music.AccountFields
+	}
+	got := make(chan req, 2)
+	fake(a).addAccount = func(method string, fields music.AccountFields) (*music.Account, error) {
+		got <- req{method: method, fields: fields}
+		return &music.Account{ID: "own:9", Name: "New"}, nil
+	}
+	a.openAddAccount()
+	tt := ui.NewTester(a.settingsView, 780, 640)
+	settled(tt)
+	if _, ok := tt.Find("Media User Token"); ok {
+		t.Fatal("manual token field should start collapsed")
+	}
+	if err := tt.Click("Use a Media User Token"); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	if !a.adding.showToken {
+		t.Fatal("toggle did not expand manual token")
+	}
+	if err := tt.Click("Remote Wrapper"); err != nil {
+		t.Fatal(err)
+	}
+	settled(tt)
+	if a.adding.method != music.SignInMethodRemote {
+		t.Fatalf("method = %q, want remote", a.adding.method)
+	}
+	a.adding.wrapper = "https://wrapper.example"
+	settled(tt)
+	if err := tt.Click("Add Account"); err != nil {
+		t.Fatal(err)
+	}
+	r1 := wait(t, got, "remote add")
+	if r1.method != music.SignInMethodRemote {
+		t.Fatalf("remote without token submitted %q", r1.method)
+	}
+	until(t, ch, func() bool { return a.settingsPage == "account" })
+
+	a.openAddAccount()
+	a.adding.method = music.SignInMethodRemote
+	a.adding.wrapper = "https://wrapper.example"
+	a.adding.token = "manual-token"
+	settled(tt)
+	if err := tt.Click("Add Account"); err != nil {
+		t.Fatal(err)
+	}
+	r2 := wait(t, got, "remote-token add")
+	if r2.method != music.SignInMethodRemoteToken {
+		t.Fatalf("remote with token submitted %q", r2.method)
+	}
+	until(t, ch, func() bool { return a.settingsPage == "account" })
 }
 
 // A sign-in that fails says why in its dialog, ready to try again.
