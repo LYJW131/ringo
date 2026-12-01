@@ -26,9 +26,10 @@ import (
 // player fetches what it serves from there.
 //
 // wrapperhost chooses the wrapper amhelper works through: a remote
-// wrapper-manager, or the local one the bundled amdl-vz runs. The local one
-// boots only when a wrapper operation needs it and stops after its idle
-// minutes; amhelper itself still answers AAC and covers without either.
+// wrapper-manager, or the local native-lite runtime (with macOS amdl-vz
+// fallback). The local one boots only when a wrapper operation needs it and
+// stops after its idle minutes; amhelper itself still answers AAC and covers
+// without either.
 
 // helperServer is a running amhelper; tests stand one in.
 type helperServer interface {
@@ -61,11 +62,11 @@ func wrapperArtifactRoots() []string {
 func (s *Source) localWrapperArtifactRoots() []string {
 	if pin, ok := currentNativeRuntimePin(); ok {
 		if root := installedNativeRuntimeRoot(nativeRuntimeGOOS, s.dataDir, pin); root != "" {
-			return prependUniqueRoot(root, wrapperArtifactRoots())
+			return prependUniqueRoot(root, wrapperArtifactRootsFn())
 		}
 	}
 	s.nativeMirrorOnce.Do(func() {
-		s.nativeMirrorRoot = mirrorNativeRuntime(nativeMirrorGOOS, s.dataDir, wrapperArtifactRoots())
+		s.nativeMirrorRoot = mirrorNativeRuntime(nativeMirrorGOOS, s.dataDir, wrapperArtifactRootsFn())
 	})
 	return s.nativeMirrorRoot
 }

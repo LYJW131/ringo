@@ -2,6 +2,7 @@ package applemusic
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -18,12 +19,15 @@ import (
 )
 
 const (
-	// PinnedAMDLNativeLiteTag is the verified AMDL-Web/native-lite release tag
-	// that Ringo downloads on demand for built-in Apple ID lossless playback.
-	PinnedNativeLiteTag = "runtime-ea6afb51cae5"
+	// PinnedNativeLiteTag is the verified AMDL-Web/native-lite release tag
+	// (CLI protocol v2) that Ringo downloads on demand for built-in Apple ID
+	// lossless playback.
+	PinnedNativeLiteTag = "runtime-fcae52cfc1dd"
 
-	nativeRuntimeDirName = "native-runtime"
-	nativeRuntimeReady   = ".ready"
+	nativeRuntimeDirName      = "native-runtime"
+	nativeRuntimeReady        = ".ready"
+	nativeRuntimeProtocolFile = "protocol-version"
+	nativeRuntimeMaxProbeSize = 32 << 20
 )
 
 // NativeRuntimePin identifies one verified native-lite runtime archive.
@@ -45,9 +49,17 @@ type NativeRuntimeProgress struct {
 }
 
 var (
-	nativeRuntimeGOOS   = runtime.GOOS
-	nativeRuntimeGOARCH = runtime.GOARCH
-	nativeRuntimePinFn  = defaultNativeRuntimePin
+	nativeRuntimeGOOS      = runtime.GOOS
+	nativeRuntimeGOARCH    = runtime.GOARCH
+	nativeRuntimePinFn     = defaultNativeRuntimePin
+	wrapperArtifactRootsFn = wrapperArtifactRoots
+
+	// All CLI protocol v2 native-lite-server binaries share common/cli_v2.hpp
+	// and carry both the --authenticate flag and the v2 JSON authResult format.
+	// Legacy v1 binaries lack the v2 authResult format across all three OSes
+	// (and lack --authenticate altogether on Linux and Windows).
+	nativeV2FlagMarker  = []byte("--authenticate")
+	nativeV2EventMarker = []byte(`"event":"authResult","ok":true`)
 )
 
 func defaultNativeRuntimePin(goos, goarch string) (NativeRuntimePin, bool) {
@@ -58,24 +70,24 @@ func defaultNativeRuntimePin(goos, goarch string) (NativeRuntimePin, bool) {
 			Tag:    PinnedNativeLiteTag,
 			Asset:  "native-runtime-darwin-arm64.zip",
 			URL:    base + "native-runtime-darwin-arm64.zip",
-			SHA256: "8d2bad8e2bc6adb4efbc34226c11f58af32f169f584495ed5fcad6cd3f527242",
-			Size:   32862990,
+			SHA256: "3e6083bf25e570780bc39b86053763b2a09f40cbfd25382c40355fa6ec50dc05",
+			Size:   32876622,
 		}, true
 	case "linux-amd64":
 		return NativeRuntimePin{
 			Tag:    PinnedNativeLiteTag,
 			Asset:  "native-runtime-linux-amd64.zip",
 			URL:    base + "native-runtime-linux-amd64.zip",
-			SHA256: "0c9e9e83b24df94407a08ddf428d60b5beb08caf63a048780da40ad14f6860df",
-			Size:   30368817,
+			SHA256: "9ca19f534fa0bef0fd2a6edecb3a3d94647d628b950d0e44d1f7b0448865a93c",
+			Size:   30388850,
 		}, true
 	case "windows-amd64":
 		return NativeRuntimePin{
 			Tag:    PinnedNativeLiteTag,
 			Asset:  "native-runtime-windows-amd64.zip",
 			URL:    base + "native-runtime-windows-amd64.zip",
-			SHA256: "073d92196e8ecfe2487702145c176f24710f5fcf8e9422f90a13bbf161930b66",
-			Size:   32157658,
+			SHA256: "47d26aaed62973c6c6b5fa76b0cd510822405c385744fe88a3e7a7d6ce3449c7",
+			Size:   32174544,
 		}, true
 	default:
 		return NativeRuntimePin{}, false
@@ -148,15 +160,53 @@ func (s *Source) NativeRuntimeProgress() NativeRuntimeProgress {
 	return s.nativeProgress
 }
 
+// isCompatibleBundledNativeRuntime reports whether rtDir contains a CLI
+// protocol v2 native-lite-server binary. Legacy v1 installs (such as v0.3.3
+// bundled runtimes left behind by an in-place upgrade) fail this check so
+// Ringo ignores them and downloads the pinned v2 runtime into DataDir instead.
+func isCompatibleBundledNativeRuntime(rtDir, serverName string) bool {
+	binPath := filepath.Join(rtDir, serverName)
+	if !isRegularFile(binPath) {
+		return false
+	}
+	if raw, err := os.ReadFile(filepath.Join(rtDir, nativeRuntimeProtocolFile)); err == nil {
+		return strings.TrimSpace(string(raw)) == "2"
+	}
+	f, err := os.Open(binPath)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, nativeRuntimeMaxProbeSize))
+	if err != nil {
+		return false
+	}
+	return bytes.Contains(data, nativeV2FlagMarker) && bytes.Contains(data, nativeV2EventMarker)
+}
+
+func (s *Source) hasReadyLocalNativeRuntime() bool {
+	if os.Getenv("WRAPPERHOST_NATIVE_RUNTIME") != "" || os.Getenv("AMHELPER_NATIVE_RUNTIME") != "" {
+		return true
+	}
+	if dir, _ := findCompatibleBundledNativeRuntime(wrapperArtifactRootsFn()); dir != "" {
+		return true
+	}
+	if pin, ok := currentNativeRuntimePin(); ok {
+		return installedNativeRuntimeRoot(nativeRuntimeGOOS, s.dataDir, pin) != ""
+	}
+	return false
+}
+
 // ensureNativeRuntime makes sure the local wrapper runtime artifacts are
 // available, downloading and verifying the pinned archive into DataDir on
-// demand when no bundled or cached copy exists.
+// demand when no compatible v2 bundled or cached copy exists.
 func (s *Source) ensureNativeRuntime(ctx context.Context) error {
-	// If already bundled (e.g. local dev/testing) or set via env, nothing to fetch.
+	// If already bundled with a CLI v2 runtime (e.g. local dev/testing) or set
+	// via env, nothing to fetch.
 	if os.Getenv("WRAPPERHOST_NATIVE_RUNTIME") != "" || os.Getenv("AMHELPER_NATIVE_RUNTIME") != "" {
 		return nil
 	}
-	if dir, _ := findBundledNativeRuntime(wrapperArtifactRoots()); dir != "" {
+	if dir, _ := findCompatibleBundledNativeRuntime(wrapperArtifactRootsFn()); dir != "" {
 		return nil
 	}
 	pin, ok := currentNativeRuntimePin()
@@ -278,6 +328,9 @@ func installNativeRuntime(
 	cleanupStaging = false
 	_ = os.Remove(partPath)
 	pruneStaleNativeRuntimes(baseDir, pin.Tag)
+	// Drop any legacy Windows mirror cache (e.g. from v0.3.3) now that the
+	// verified on-demand v2 runtime is active in DataDir.
+	_ = os.RemoveAll(filepath.Join(dataDir, nativeMirrorCacheDir))
 	return target, nil
 }
 
@@ -465,12 +518,13 @@ func pruneStaleNativeRuntimes(baseDir, keepTag string) {
 	if err != nil {
 		return
 	}
+	keepPart := ".download-" + keepTag + ".zip.part"
 	for _, e := range entries {
 		name := e.Name()
-		if name == keepTag || strings.HasPrefix(name, ".download-") {
+		if name == keepTag || name == keepPart {
 			continue
 		}
-		if e.IsDir() {
+		if e.IsDir() || strings.HasPrefix(name, ".download-") {
 			_ = os.RemoveAll(filepath.Join(baseDir, name))
 		}
 	}

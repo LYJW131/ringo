@@ -23,6 +23,11 @@ func (s *Source) wakeWrapper() {
 		return
 	}
 	if mode == "local" {
+		// Never launch a stale v1 bundled binary left behind by an older
+		// install while the pinned v2 runtime has not been downloaded yet.
+		if !s.hasReadyLocalNativeRuntime() {
+			return
+		}
 		h, err := s.wrapperHost()
 		if err != nil || h.LocalBackend() != "native" {
 			return

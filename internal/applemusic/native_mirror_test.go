@@ -1,6 +1,7 @@
 package applemusic
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,7 +11,7 @@ func writeFakeNativeRuntime(t *testing.T, installDir, payload string) {
 	t.Helper()
 	rt := filepath.Join(installDir, "native-runtime")
 	for rel, content := range map[string]string{
-		"native-lite-server.exe":       "exe-" + payload,
+		"native-lite-server.exe":       "exe-" + payload + ` --authenticate {"event":"authResult","ok":true}`,
 		"libdrm_client.dll":            "dll-" + payload,
 		"hybris-linker/q.so":           "linker-" + payload,
 		"rootfs/system/lib64/libFP.so": "fp-" + payload,
@@ -87,11 +88,33 @@ func TestMirrorNativeRuntimeCopiesReusesAndPrunesOnWindows(t *testing.T) {
 	if len(got3) != 2 || got3[0] == firstRoot {
 		t.Fatalf("updated mirror roots = %v, want a new hash dir", got3)
 	}
-	if b, err := os.ReadFile(filepath.Join(got3[0], "native-runtime", "native-lite-server.exe")); err != nil || string(b) != "exe-v2" {
+	if b, err := os.ReadFile(filepath.Join(got3[0], "native-runtime", "native-lite-server.exe")); err != nil || !bytes.Contains(b, []byte("exe-v2")) {
 		t.Fatalf("updated mirrored exe = %q, err = %v", b, err)
 	}
 	if _, err := os.Stat(firstRoot); !os.IsNotExist(err) {
 		t.Fatalf("stale mirror %q was not pruned: %v", firstRoot, err)
+	}
+}
+
+// A legacy v1 bundled native-runtime left in the install folder (for example
+// after an in-place upgrade from v0.3.3) is never mirrored into DataDir.
+func TestMirrorNativeRuntimeIgnoresStaleV1Bundle(t *testing.T) {
+	installDir := t.TempDir()
+	dataDir := t.TempDir()
+	rt := filepath.Join(installDir, "native-runtime")
+	if err := os.MkdirAll(rt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rt, "native-lite-server.exe"), []byte("legacy-v1 --login --serve"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	got := mirrorNativeRuntime("windows", dataDir, []string{installDir})
+	if len(got) != 1 || got[0] != installDir {
+		t.Fatalf("got %v, want [%s]", got, installDir)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, nativeMirrorCacheDir)); !os.IsNotExist(err) {
+		t.Fatalf("unexpected mirror cache created for legacy v1 bundle: %v", err)
 	}
 }
 

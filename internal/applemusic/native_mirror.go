@@ -32,7 +32,7 @@ func mirrorNativeRuntime(goos, dataDir string, roots []string) []string {
 	if goos != "windows" || strings.TrimSpace(dataDir) == "" || len(roots) == 0 {
 		return roots
 	}
-	srcRuntime, serverName := findBundledNativeRuntime(roots)
+	srcRuntime, serverName := findCompatibleBundledNativeRuntime(roots)
 	if srcRuntime == "" {
 		return roots
 	}
@@ -97,7 +97,7 @@ func mirrorNativeRuntime(goos, dataDir string, roots []string) []string {
 	return prependUniqueRoot(dstRoot, roots)
 }
 
-func findBundledNativeRuntime(roots []string) (dir, serverName string) {
+func findCompatibleBundledNativeRuntime(roots []string) (dir, serverName string) {
 	candidates := []string{"native-lite-server.exe", "native-lite-server"}
 	for _, root := range roots {
 		if strings.TrimSpace(root) == "" {
@@ -105,7 +105,7 @@ func findBundledNativeRuntime(roots []string) (dir, serverName string) {
 		}
 		rt := filepath.Join(root, "native-runtime")
 		for _, name := range candidates {
-			if isRegularFile(filepath.Join(rt, name)) {
+			if isCompatibleBundledNativeRuntime(rt, name) {
 				return rt, name
 			}
 		}
