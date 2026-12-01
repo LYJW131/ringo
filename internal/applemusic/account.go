@@ -421,6 +421,9 @@ func (s *Source) addBuiltinAccountLocked(fields music.AccountFields) (*music.Acc
 		return nil, fail("setup", i18n.T("Enter your Apple ID and password"))
 	}
 	entry := accountEntry{Method: SignInMethodBuiltin, AppleID: appleID}
+	if err := s.ensureNativeRuntime(s.ctx); err != nil {
+		return nil, fail("setup", i18n.Tf("Couldn't download the built-in wrapper component: %s", err.Error()))
+	}
 	if _, err := s.configureWrapperFor(entry); err != nil {
 		return nil, wrapperHostError(err)
 	}

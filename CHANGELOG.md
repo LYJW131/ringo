@@ -2,6 +2,13 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.3.4]
+
+### Changed
+
+- Slimmed down installers across macOS, Windows and Linux by removing the bundled ~30 MB `native-runtime` from release archives and downloading the pinned `AMDL-Web/native-lite` runtime (`runtime-ea6afb51cae5`) on demand with HTTP Range resume and SHA-256 verification when using built-in Apple ID sign-in or playback.
+- Users on Web sign-in, Manual Token, or Remote Wrapper modes now require zero extra runtime downloads, and cached runtimes in the user data directory persist across app updates.
+
 ## [0.3.3]
 
 ### Fixed

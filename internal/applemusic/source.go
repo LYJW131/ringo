@@ -50,6 +50,9 @@ type Options struct {
 	// so the UI can fill in newly available local cover URLs without waiting
 	// for a window focus cycle or re-querying Apple.
 	OnCoversReady func()
+	// OnNativeRuntimeProgress is called from a background goroutine while the
+	// built-in wrapper runtime is being downloaded, verified or unpacked.
+	OnNativeRuntimeProgress func(NativeRuntimeProgress)
 }
 
 // WebSignIn is a sign-in page to show: URL, until a cookie of each name in
@@ -65,11 +68,12 @@ type WebSignIn struct {
 // Source is Apple Music. Its methods may be called from several goroutines
 // at once.
 type Source struct {
-	dataDir       string
-	webSignIn     func(WebSignIn) (string, error)
-	openURL       func(string)
-	onCoversReady func()
-	region        string
+	dataDir                 string
+	webSignIn               func(WebSignIn) (string, error)
+	openURL                 func(string)
+	onCoversReady           func()
+	onNativeRuntimeProgress func(NativeRuntimeProgress)
+	region                  string
 
 	// Where Apple is, and how it's reached; tests put stand-ins here.
 	client                                     *http.Client
@@ -116,6 +120,10 @@ type Source struct {
 	// on Windows so repeated Configure calls never re-hash or flap paths.
 	nativeMirrorOnce sync.Once
 	nativeMirrorRoot []string
+
+	nativeInstall    nativeRuntimeInstaller
+	nativeProgressMu sync.Mutex
+	nativeProgress   NativeRuntimeProgress
 
 	askMu     sync.Mutex
 	asking    int
@@ -192,30 +200,31 @@ var (
 func New(o Options) *Source {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Source{
-		dataDir:       o.DataDir,
-		webSignIn:     o.WebSignIn,
-		openURL:       o.OpenURL,
-		onCoversReady: o.OnCoversReady,
-		region:        o.Region,
-		sfInfo:        map[string]*storefrontInfo{},
-		gate:          ampapi.NewRequestGate(8, 20, 40),
-		retryDelay:    ampapi.DefaultRetryDelay,
-		web:           webBase,
-		amp:           ampBase,
-		playURL:       playbackURL,
-		licenseURL:    licenseURL,
-		activityURL:   activityURL,
-		clk:           realClock{},
-		startHelper:   startHelper,
-		ctx:           ctx,
-		cancel:        cancel,
-		storage:       &jsonFile{path: filepath.Join(o.DataDir, "storage.json")},
-		settings:      &jsonFile{path: filepath.Join(o.DataDir, "settings.json")},
-		entries:       newOmap[*keptEntry](),
-		lib:           libraryState{changed: map[string]string{}},
-		lists:         newOmap[*songList](),
-		runs:          newOmap[[]string](),
-		stationAt:     newOmap[time.Time](),
+		dataDir:                 o.DataDir,
+		webSignIn:               o.WebSignIn,
+		openURL:                 o.OpenURL,
+		onCoversReady:           o.OnCoversReady,
+		onNativeRuntimeProgress: o.OnNativeRuntimeProgress,
+		region:                  o.Region,
+		sfInfo:                  map[string]*storefrontInfo{},
+		gate:                    ampapi.NewRequestGate(8, 20, 40),
+		retryDelay:              ampapi.DefaultRetryDelay,
+		web:                     webBase,
+		amp:                     ampBase,
+		playURL:                 playbackURL,
+		licenseURL:              licenseURL,
+		activityURL:             activityURL,
+		clk:                     realClock{},
+		startHelper:             startHelper,
+		ctx:                     ctx,
+		cancel:                  cancel,
+		storage:                 &jsonFile{path: filepath.Join(o.DataDir, "storage.json")},
+		settings:                &jsonFile{path: filepath.Join(o.DataDir, "settings.json")},
+		entries:                 newOmap[*keptEntry](),
+		lib:                     libraryState{changed: map[string]string{}},
+		lists:                   newOmap[*songList](),
+		runs:                    newOmap[[]string](),
+		stationAt:               newOmap[time.Time](),
 	}
 	s.client = &http.Client{CheckRedirect: s.checkRedirect}
 	s.reporter = s.newReporter()
