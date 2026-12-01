@@ -37,9 +37,9 @@
 
 | | |
 | --- | --- |
-| ![主页（3:4 竖版推荐、置顶项目与播放栏音质）](docs/screenshots/home.jpg) | ![新发现（大图版式与横向货架）](docs/screenshots/new.jpg) |
-| ![艺人页（全宽页头与热门歌曲）](docs/screenshots/artist.jpg) | ![专辑页（取色背景、音质标识与编辑介绍）](docs/screenshots/album.jpg) |
-| ![资料库（排序、只看喜爱与页内查找）](docs/screenshots/library.jpg) | ![逐字歌词与播放视图](docs/screenshots/lyrics.jpg) |
+| ![主页（3:4 竖版推荐、置顶项目与最近播放）](docs/screenshots/home.jpg) | ![歌单页（封面取色背景与曲目列表）](docs/screenshots/playlist.jpg) |
+| ![艺人页（全宽页头、最新发行与歌曲排行）](docs/screenshots/artist.jpg) | ![专辑页（取色背景、音质标识与更多作品）](docs/screenshots/album.jpg) |
+| ![资料库（排序、只看喜爱与页内查找）](docs/screenshots/library.jpg) | ![黑胶逐字歌词视图](docs/screenshots/lyrics.jpg) |
 | ![多账户与内置 Apple ID 无损登录](docs/screenshots/accounts.jpg) | ![聚合搜索](docs/screenshots/search.jpg) |
 
 截图为 macOS 真实窗口（简体中文界面，已隐去个人账户信息），重点展示 Ringo 区别于通用播放器插件的原生 Apple Music 页面。
@@ -54,7 +54,7 @@ macOS 的包没有经过 Apple 公证，第一次打开要在「系统设置 ›
 
 可以登录多个账户，在侧栏底部的账户菜单或「设置 › 账户」里点一下**切换**即可。顶部卡片仅展示当前登录账户；「设置 › 账户 › 添加账户…」提供三类登录标签（对应五种账户形态），每个账户各自保存自己的方式：
 
-1. **Apple ID（默认，内置本地 Wrapper）**：直接在 App 内输入 Apple ID、密码和双重认证验证码登录。由内置原生 [native-lite](https://github.com/AMDL-Web/native-lite) 持有账户，开箱即播无损，无需虚拟机或额外部署（目前 macOS Apple 芯片已支持，Windows / Linux x86_64 原生支持推进中）。
+1. **Apple ID（默认，内置本地 Wrapper）**：直接在 App 内输入 Apple ID、密码和双重认证验证码登录。由内置原生 [native-lite](https://github.com/AMDL-Web/native-lite) 持有账户，开箱即播无损，无需虚拟机或额外部署（支持 macOS Apple 芯片、Windows x64 与 Linux x64）。
 2. **网页**（网页登录 / 手动令牌）：在 Apple 自己的页面登录（不支持通行密钥和安全密钥），或直接粘贴已登录的 [music.apple.com](https://music.apple.com) Cookie 中 `media-user-token` 的值；账户播放 256 kbps AAC。
 3. **远程 Wrapper**（远程账户 / 远程 Wrapper + 令牌）：填写远程 [wrapper-manager](https://github.com/AMDL-Web/wrapper/tree/amdl/manager) 的地址、需要时的密钥，以及确切账户（Apple ID 或实例 ID；留空则用唯一或第一个可用账户）由其提供并刷新令牌；也可以额外粘贴自己的 `media-user-token`，让远程 wrapper 只负责解密。两种形态均可播放无损。
 

@@ -37,10 +37,10 @@ Not there yet: playing music videos, Replay, social profiles, concerts.
 
 | | |
 | --- | --- |
-| ![Home (3:4 editorial cards, Pinned items & quality badge)](docs/screenshots/home.jpg) | ![New (hero banners & shelves)](docs/screenshots/new.jpg) |
-| ![Artist (full-bleed hero & Top Songs)](docs/screenshots/artist.jpg) | ![Album (cover-tinted backdrop, quality badge & notes)](docs/screenshots/album.jpg) |
-| ![Library (sort, favorites filter & search)](docs/screenshots/library.jpg) | ![Word-by-word lyrics & Now Playing](docs/screenshots/lyrics.jpg) |
-| ![Multi-account & built-in Apple ID lossless sign-in](docs/screenshots/accounts.jpg) | ![Search](docs/screenshots/search.jpg) |
+| ![Home (3:4 editorial cards, Pinned items & Recently Played)](docs/screenshots/home.jpg) | ![Playlist (cover-tinted backdrop & track list)](docs/screenshots/playlist.jpg) |
+| ![Artist (full-bleed hero, Latest Release & Top Songs)](docs/screenshots/artist.jpg) | ![Album (cover-tinted backdrop, quality badge & more by artist)](docs/screenshots/album.jpg) |
+| ![Library (sort, favorites filter & in-page search)](docs/screenshots/library.jpg) | ![Vinyl word-by-word lyrics stage](docs/screenshots/lyrics.jpg) |
+| ![Multi-account & built-in Apple ID lossless sign-in](docs/screenshots/accounts.jpg) | ![Aggregated search](docs/screenshots/search.jpg) |
 
 Screenshots of the real window on macOS (Simplified Chinese UI, personal account details redacted), highlighting the native Apple Music views unique to Ringo.
 
@@ -54,7 +54,7 @@ The macOS app isn't notarized, so the first launch has to be allowed in System S
 
 You can sign in to several accounts and switch between them with a click, in the account menu at the foot of the sidebar or in Settings › Account. The top card displays the active account, and Settings › Account › Add Account… offers three sign-in tabs (covering five account modes), with each account keeping its own:
 
-1. **Apple ID (default, built-in local wrapper)**: sign in directly with Apple ID, password, and two-factor verification code inside the app. The bundled native [native-lite](https://github.com/AMDL-Web/native-lite) backend holds the account and plays lossless out of the box, with no VM or external setup required (currently macOS Apple silicon; native Windows and Linux x86_64 underway).
+1. **Apple ID (default, built-in local wrapper)**: sign in directly with Apple ID, password, and two-factor verification code inside the app. The bundled native [native-lite](https://github.com/AMDL-Web/native-lite) backend holds the account and plays lossless out of the box, with no VM or external setup required (macOS Apple silicon, Windows x64, and Linux x64).
 2. **Web (web sign-in / manual token)**: sign in on Apple's own page (passkeys and security keys aren't supported), or paste the `media-user-token` cookie from [music.apple.com](https://music.apple.com). Plays 256 kbps AAC.
 3. **Remote Wrapper (remote account / remote wrapper + token)**: connect to a remote [wrapper-manager](https://github.com/AMDL-Web/wrapper/tree/amdl/manager) using its address, optional key, and exact account (Apple ID or instance ID; empty uses the only or first ready account) so it supplies and refreshes the token; or also paste your own `media-user-token` so the wrapper only decrypts. Both modes play lossless.
 
