@@ -14,8 +14,8 @@ type fakeCoverHelper struct {
 	base string
 }
 
-func (f *fakeCoverHelper) Base() string               { return f.base }
-func (f *fakeCoverHelper) Close() error               { return nil }
+func (f *fakeCoverHelper) Base() string                 { return f.base }
+func (f *fakeCoverHelper) Close() error                 { return nil }
 func (f *fakeCoverHelper) SetWrapper(_, _ string) error { return nil }
 
 func TestKeepCoversNotifiesUIAndUpdatesCachedPlaylists(t *testing.T) {
