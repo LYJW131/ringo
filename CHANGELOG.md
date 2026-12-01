@@ -2,6 +2,16 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.3.2]
+
+### Fixed
+
+- Updated the bundled Windows `native-runtime` to eliminate the per-request OS thread handle and RSS leak during long lossless playback sessions.
+
+### Changed
+
+- Release builds now pull verified prebuilt `native-runtime` archives from `AMDL-Web/native-lite` Releases instead of compiling from source on every release.
+
 ## [0.3.1]
 
 ### Added
