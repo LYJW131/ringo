@@ -180,15 +180,78 @@ jobs:
           NATIVE_RUNTIME_DIR="$RT" \
           WRAPPER_ROOTFS_DIR="$(pwd)/.deps/wrapper/rootfs/system/lib64" \
             bash scripts/bundle-native-windows.sh --stage-only
-      - name: Build and upload
+      - name: Build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        # Built with updates in mygo.config.ts, mygo build signs each platform's
+        # update archive, computes delta patches from earlier releases and
+        # writes update-<os>-<arch>.json manifests plus install.sh/install.ps1.
+        # The macOS apps are signed ad hoc, as there is no Developer ID to sign
+        # them with.
+        run: |
+          set -euo pipefail
+          if [ -z "${MYGO_UPDATER_PRIVATE_KEY:-}" ]; then
+            echo "::error::MYGO_UPDATER_PRIVATE_KEY secret is not set; refusing to build a release without signed update manifests"
+            exit 1
+          fi
+          trap 'rm -rf resources/windows-amd64 resources/darwin-arm64 resources/linux-amd64 .deps' EXIT
+          go tool mygo build -platform "${{ matrix.platform }}"
+          rm -rf dist
+          mkdir -p dist
+          while IFS= read -r -d '' f; do
+            cp -f "$f" "dist/$(basename "$f")"
+          done < <(find build -maxdepth 2 -type f \( \
+            -name '*.dmg' -o \
+            -name '*-setup-*.exe' -o \
+            -name '*.deb' -o \
+            -name '*.rpm' -o \
+            -name '*.tar.gz' -o \
+            -name '*.delta' -o \
+            -name 'install.sh' -o \
+            -name 'install.ps1' -o \
+            -name 'update-*.json' \
+          \) -print0)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.name }}
+          path: dist/
+          retention-days: 1
+
+  upload:
+    needs: [draft-release, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: dist
+      - name: Upload release assets
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.draft-release.outputs.tag }}
-        # Without updates in mygo.config.ts, mygo build has nowhere to upload
-        # to: the installers go to the draft release by name. The macOS apps
-        # are signed ad hoc, as there is no Developer ID to sign them with.
+        # Computing SHA256SUMS once across all platforms avoids races between
+        # parallel matrix jobs, and uploading update-*.json last guarantees no
+        # manifest points at an archive that is not uploaded yet.
         run: |
-          trap 'rm -rf resources/windows-amd64 resources/darwin-arm64 resources/linux-amd64 .deps' EXIT
-          go tool mygo build -platform "${{ matrix.platform }}"
-          find build -maxdepth 2 -type f \( -name '*.dmg' -o -name '*-setup-*.exe' -o -name '*.deb' -o -name '*.tar.gz' \) -print0 |
-            xargs -0 gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber
+          set -euo pipefail
+          cd dist
+          for target in darwin-arm64 darwin-amd64 windows-amd64 windows-arm64 linux-amd64 linux-arm64; do
+            if [ ! -f "update-${target}.json" ]; then
+              echo "::error::missing update-${target}.json"
+              exit 1
+            fi
+          done
+          files=()
+          manifests=()
+          while IFS= read -r name; do
+            case "$name" in
+              SHA256SUMS) ;;
+              update-*.json) manifests+=("$name") ;;
+              *) files+=("$name") ;;
+            esac
+          done < <(find . -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort)
+          sha256sum "${files[@]}" > SHA256SUMS
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "${files[@]}" SHA256SUMS
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "${manifests[@]}"

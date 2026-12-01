@@ -6,6 +6,10 @@ export default () => ({
   slug: "ringo",
   version: "0.3.0",
   out: "build",
+  updates: {
+    publicKey: "M8wZ5hMXEhU7I2fkgaMrEFDoV8TF+xHphCzV4HfH7Q0=",
+    github: "LYJW131/ringo",
+  },
   resources: ["LICENSE", "THIRD_PARTY_NOTICES.md", "licenses/LGPL-2.1.txt"],
   macos: {
     icon: "icon/AppIcon.icon",

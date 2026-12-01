@@ -129,7 +129,7 @@ func (a *app) trayMenu() *mygo.Menu {
 		{Label: T("Favorite/Undo Favorite"), Click: run(a.likeCurrent)},
 		mygo.Separator(),
 		{Label: T("Settings…"), Click: run(front(a.openSettings))},
-		{Label: T("Check for Updates…"), Click: run(front(checkForUpdates))},
+		{Label: T("Check for Updates…"), Click: run(front(a.checkForUpdates))},
 		mygo.Separator(),
 		{Label: Tf("Quit %s", name), Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 	})

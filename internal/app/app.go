@@ -200,6 +200,7 @@ type app struct {
 	settingsWin *mygo.Window
 	cacheUsed   int64 // the bytes the song cache takes, -1 until measured
 	updates     bool  // the update plugin is used (useUpdater)
+	updateCheck readOnlyUpdateState
 
 	restored     bool   // playback picked up where it was left
 	savedSession string // the session as last kept
@@ -307,6 +308,7 @@ func Run() error {
 		settingText: map[string]*string{},
 		queueAt:     -1,
 		cacheUsed:   -1,
+		updateCheck: readOnlyUpdateState{inFlight: new(atomic.Bool)},
 	}
 	a.useUpdater(i18n.Resolve(loadSettings().Language, systemLanguages()))
 	mygo.App.WhenReady(func() {
@@ -370,6 +372,7 @@ func Run() error {
 		// Shown or switched to a while after, it shows what's new.
 		a.win.OnFocus(a.freshenHome)
 		a.applyTray()
+		a.startReadOnlyUpdateCheck()
 		if shotHook != nil {
 			shotHook(a)
 		}

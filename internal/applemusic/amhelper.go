@@ -54,6 +54,16 @@ func wrapperArtifactRoots() []string {
 	}
 }
 
+// localWrapperArtifactRoots returns the artifact roots for the built-in local
+// wrapper, mirroring native-runtime into DataDir on Windows once per source so
+// the running helper never locks the install directory against self-updates.
+func (s *Source) localWrapperArtifactRoots() []string {
+	s.nativeMirrorOnce.Do(func() {
+		s.nativeMirrorRoot = mirrorNativeRuntime(nativeMirrorGOOS, s.dataDir, wrapperArtifactRoots())
+	})
+	return s.nativeMirrorRoot
+}
+
 // wrapperConfigFor is the wrapper of one account: its own remote endpoint,
 // the built-in local wrapper, or none for an AAC account. DataDir and the
 // artifact roots are the source's either way.
@@ -70,6 +80,7 @@ func (s *Source) wrapperConfigFor(a accountEntry) wrapperhost.Config {
 		cfg.RemoteKey = strings.TrimSpace(a.WrapperKey)
 	case SignInMethodBuiltin:
 		cfg.Mode = "local"
+		cfg.ArtifactRoots = s.localWrapperArtifactRoots()
 		cfg.LocalAccount = firstNonEmptyString(a.Selector, a.AppleID)
 	}
 	return cfg

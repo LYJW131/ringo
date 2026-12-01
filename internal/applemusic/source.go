@@ -112,6 +112,11 @@ type Source struct {
 	builtinLoginRelease func()
 	builtinLoginTimer   *time.Timer
 
+	// nativeMirror caches the update-safe copy of native-runtime in dataDir
+	// on Windows so repeated Configure calls never re-hash or flap paths.
+	nativeMirrorOnce sync.Once
+	nativeMirrorRoot []string
+
 	askMu     sync.Mutex
 	asking    int
 	lastAsked time.Time
