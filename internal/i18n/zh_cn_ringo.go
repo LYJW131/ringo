@@ -285,6 +285,11 @@ var ringoChinese = map[string]string{
 	"The wrapper rejected the key.":                                  "Wrapper 密钥无效。",
 	"That wrapper address isn't valid.":                              "Wrapper 地址格式无效。",
 	"This source doesn't support web sign-in with a remote wrapper.": "当前来源不支持通过外部 Wrapper 进行网页登录。",
+	"Preparing…": "准备中…",
+	"Downloading built-in wrapper component…":                  "正在下载内置 Wrapper 组件…",
+	"Downloading built-in wrapper component (%.1f / %.1f MB)…": "正在下载内置 Wrapper 组件（%.1f / %.1f MB）…",
+	"Verifying built-in wrapper component…":                    "正在校验内置 Wrapper 组件…",
+	"Unpacking built-in wrapper component…":                    "正在解压内置 Wrapper 组件…",
 }
 
 func init() {

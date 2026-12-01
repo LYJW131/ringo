@@ -35,6 +35,7 @@ var appleMusicChinese = map[string]string{
 	"The wrapper doesn't hold this account anymore, or it isn't ready":                       "wrapper 里已经没有这个账户，或者它还没有就绪",
 	"This account isn't here anymore":                                                        "这个账户已经不在了",
 	"This computer can't open the browser to sign in on":                                     "这台电脑无法打开浏览器来完成登录",
+	"Couldn't download the built-in wrapper component: %s":                                   "无法下载内置 Wrapper 组件：%s",
 }
 
 func init() {

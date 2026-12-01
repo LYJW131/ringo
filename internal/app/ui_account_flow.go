@@ -143,6 +143,25 @@ func (a *app) accountAddForm(c *ui.Context, p palette, inSettings bool) {
 
 func (a *app) accountFormStatus(c *ui.Context, p palette, form *addingAccount) {
 	switch {
+	case form.busy && form.method == music.SignInMethodBuiltin && a.nativeRuntime.Active:
+		status, frac := T("Downloading built-in wrapper component…"), -1.0
+		switch a.nativeRuntime.Phase {
+		case "downloading":
+			if a.nativeRuntime.Total > 0 {
+				frac = float64(a.nativeRuntime.Done) / float64(a.nativeRuntime.Total)
+				status = Tf("Downloading built-in wrapper component (%.1f / %.1f MB)…",
+					float64(a.nativeRuntime.Done)/(1024*1024),
+					float64(a.nativeRuntime.Total)/(1024*1024))
+			}
+		case "verifying":
+			status = T("Verifying built-in wrapper component…")
+		case "unpacking":
+			status = T("Unpacking built-in wrapper component…")
+		}
+		ui.Column(c.Key("native-runtime-progress")).Gap(6).Children(func() {
+			ui.Text(c, status).FontSize(12).TextColor(p.muted)
+			ui.Progress(c, frac).Height(5)
+		})
 	case form.remoteProbing:
 		ui.Text(c, T("Connecting to wrapper…")).FontSize(12).TextColor(p.muted)
 	case form.busy && form.method != music.SignInMethodBuiltin:
@@ -196,7 +215,11 @@ func (a *app) addAccountTabFields(c *ui.Context, p palette, form *addingAccount,
 			label = T("Verify")
 		}
 		if form.busy {
-			label = T("Signing in…")
+			if a.nativeRuntime.Active {
+				label = T("Preparing…")
+			} else {
+				label = T("Signing in…")
+			}
 		}
 		ready := strings.TrimSpace(form.appleID) != "" && form.password != "" && (!form.needsCode || strings.TrimSpace(form.code) != "")
 		if ui.PrimaryButton(c.Key("submit"), label).Disabled(form.busy || !ready).Clicked() || (submit && !form.busy && ready) {

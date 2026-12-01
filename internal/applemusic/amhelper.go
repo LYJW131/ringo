@@ -55,9 +55,15 @@ func wrapperArtifactRoots() []string {
 }
 
 // localWrapperArtifactRoots returns the artifact roots for the built-in local
-// wrapper, mirroring native-runtime into DataDir on Windows once per source so
-// the running helper never locks the install directory against self-updates.
+// wrapper, preferring a verified on-demand runtime under DataDir and otherwise
+// mirroring any bundled native-runtime into DataDir on Windows so the running
+// helper never locks the install directory against self-updates.
 func (s *Source) localWrapperArtifactRoots() []string {
+	if pin, ok := currentNativeRuntimePin(); ok {
+		if root := installedNativeRuntimeRoot(nativeRuntimeGOOS, s.dataDir, pin); root != "" {
+			return prependUniqueRoot(root, wrapperArtifactRoots())
+		}
+	}
 	s.nativeMirrorOnce.Do(func() {
 		s.nativeMirrorRoot = mirrorNativeRuntime(nativeMirrorGOOS, s.dataDir, wrapperArtifactRoots())
 	})
@@ -223,7 +229,7 @@ func (s *Source) accountLossless(a accountEntry) bool {
 		return strings.TrimSpace(a.WrapperURL) != ""
 	case SignInMethodBuiltin:
 		h, err := s.wrapperHost()
-		return err == nil && h.LocalSupported()
+		return err == nil && (h.LocalSupported() || s.canInstallNativeRuntime())
 	}
 	return false
 }
@@ -283,6 +289,11 @@ func wrapperHostError(err error) error {
 // ensureWrapper starts the local wrapper when it's the active one; a remote
 // one is only named, not woken, here.
 func (s *Source) ensureWrapper(ctx context.Context) error {
+	if a, ok := s.currentAccount(); ok && a.Method == SignInMethodBuiltin {
+		if err := s.ensureNativeRuntime(ctx); err != nil {
+			return fail("setup", i18n.Tf("Couldn't download the built-in wrapper component: %s", err.Error()))
+		}
+	}
 	h, err := s.configuredWrapperHost()
 	if err != nil {
 		return err

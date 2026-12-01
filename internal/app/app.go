@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/AMDL-Web/amcore-go/player/audio"
+	"ringo/internal/applemusic"
 	"ringo/internal/i18n"
 	"ringo/internal/music"
 	"ringo/internal/player"
@@ -73,12 +74,13 @@ type app struct {
 	// signInOver is the window the sign-in dialog is in, for the sign-in page
 	// to open over: the settings window's, if asked there. Set on the main
 	// thread, read on the source's.
-	signInOver  *atomic.Pointer[mygo.Window]
-	uiServices  atomic.Value       // ui.Services of a window, for opening the wrapper's sign-in page
-	naming      nameDialog         // the name of a playlist asked for
-	deleting    deleteDialog       // whether to delete a playlist, asked
-	toast       string             // a message to show once
-	settingText map[string]*string // the text settings, as being typed
+	signInOver    *atomic.Pointer[mygo.Window]
+	uiServices    atomic.Value       // ui.Services of a window, for opening the wrapper's sign-in page
+	naming        nameDialog         // the name of a playlist asked for
+	deleting      deleteDialog       // whether to delete a playlist, asked
+	toast         string             // a message to show once
+	settingText   map[string]*string // the text settings, as being typed
+	nativeRuntime applemusic.NativeRuntimeProgress
 
 	trackList ui.ListState
 	// Where the page and the sidebar are scrolled, kept while Now Playing
