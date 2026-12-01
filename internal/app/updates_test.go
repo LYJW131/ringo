@@ -166,7 +166,11 @@ func TestReadOnlyUpdateCheckOpensReleasesPage(t *testing.T) {
 		showUpdateDialog, openReleaseURL, fetchReadOnlyRelease = dialog, openFn, fetchFn
 	}()
 
-	updaterEnabled = func() bool { return false }
+	enabledProbes := 0
+	updaterEnabled = func() bool {
+		enabledProbes++
+		return false
+	}
 	isDevBuild = func() bool { return false }
 	appVersion = func() string { return "0.3.0" }
 	appName = func() string { return "Ringo" }
@@ -226,5 +230,8 @@ func TestReadOnlyUpdateCheckOpensReleasesPage(t *testing.T) {
 	}
 	if len(opened) != 2 || opened[1] != "https://github.com/LYJW131/ringo/releases/tag/v0.4.0" {
 		t.Fatalf("inline button opened URLs = %v", opened)
+	}
+	if enabledProbes != 1 {
+		t.Fatalf("updaterEnabled probed %d times across redraws, want 1", enabledProbes)
 	}
 }

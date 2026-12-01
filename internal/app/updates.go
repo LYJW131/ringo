@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"runtime"
@@ -43,7 +44,7 @@ var (
 	appVersion           = mygo.App.Version
 	appName              = mygo.App.Name
 	showUpdateDialog     = mygo.Dialog.Message
-	openReleaseURL       = func(a *app, target string) { a.openURL(target) }
+	openReleaseURL       = func(_ *app, target string) { _ = mygo.Shell.OpenExternal(target) }
 	fetchReadOnlyRelease = fetchLatestGitHubRelease
 )
 
@@ -56,17 +57,24 @@ type latestRelease struct {
 // themselves (such as Linux .deb/.rpm packages in /opt). inFlight is a pointer
 // so tests may copy app values, matching signInOver.
 type readOnlyUpdateState struct {
-	inFlight  *atomic.Bool
-	checking  bool
-	checked   bool
-	available string
-	url       string
+	inFlight     *atomic.Bool
+	modeResolved bool
+	readOnly     bool
+	checking     bool
+	checked      bool
+	available    string
+	url          string
 }
 
-// readOnlyUpdates reports whether this build is a packaged release installed in
-// a read-only location where MyGo's self-updater is disabled.
-func readOnlyUpdates() bool {
-	return !updaterEnabled() && !isDevBuild()
+// isReadOnlyUpdates reports whether this build is a packaged release installed
+// in a read-only location where MyGo's self-updater is disabled. Cached per app
+// instance so Settings redraws don't repeat MyGo's filesystem write probe.
+func (a *app) isReadOnlyUpdates() bool {
+	if !a.updateCheck.modeResolved {
+		a.updateCheck.readOnly = !updaterEnabled() && !isDevBuild()
+		a.updateCheck.modeResolved = true
+	}
+	return a.updateCheck.readOnly
 }
 
 // useUpdater checks GitHub's releases for a new version soon after launch
@@ -93,7 +101,7 @@ func (a *app) useUpdater(language string) {
 // or falls back to a read-only release check with a Releases link on
 // package-manager installs.
 func (a *app) checkForUpdates() {
-	if !readOnlyUpdates() {
+	if !a.isReadOnlyUpdates() {
 		checkForUpdates()
 		return
 	}
@@ -104,7 +112,7 @@ func (a *app) checkForUpdates() {
 // package-manager installs so Settings can surface an available release without
 // popping an unsolicited dialog.
 func (a *app) startReadOnlyUpdateCheck() {
-	if !a.updates || !readOnlyUpdates() {
+	if !a.updates || !a.isReadOnlyUpdates() {
 		return
 	}
 	time.AfterFunc(10*time.Second, func() {
@@ -167,11 +175,12 @@ func (a *app) checkReadOnlyUpdate(interactive bool) {
 		var openOnZero string
 		switch {
 		case err != nil:
+			log.Printf("updates: read-only release check failed: %v", err)
 			opts = mygo.MessageOptions{
 				Parent:        parent,
 				Title:         T("Software Update"),
 				Message:       T("Couldn't check for updates"),
-				Detail:        err.Error(),
+				Detail:        T("Check your internet connection, or open GitHub Releases to check manually."),
 				Buttons:       []string{T("Open Releases Page"), T("OK")},
 				DefaultButton: 1,
 				CancelButton:  1,

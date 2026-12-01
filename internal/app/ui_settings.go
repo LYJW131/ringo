@@ -458,7 +458,7 @@ func (a *app) settingsPages(c *ui.Context, p palette) []settingsPage {
 	}
 	if a.updates {
 		general.groups = append(general.groups, settingsGroup{T("Software Update"), func(row settingsRow, block settingsBlock) {
-			if readOnlyUpdates() {
+			if a.isReadOnlyUpdates() {
 				desc := T("Installed by a package manager. Check GitHub Releases for new versions.")
 				switch {
 				case a.updateCheck.checking:
