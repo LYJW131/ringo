@@ -2,6 +2,17 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.3.1]
+
+### Added
+
+- Signed in-app auto-updates across Windows, Linux (`install.sh` / user-writable `.tar.gz`), and macOS via Ed25519-verified GitHub Releases manifests and bsdiff delta patches, plus one-line `install.ps1` and `install.sh` installers.
+- Read-only update check fallback for package-manager installations (such as Linux `.deb` / `.rpm` in `/opt`): checks for new releases and offers a direct link to GitHub Releases in Settings and update dialogs.
+
+### Fixed
+
+- On Windows, mirrors the bundled `native-runtime/` into the user data directory before starting `native-lite-server.exe` so active lossless playback never blocks in-place self-updates.
+
 ## [0.3.0]
 
 ### Added
