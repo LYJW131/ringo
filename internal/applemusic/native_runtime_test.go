@@ -34,7 +34,7 @@ func buildFakeNativeRuntimeZip(t *testing.T, goos string, withSymlink bool) ([]b
 		}
 	}
 
-	addFile("native-runtime/"+nativeRuntimeServerName(goos), "#!/bin/sh\necho ok\n", 0o755)
+	addFile("native-runtime/"+nativeRuntimeServerName(goos), "#!/bin/sh\n# --authenticate {\"event\":\"authResult\",\"ok\":true}\necho ok\n", 0o755)
 	addFile("native-runtime/libdrm_client.so", "fake-so-bytes", 0o755)
 	if withSymlink {
 		hdr := &zip.FileHeader{Name: "native-runtime/libdrm_link.so", Method: zip.Store}
@@ -234,5 +234,218 @@ func TestSourceEnsureNativeRuntimeIntegration(t *testing.T) {
 	roots := s.localWrapperArtifactRoots()
 	if len(roots) == 0 || !isRegularFile(filepath.Join(roots[0], "native-runtime", "native-lite-server")) {
 		t.Fatalf("localWrapperArtifactRoots did not return installed runtime: %v", roots)
+	}
+}
+
+// Upgrading from a v0.3.4 cached v1 runtime (runtime-ea6afb51cae5) never
+// reuses the old tag, downloads the pinned v2 runtime, and prunes the old tag,
+// stale partial download, and legacy mirror cache.
+func TestNativeRuntimeUpgradeFromV1CacheReplacesAndPrunes(t *testing.T) {
+	payload, sum := buildFakeNativeRuntimeZip(t, "linux", false)
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write(payload)
+	}))
+	defer srv.Close()
+
+	dataDir := t.TempDir()
+	oldTag := "runtime-ea6afb51cae5"
+	oldDir := filepath.Join(dataDir, nativeRuntimeDirName, oldTag)
+	if err := os.MkdirAll(filepath.Join(oldDir, "native-runtime"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(oldDir, "native-runtime", "native-lite-server"), []byte("legacy-v1 --login"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(oldDir, nativeRuntimeReady), []byte("0c9e9e83b24df94407a08ddf428d60b5beb08caf63a048780da40ad14f6860df\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldPart := filepath.Join(dataDir, nativeRuntimeDirName, ".download-"+oldTag+".zip.part")
+	if err := os.WriteFile(oldPart, []byte("partial-v1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	legacyMirror := filepath.Join(dataDir, nativeMirrorCacheDir, "deadbeef")
+	if err := os.MkdirAll(legacyMirror, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	origGOOS, origGOARCH, origPin, origRoots := nativeRuntimeGOOS, nativeRuntimeGOARCH, nativeRuntimePinFn, wrapperArtifactRootsFn
+	nativeRuntimeGOOS, nativeRuntimeGOARCH = "linux", "amd64"
+	wrapperArtifactRootsFn = func() []string { return nil }
+	nativeRuntimePinFn = func(goos, goarch string) (NativeRuntimePin, bool) {
+		return NativeRuntimePin{
+			Tag:    PinnedNativeLiteTag,
+			Asset:  "native-runtime-linux-amd64.zip",
+			URL:    srv.URL + "/native-runtime-linux-amd64.zip",
+			SHA256: sum,
+			Size:   int64(len(payload)),
+		}, true
+	}
+	t.Cleanup(func() {
+		nativeRuntimeGOOS, nativeRuntimeGOARCH, nativeRuntimePinFn, wrapperArtifactRootsFn = origGOOS, origGOARCH, origPin, origRoots
+	})
+	t.Setenv("WRAPPERHOST_NATIVE_RUNTIME", "")
+	t.Setenv("AMHELPER_NATIVE_RUNTIME", "")
+
+	s := New(Options{DataDir: dataDir})
+	defer s.Close()
+
+	if s.hasReadyLocalNativeRuntime() {
+		t.Fatal("expected legacy v1 cache not to count as ready v2 runtime")
+	}
+	if err := s.ensureNativeRuntime(context.Background()); err != nil {
+		t.Fatalf("ensureNativeRuntime: %v", err)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("expected 1 v2 download hit, got %d", hits.Load())
+	}
+	if !s.hasReadyLocalNativeRuntime() {
+		t.Fatal("expected v2 runtime to be ready after install")
+	}
+	if _, err := os.Stat(oldDir); !os.IsNotExist(err) {
+		t.Fatalf("expected old v1 runtime dir %q to be pruned", oldDir)
+	}
+	if _, err := os.Stat(oldPart); !os.IsNotExist(err) {
+		t.Fatalf("expected stale v1 partial file %q to be pruned", oldPart)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, nativeMirrorCacheDir)); !os.IsNotExist(err) {
+		t.Fatalf("expected legacy mirror cache to be pruned")
+	}
+	roots := s.localWrapperArtifactRoots()
+	wantRoot := filepath.Join(dataDir, nativeRuntimeDirName, PinnedNativeLiteTag)
+	if len(roots) == 0 || roots[0] != wantRoot {
+		t.Fatalf("localWrapperArtifactRoots = %v, want %q first", roots, wantRoot)
+	}
+}
+
+// Upgrading in place over a v0.3.3 install that left a bundled v1
+// native-runtime next to the executable ignores the stale v1 binary (including
+// macOS v1 binaries that had --authenticate without the v2 JSON event marker),
+// downloads the pinned v2 runtime, and places it ahead of the install folder.
+func TestNativeRuntimeUpgradeIgnoresStaleV1BundledDir(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		content string
+	}{
+		{name: "linux-or-windows-v1", content: "v1 binary --serve --login --code-from-file"},
+		{name: "macos-v1-authenticate-without-v2-events", content: "v1 macos --runtime-dir --authenticate nativeSignInVerified"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload, sum := buildFakeNativeRuntimeZip(t, "linux", false)
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				_, _ = w.Write(payload)
+			}))
+			defer srv.Close()
+
+			installDir := t.TempDir()
+			bundledRT := filepath.Join(installDir, "native-runtime")
+			if err := os.MkdirAll(bundledRT, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(bundledRT, "native-lite-server"), []byte(tc.content), 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			origGOOS, origGOARCH, origPin, origRoots := nativeRuntimeGOOS, nativeRuntimeGOARCH, nativeRuntimePinFn, wrapperArtifactRootsFn
+			nativeRuntimeGOOS, nativeRuntimeGOARCH = "linux", "amd64"
+			wrapperArtifactRootsFn = func() []string { return []string{installDir} }
+			nativeRuntimePinFn = func(goos, goarch string) (NativeRuntimePin, bool) {
+				return NativeRuntimePin{
+					Tag:    PinnedNativeLiteTag,
+					Asset:  "native-runtime-linux-amd64.zip",
+					URL:    srv.URL + "/native-runtime-linux-amd64.zip",
+					SHA256: sum,
+					Size:   int64(len(payload)),
+				}, true
+			}
+			t.Cleanup(func() {
+				nativeRuntimeGOOS, nativeRuntimeGOARCH, nativeRuntimePinFn, wrapperArtifactRootsFn = origGOOS, origGOARCH, origPin, origRoots
+			})
+			t.Setenv("WRAPPERHOST_NATIVE_RUNTIME", "")
+			t.Setenv("AMHELPER_NATIVE_RUNTIME", "")
+
+			dataDir := t.TempDir()
+			s := New(Options{DataDir: dataDir})
+			defer s.Close()
+
+			if s.hasReadyLocalNativeRuntime() {
+				t.Fatal("stale v1 bundled binary must not count as ready")
+			}
+			if err := s.ensureNativeRuntime(context.Background()); err != nil {
+				t.Fatalf("ensureNativeRuntime: %v", err)
+			}
+			if hits.Load() != 1 {
+				t.Fatalf("expected stale v1 bundled runtime to trigger v2 download, got %d hits", hits.Load())
+			}
+			roots := s.localWrapperArtifactRoots()
+			wantRoot := filepath.Join(dataDir, nativeRuntimeDirName, PinnedNativeLiteTag)
+			if len(roots) < 2 || roots[0] != wantRoot || roots[1] != installDir {
+				t.Fatalf("localWrapperArtifactRoots = %v, want [%s %s]", roots, wantRoot, installDir)
+			}
+		})
+	}
+}
+
+// A bundled CLI v2 native-runtime (detected via its binary markers or an
+// explicit protocol-version file) is accepted without hitting the network.
+func TestNativeRuntimeAcceptsCompatibleV2BundledDir(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		binContent   string
+		protoVersion string
+	}{
+		{name: "binary-markers", binContent: "elf --authenticate {\"event\":\"authResult\",\"ok\":true}"},
+		{name: "protocol-file", binContent: "custom-stub", protoVersion: "2\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
+			defer srv.Close()
+
+			installDir := t.TempDir()
+			bundledRT := filepath.Join(installDir, "native-runtime")
+			if err := os.MkdirAll(bundledRT, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(bundledRT, "native-lite-server"), []byte(tc.binContent), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if tc.protoVersion != "" {
+				if err := os.WriteFile(filepath.Join(bundledRT, nativeRuntimeProtocolFile), []byte(tc.protoVersion), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			origGOOS, origGOARCH, origPin, origRoots := nativeRuntimeGOOS, nativeRuntimeGOARCH, nativeRuntimePinFn, wrapperArtifactRootsFn
+			nativeRuntimeGOOS, nativeRuntimeGOARCH = "linux", "amd64"
+			wrapperArtifactRootsFn = func() []string { return []string{installDir} }
+			nativeRuntimePinFn = func(goos, goarch string) (NativeRuntimePin, bool) {
+				return NativeRuntimePin{Tag: PinnedNativeLiteTag, URL: srv.URL + "/unused.zip"}, true
+			}
+			t.Cleanup(func() {
+				nativeRuntimeGOOS, nativeRuntimeGOARCH, nativeRuntimePinFn, wrapperArtifactRootsFn = origGOOS, origGOARCH, origPin, origRoots
+			})
+			t.Setenv("WRAPPERHOST_NATIVE_RUNTIME", "")
+			t.Setenv("AMHELPER_NATIVE_RUNTIME", "")
+
+			s := New(Options{DataDir: t.TempDir()})
+			defer s.Close()
+
+			if !s.hasReadyLocalNativeRuntime() {
+				t.Fatal("expected compatible v2 bundled runtime to report ready")
+			}
+			if err := s.ensureNativeRuntime(context.Background()); err != nil {
+				t.Fatalf("ensureNativeRuntime: %v", err)
+			}
+			if hits.Load() != 0 {
+				t.Fatalf("expected 0 download hits for bundled v2 runtime, got %d", hits.Load())
+			}
+		})
 	}
 }
