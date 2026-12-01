@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/AMDL-Web/amcore-go/ampapi"
@@ -94,6 +95,15 @@ func (s *Source) playbackResolver() *amplayback.Resolver {
 	return r
 }
 
+// resetPlaybackResolver drops in-memory stream plans when the active account
+// or wrapper configuration changes so a web-only account never reuses a
+// lossless plan prepared for a wrapper-backed account (and vice versa).
+func (s *Source) resetPlaybackResolver() {
+	s.playbackMu.Lock()
+	s.playbackR = nil
+	s.playbackMu.Unlock()
+}
+
 func streamFailure(err error) error {
 	if err == nil {
 		return nil
@@ -157,6 +167,14 @@ func (s *Source) stream(id, quality string) (*music.Stream, error) {
 	st, err := s.playbackResolver().Resolve(s.ctx, playbackRequest(id, quality, false))
 	if err != nil {
 		return nil, streamFailure(err)
+	}
+	// A cached FairPlay plan returns the helper /song/ URL without invoking
+	// WrapperEndpoint again. Ensure the local wrapper is awake in case it shut
+	// down after idling.
+	if s.hasWrapper() && strings.Contains(st.URL, "/song/") {
+		if err := s.ensureWrapper(s.ctx); err != nil {
+			return nil, streamFailure(err)
+		}
 	}
 	return musicStream(st), nil
 }

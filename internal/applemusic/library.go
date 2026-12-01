@@ -36,6 +36,7 @@ type libraryState struct {
 // forgetLibrary forgets what was kept of the listener, who signed out or in.
 func (s *Source) forgetLibrary() {
 	s.forgetAll()
+	s.resetPlaybackResolver()
 	s.libMu.Lock()
 	s.lib = libraryState{changed: map[string]string{}}
 	s.edits = nil
