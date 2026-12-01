@@ -2,6 +2,16 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.3.3]
+
+### Fixed
+
+- Fixed a Windows startup crash (`0xc000001d` in `libdispatch` TLS cleanup) introduced in yanked `v0.3.2` by updating the bundled `native-runtime` to `runtime-ea6afb51cae5` (retaining the zero-handle-leak and flat-RSS fix).
+
+### Changed
+
+- Release builds now pin an explicit, real-machine-verified `AMDL-Web/native-lite` release tag instead of dynamically pulling `latest`.
+
 ## [0.3.2]
 
 ### Fixed
