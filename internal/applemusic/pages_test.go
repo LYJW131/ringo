@@ -500,11 +500,32 @@ func TestLibraryAlbumOfCatalog(t *testing.T) {
 			"data": []any{map[string]any{"id": "900", "type": "albums"}},
 			"resources": map[string]any{"albums": map[string]any{
 				"900": map[string]any{"id": "900", "type": "albums",
-					"attributes": map[string]any{"name": "Whole", "trackCount": count, "releaseDate": "2025-03-20", "audioTraits": []string{"lossy-stereo", "lossless"}},
+					"attributes": map[string]any{
+						"name":           "Whole",
+						"artistName":     "Hiroaki",
+						"trackCount":     count,
+						"releaseDate":    "2025-03-20",
+						"contentRating":  "explicit",
+						"audioTraits":    []string{"lossy-stereo", "lossless"},
+						"genreNames":     []string{"Soundtrack"},
+						"recordLabel":    "Fallback Label",
+						"copyright":      "℗ 2025 Studio",
+						"isSingle":       true,
+						"url":            "https://music.apple.com/us/album/whole/900",
+						"artwork":        map[string]any{"url": "https://example.test/900/{w}x{h}bb.{f}", "bgColor": "1a2b3c", "textColor1": "ffffff"},
+						"editorialNotes": map[string]any{"standard": "Editor <i>note</i>.", "tagline": "Featured"},
+						"editorialVideo": map[string]any{"motionDetailSquare": map[string]any{"video": "https://example.test/900.m3u8"}},
+					},
+					"relationships": map[string]any{
+						"artists":       map[string]any{"data": []any{map[string]any{"id": "55", "type": "artists"}}},
+						"record-labels": map[string]any{"data": []any{map[string]any{"id": "77", "type": "record-labels"}}},
+					},
 					"views": map[string]any{"more-by-artist": map[string]any{
 						"attributes": map[string]any{"title": "More By Hiroaki"},
 						"data":       []any{map[string]any{"id": "901", "type": "albums"}}}}},
 				"901": map[string]any{"id": "901", "type": "albums", "attributes": map[string]any{"name": "Another"}},
+			}, "record-labels": map[string]any{
+				"77": map[string]any{"id": "77", "type": "record-labels", "attributes": map[string]any{"name": "JVR Music"}},
 			}},
 		}
 	}
@@ -553,8 +574,14 @@ func TestLibraryAlbumOfCatalog(t *testing.T) {
 				t.Errorf("album %+v, songs %+v", page.Album, page.Tracks)
 			}
 			// What the library's album doesn't say, the catalog's does.
-			if page.Album.Released != "2025-03-20" || !page.Album.Traits.Lossless {
-				t.Errorf("album %+v, songs %+v", page.Album, page.Tracks)
+			al := page.Album
+			if al.Released != "2025-03-20" || !al.Traits.Lossless || !al.Explicit || !al.Single ||
+				al.Colors.BG != "1a2b3c" || al.Colors.Text1 != "ffffff" ||
+				al.Notes != "Editor note." || al.Tagline != "Featured" || al.Genre != "Soundtrack" ||
+				al.Label != "JVR Music" || al.LabelPage != "label:77" || al.Copyright != "℗ 2025 Studio" ||
+				al.VideoURL != "https://example.test/900.m3u8" || al.URL != "https://music.apple.com/us/album/whole/900" ||
+				len(al.Artists) != 1 || al.Artists[0].ID != "55" {
+				t.Errorf("album %+v, songs %+v", al, page.Tracks)
 			}
 		})
 	}

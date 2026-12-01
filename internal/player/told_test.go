@@ -118,7 +118,7 @@ func TestSourceToldWhatHappens(t *testing.T) {
 	for len(ch) > 0 {
 		run(t, ch)
 	}
-	time.Sleep(2 * seekGap)
+	time.Sleep(60 * time.Millisecond)
 	for len(ch) > 0 {
 		run(t, ch)
 	}
@@ -126,7 +126,6 @@ func TestSourceToldWhatHappens(t *testing.T) {
 	// A pause says where it was paused, not by the clock, and going on says
 	// where from. A seek while paused is not a play.
 	p.TogglePlay()
-	run(t, ch)
 	got = told(t, src, [3]any{music.Stopped, music.StopPaused, "a"})
 	paused := got[0].Position
 	if paused < time.Second || paused > 2*time.Second {
@@ -141,7 +140,6 @@ func TestSourceToldWhatHappens(t *testing.T) {
 	}
 	// Pausing again, and quitting while paused, tell nothing twice.
 	p.TogglePlay()
-	run(t, ch)
 	told(t, src, [3]any{music.Stopped, music.StopPaused, "a"})
 	p.Exit()
 	told(t, src)
@@ -234,7 +232,6 @@ func TestHeardOutlastsTheSource(t *testing.T) {
 	told(t, heard)
 
 	p.TogglePlay()
-	run(t, ch)
 	told(t, src)
 	told(t, heard, [3]any{music.Stopped, music.StopPaused, "a"})
 	p.Exit()

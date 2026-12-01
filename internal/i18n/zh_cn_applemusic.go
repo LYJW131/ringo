@@ -2,6 +2,8 @@ package i18n
 
 // The Apple Music source's text (internal/applemusic) in Simplified Chinese.
 var appleMusicChinese = map[string]string{
+	"Sign in with the built-in wrapper in the app": "请在应用内用内置 Wrapper 登录",
+
 	"Apple Music didn't accept the sign-in. Sign in again.":                                         "Apple Music 不接受当前登录，请重新登录。",
 	"Apple Music didn't accept the token of the wrapper's account. Log it in to the wrapper again.": "Apple Music 不接受 wrapper 里这个账户的令牌。请在 wrapper 里重新登录该账户。",
 	"Apple Music didn't sign you in":                                                                "Apple Music 没有完成登录",
@@ -32,6 +34,7 @@ var appleMusicChinese = map[string]string{
 	"Set the Wrapper Address in the settings to use the wrapper's accounts":                  "要使用 wrapper 里的账户，请先在设置里填写 Wrapper 地址",
 	"The wrapper doesn't hold this account anymore, or it isn't ready":                       "wrapper 里已经没有这个账户，或者它还没有就绪",
 	"This account isn't here anymore":                                                        "这个账户已经不在了",
+	"This computer can't open the browser to sign in on":                                     "这台电脑无法打开浏览器来完成登录",
 }
 
 func init() {

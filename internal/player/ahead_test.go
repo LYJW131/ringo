@@ -97,16 +97,16 @@ func TestAheadFollowsWhatsNext(t *testing.T) {
 	settle(t, ch, p)
 	p.Jump(2)
 	settle(t, ch, p)
-	if p.ahead != nil {
-		t.Errorf("still has %s ahead, after the last song", p.ahead.id)
+	if p.engine().AheadKey() != "" {
+		t.Errorf("still has %s ahead, after the last song", aheadID(p.engine().AheadKey()))
 	}
 	p.CycleRepeat() // to RepeatAll
 	p.Jump(1)
 	settle(t, ch, p)
 	p.Jump(2)
 	settle(t, ch, p)
-	if p.ahead == nil || p.ahead.id != "a" {
-		t.Errorf("repeating, has %+v ahead", p.ahead)
+	if p.engine().AheadKey() == "" || aheadID(p.engine().AheadKey()) != "a" {
+		t.Errorf("repeating, has %+q ahead", p.engine().AheadKey())
 	}
 	// Once as it was picked, and once ahead of its turn after b, which played.
 	if src.count(src.asked, "c") != 2 {

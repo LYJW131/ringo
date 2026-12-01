@@ -5,12 +5,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"ringo/internal/audio"
+	"github.com/AMDL-Web/amcore-go/player/audio"
 
 	"ringo/internal/music"
 )
@@ -23,29 +22,6 @@ func TestPlayEmptyQueue(t *testing.T) {
 	}
 }
 
-// silence is a long song of nothing.
-type silence struct{}
-
-func (silence) SampleRate() int               { return 48000 }
-func (silence) Channels() int                 { return 2 }
-func (silence) Len() int64                    { return 48000 * 600 }
-func (silence) SetPosition(int64) error       { return nil }
-func (silence) Read(b []float32) (int, error) { clear(b); return len(b), nil }
-
-// posted collects what the player posts to the main thread, for the test
-// to run there.
-func posted() (chan func(), *Player) {
-	ch := make(chan func(), 16)
-	p := New(func(fn func()) { ch <- fn })
-	p.Cue([]music.Track{{ID: "1", Name: "one", Duration: 600000}})
-	out := audio.NewPlayer(silence{})
-	out.SetVolume(0)
-	out.Play()
-	p.Attach(out)
-	p.fade.attach(out, 1)
-	return ch, p
-}
-
 func next(t *testing.T, ch chan func()) {
 	t.Helper()
 	select {
@@ -53,111 +29,6 @@ func next(t *testing.T, ch chan func()) {
 		fn()
 	case <-time.After(2 * time.Second):
 		t.Fatal("nothing posted")
-	}
-}
-
-// The tests pause as an output that can't stop at once does, whatever the
-// machine's can, but for the one of an output that can.
-func init() { pauseAtOnce = func(*audio.Player) bool { return false } }
-
-// Where the output stops at once, pausing asks it to and fades nothing out,
-// and playing again fades in for no longer than keeps it from a click:
-// before, a pause was heard after what the output held ahead and a fade,
-// and playing again after as much.
-func TestPausesAtOnceWhereTheOutputCan(t *testing.T) {
-	asked := 0
-	pauseAtOnce = func(out *audio.Player) bool {
-		asked++
-		out.Pause()
-		return true
-	}
-	defer func() { pauseAtOnce = func(*audio.Player) bool { return false } }()
-	ch, p := posted()
-	defer p.out.Close()
-	p.TogglePlay()
-	if asked != 1 || p.Playing() || p.out.Playing() || !p.fade.silent() {
-		t.Fatalf("asked the output %d times; playing %v, the output %v, silent %v", asked, p.Playing(), p.out.Playing(), p.fade.silent())
-	}
-	select {
-	case <-ch:
-		t.Error("something left to do once it faded out")
-	default:
-	}
-	p.TogglePlay()
-	if !p.Playing() || !p.out.Playing() {
-		t.Fatal("did not play again")
-	}
-	p.fade.mu.Lock()
-	dur := p.fade.dur
-	p.fade.mu.Unlock()
-	if dur != fadeInAtOnce {
-		t.Errorf("fades in over %v, want %v", dur, fadeInAtOnce)
-	}
-}
-
-// Pausing fades out before the music stops; playing again fades it in.
-func TestPauseFades(t *testing.T) {
-	ch, p := posted()
-	defer p.out.Close()
-	p.TogglePlay()
-	if p.Playing() || !p.out.Playing() {
-		t.Fatal("paused at once, or not at all")
-	}
-	next(t, ch)
-	if p.out.Playing() {
-		t.Fatal("still playing after fading out")
-	}
-	if !p.fade.silent() {
-		t.Error("faded out to something")
-	}
-	p.TogglePlay()
-	if !p.Playing() || !p.out.Playing() {
-		t.Fatal("did not play again")
-	}
-	time.Sleep(fadeIn + 50*time.Millisecond)
-	p.fade.mu.Lock()
-	level := p.fade.level(time.Now())
-	p.fade.mu.Unlock()
-	if level != 1 {
-		t.Errorf("faded in to %v", level)
-	}
-}
-
-// A seek playing pauses, which fades out over a few milliseconds, and
-// plays again once there, its position the one asked for meanwhile.
-func TestSeekWithoutClick(t *testing.T) {
-	ch, p := posted()
-	defer p.out.Close()
-	p.Seek(90 * time.Second)
-	if p.out.Playing() {
-		t.Error("jumped while playing")
-	}
-	if p.Position() != 90*time.Second {
-		t.Errorf("position %v while seeking", p.Position())
-	}
-	next(t, ch)
-	if !p.out.Playing() || p.out.Position() < 90*time.Second {
-		t.Errorf("after the seek: playing %v at %v", p.out.Playing(), p.out.Position())
-	}
-}
-
-// Seeks one after the other, as the progress bar asks when let go, play
-// on from the last.
-func TestSeekTwicePlaysOn(t *testing.T) {
-	ch, p := posted()
-	defer p.out.Close()
-	p.Seek(90 * time.Second)
-	p.Seek(95 * time.Second)
-	next(t, ch)
-	for len(ch) > 0 {
-		next(t, ch)
-	}
-	time.Sleep(seekGap * 2)
-	for len(ch) > 0 {
-		next(t, ch)
-	}
-	if !p.out.Playing() || p.out.Position() < 95*time.Second {
-		t.Errorf("after two seeks: playing %v at %v", p.out.Playing(), p.out.Position())
 	}
 }
 
@@ -181,33 +52,6 @@ func TestRadioRefills(t *testing.T) {
 	p.endRadio()
 	if p.Radio() != "" || p.feed != nil {
 		t.Error("radio still on")
-	}
-}
-
-func TestNormGain(t *testing.T) {
-	for _, c := range []struct {
-		st   *music.Stream
-		want float64
-	}{
-		{nil, 1},
-		{&music.Stream{}, 1},
-		{&music.Stream{Gain: -6.6, Peak: 1}, math.Pow(10, -6.6/20)},
-		// Quiet, it is lifted, but not past its peak.
-		{&music.Stream{Gain: 3, Peak: 0.8}, 1.25},
-		{&music.Stream{Gain: 1, Peak: 0.5}, math.Pow(10, 1.0/20)},
-		{&music.Stream{Gain: -4, Peak: 0}, math.Pow(10, -4.0/20)},
-		// A true peak past full scale neither lifts it nor turns it down more.
-		{&music.Stream{Gain: 0.5, Peak: 1.29}, 1},
-		{&music.Stream{Gain: -11.25, Peak: 1.29}, math.Pow(10, -11.25/20)},
-	} {
-		if g := normGain(c.st, false); math.Abs(g-c.want) > 1e-9 {
-			t.Errorf("%+v: %v, want %v", c.st, g, c.want)
-		}
-	}
-	// At its album's loudness, the album's peak holds it back, not its own.
-	st := &music.Stream{Gain: 6, Peak: 0.5, AlbumGain: 3, AlbumPeak: 0.8}
-	if g := normGain(st, true); math.Abs(g-1.25) > 1e-9 {
-		t.Errorf("at the album's loudness: %v, want 1.25", g)
 	}
 }
 
@@ -312,123 +156,6 @@ func TestSoundCheckSetsTheVolume(t *testing.T) {
 			t.Errorf("gain %v dB, Sound Check off: volume %v, want 0.25", c.gain, v)
 		}
 		p.stop()
-	}
-}
-
-// The cache gives back what it kept, at the quality asked for or a better
-// one, and drops what was played longest ago once over its limit.
-func TestCache(t *testing.T) {
-	dir := t.TempDir()
-	c := NewCache(dir, 400)
-	store := func(id string, st *music.Stream, n int) {
-		f := c.part(st)
-		f.Write(make([]byte, n))
-		f.Close()
-		c.keep(id, st.Quality, st, f.Name(), int64(n))
-	}
-	store("1", &music.Stream{Quality: "lossless", Type: "m4a", Gain: -3}, 100)
-	dl, st, ok := c.lookup("1", "high")
-	if !ok || dl.size != 100 || st.Type != "m4a" || st.Gain != -3 {
-		t.Fatalf("lookup: %v %+v", ok, st)
-	}
-	dl.Close()
-	old := time.Now().Add(-time.Hour)
-	os.Chtimes(filepath.Join(dir, cacheKey("1", "lossless")+".m4a"), old, old)
-	store("2", &music.Stream{Quality: "high", Type: "m4a"}, 100)
-	store("3", &music.Stream{Quality: "high", Type: "m4a"}, 100)
-	store("4", &music.Stream{Quality: "high", Type: "m4a"}, 100)
-	store("5", &music.Stream{Quality: "high", Type: "m4a"}, 100)
-	if _, _, ok := c.lookup("1", "high"); ok {
-		t.Error("kept the song played longest ago")
-	}
-	if _, _, ok := c.lookup("2", "lossless"); ok {
-		t.Error("found a high quality song for lossless")
-	}
-	if dl, _, ok := c.lookup("5", "high"); !ok {
-		t.Error("dropped the song just kept")
-	} else {
-		dl.Close()
-	}
-	if n := c.Size(); n > 400 {
-		t.Errorf("takes %d of 400", n)
-	}
-	c.Clear()
-	if n := c.Size(); n != 0 {
-		t.Errorf("cleared to %d", n)
-	}
-}
-
-// A song kept at Hi-Res Lossless plays for a request at Lossless or below,
-// and one kept at Lossless does not for a request at Hi-Res Lossless: it
-// would play without the rates past 48 kHz that were asked for.
-func TestCacheServesTheLevelsBelow(t *testing.T) {
-	c := NewCache(t.TempDir(), 1000)
-	keep := func(id, quality string) {
-		st := &music.Stream{Quality: quality, Type: "m4a"}
-		f := c.part(st)
-		f.Write(make([]byte, 100))
-		f.Close()
-		c.keep(id, quality, st, f.Name(), 100)
-	}
-	keep("hi", "hires")
-	keep("lo", "lossless")
-	for _, want := range []struct {
-		id, quality string
-		found       bool
-	}{
-		{"hi", "high", true}, {"hi", "lossless", true}, {"hi", "hires", true},
-		{"lo", "high", true}, {"lo", "lossless", true}, {"lo", "hires", false},
-	} {
-		if got := c.has(want.id, want.quality); got != want.found {
-			t.Errorf("song kept as %s, asked for at %s: found %v", map[string]string{"hi": "hires", "lo": "lossless"}[want.id], want.quality, got)
-		}
-	}
-}
-
-// With Dolby Atmos on, a song's Dolby Atmos version is kept apart, by how
-// it plays: the binaural one for headphones never serves speakers, nor the
-// downmix headphones, and neither serves a level. A song kept at a level
-// serves Dolby Atmos only where it says the song has no such version, as
-// one kept with Dolby Atmos off may have one.
-func TestCacheKeepsDolbyAtmosApart(t *testing.T) {
-	c := NewCache(t.TempDir(), 10000)
-	keep := func(id, ask string, st music.Stream) {
-		st.Type = "m4a"
-		f := c.part(&st)
-		f.Write(make([]byte, 100))
-		f.Close()
-		c.keep(id, ask, &st, f.Name(), 100)
-	}
-	headphones, speakers := music.Ask("hires", music.AtmosHeadphones), music.Ask("hires", music.AtmosSpeakers)
-	keep("atmos", headphones, music.Stream{Quality: "atmos-binaural"})
-	keep("plain", headphones, music.Stream{Quality: "hires", NoAtmos: true})
-	keep("before", "hires", music.Stream{Quality: "hires"})
-	keep("efficient", "efficient", music.Stream{Quality: "efficient"})
-	for _, want := range []struct {
-		id, ask string
-		found   string
-	}{
-		{"atmos", headphones, "atmos-binaural"},
-		{"atmos", speakers, ""},
-		{"atmos", "hires", ""},
-		{"atmos", "high", ""},
-		{"plain", headphones, "hires"},
-		{"plain", speakers, "hires"},
-		{"plain", "lossless", "hires"},
-		{"before", "hires", "hires"},
-		{"before", headphones, ""},
-		{"efficient", "efficient", "efficient"},
-		{"efficient", "high", ""},
-	} {
-		f, st, ok := c.find(want.id, want.ask)
-		got := ""
-		if ok {
-			got = st.Quality
-			f.Close()
-		}
-		if got != want.found {
-			t.Errorf("%s asked as %s: found %q, want %q", want.id, want.ask, got, want.found)
-		}
 	}
 }
 

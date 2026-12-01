@@ -149,7 +149,7 @@ func TestUploadStream(t *testing.T) {
 		return answer(200, map[string]any{"failureType": "3077", "customerMessage": "The item you tried to download is no longer available."})
 	})
 	ts.storage.set(userTokenKey, "user")
-	ts.setSettings(map[string]string{"wrapper": "http://127.0.0.1:1"})
+	ts.setSettings(map[string]string{"wrapper": "http://127.0.0.1:1", "source": "remote"})
 
 	st, err := ts.Stream("i.up", "lossless")
 	if err != nil {

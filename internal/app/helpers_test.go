@@ -96,10 +96,16 @@ type fakeSource struct {
 	autoplay     func(ids []string) ([]music.Track, error)
 
 	// music.Switcher.
-	accounts      func(fresh bool) ([]music.AccountChoice, error)
-	useAccount    func(id string) (*music.Account, error)
-	addAccount    func(token string) (*music.Account, error)
-	removeAccount func(id string) error
+	accounts        func(fresh bool) ([]music.AccountChoice, error)
+	useAccount      func(id string) (*music.Account, error)
+	addAccount      func(method string, fields music.AccountFields) (*music.Account, error)
+	fieldsOfAccount func(id string) (music.AccountFields, error)
+	updateAccount   func(id string, fields music.AccountFields) error
+	removeAccount   func(id string) error
+
+	// music.RemoteWrapperConnector.
+	probeRemoteWrapper func(wrapperURL, wrapperKey string) (*music.RemoteWrapperInfo, error)
+	signInRemoteWeb    func(wrapperURL, wrapperKey string) (*music.Account, error)
 }
 
 func newFakeSource() *fakeSource { return &fakeSource{vals: map[string]string{}} }
@@ -315,11 +321,23 @@ func (s *fakeSource) UseAccount(id string) (*music.Account, error) {
 	}
 	return s.useAccount(id)
 }
-func (s *fakeSource) AddAccount(token string) (*music.Account, error) {
+func (s *fakeSource) AddAccount(method string, fields music.AccountFields) (*music.Account, error) {
 	if s.addAccount == nil {
 		return nil, music.ErrUnsupported
 	}
-	return s.addAccount(token)
+	return s.addAccount(method, fields)
+}
+func (s *fakeSource) FieldsOfAccount(id string) (music.AccountFields, error) {
+	if s.fieldsOfAccount == nil {
+		return music.AccountFields{}, nil
+	}
+	return s.fieldsOfAccount(id)
+}
+func (s *fakeSource) UpdateAccount(id string, fields music.AccountFields) error {
+	if s.updateAccount == nil {
+		return nil
+	}
+	return s.updateAccount(id, fields)
 }
 func (s *fakeSource) RemoveAccount(id string) error {
 	if s.removeAccount == nil {
@@ -327,10 +345,23 @@ func (s *fakeSource) RemoveAccount(id string) error {
 	}
 	return s.removeAccount(id)
 }
+func (s *fakeSource) ProbeRemoteWrapper(wrapperURL, wrapperKey string) (*music.RemoteWrapperInfo, error) {
+	if s.probeRemoteWrapper == nil {
+		return &music.RemoteWrapperInfo{URL: wrapperURL, StatusSupported: true}, nil
+	}
+	return s.probeRemoteWrapper(wrapperURL, wrapperKey)
+}
+func (s *fakeSource) SignInRemoteWeb(wrapperURL, wrapperKey string) (*music.Account, error) {
+	if s.signInRemoteWeb == nil {
+		return nil, music.ErrUnsupported
+	}
+	return s.signInRemoteWeb(wrapperURL, wrapperKey)
+}
 
 var (
-	_ music.Switcher = (*fakeSource)(nil)
-	_ music.Source   = (*fakeSource)(nil)
+	_ music.Switcher               = (*fakeSource)(nil)
+	_ music.RemoteWrapperConnector = (*fakeSource)(nil)
+	_ music.Source                 = (*fakeSource)(nil)
 )
 
 // newTestApp is an app whose source is a fakeSource (fake), started as if

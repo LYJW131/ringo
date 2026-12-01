@@ -68,7 +68,7 @@ type settings struct {
 	// measured of each.
 	Normalize bool `json:"normalize"`
 	// MatchSampleRate sets the Mac's audio output to each song's sample
-	// rate (internal/audio), which stops other apps' sound for a moment.
+	// rate (amcore-go/player/audio), which stops other apps' sound for a moment.
 	MatchSampleRate bool `json:"matchSampleRate"`
 	// Autoplay goes on with music like what played once the queue ends, as
 	// Apple Music's AutoPlay.

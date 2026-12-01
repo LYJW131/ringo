@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"ringo/internal/audio"
+	"github.com/AMDL-Web/amcore-go/player/audio"
 
 	"ringo/internal/music"
 	"ringo/internal/player"

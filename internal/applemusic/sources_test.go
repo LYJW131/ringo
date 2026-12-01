@@ -142,8 +142,11 @@ func TestSourcesPlayOn(t *testing.T) {
 		}
 		return answer(404, "{}")
 	})
-	ts.setSettings(map[string]string{"wrapper": "https://wrapper.example"})
-	// Signed in, and Lossless chosen before.
+	// Signed in as a pasted-token account whose remote wrapper decrypts, and
+	// Lossless chosen before.
+	ts.migrate()
+	ts.storage.set(accountsKey, []accountEntry{{ID: "rt", Method: SignInMethodRemoteToken, Token: "token", WrapperURL: "https://wrapper.example"}})
+	ts.storage.set(currentKey, accountPrefix+"rt")
 	ts.storage.set(userTokenKey, "token")
 	ts.storage.set(storefrontKey, "us")
 	ts.storage.set(qualityKey, "lossless")

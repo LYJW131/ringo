@@ -22,7 +22,11 @@ import (
 	"sync"
 	"time"
 
-	"ringo/internal/applemusic/amhelper"
+	"github.com/AMDL-Web/amcore-go/activity"
+	"github.com/AMDL-Web/amcore-go/amhelper"
+	"github.com/AMDL-Web/amcore-go/ampapi"
+	amplayback "github.com/AMDL-Web/amcore-go/playback"
+	"github.com/AMDL-Web/amcore-go/wrapperhost"
 	"ringo/internal/music"
 )
 
@@ -34,10 +38,18 @@ type Options struct {
 	// WebSignIn shows Apple's sign-in page and answers the Cookie header of
 	// CookiesOf's address once it's done.
 	WebSignIn func(WebSignIn) (cookie string, err error)
+	// OpenURL opens the local wrapper's one-time sign-in page in the
+	// listener's browser.
+	OpenURL func(string)
 	// Region is the listener's country or region, as two letters, such as
 	// jp: signed out, the catalog is the storefront there, if Apple has one,
 	// and the US's otherwise.
 	Region string
+	// OnCoversReady is called (from a background goroutine, debounced) after
+	// one or more uploaded/private playlist covers finish downloading to disk
+	// so the UI can fill in newly available local cover URLs without waiting
+	// for a window focus cycle or re-querying Apple.
+	OnCoversReady func()
 }
 
 // WebSignIn is a sign-in page to show: URL, until a cookie of each name in
@@ -53,16 +65,20 @@ type WebSignIn struct {
 // Source is Apple Music. Its methods may be called from several goroutines
 // at once.
 type Source struct {
-	dataDir   string
-	webSignIn func(WebSignIn) (string, error)
-	region    string
+	dataDir       string
+	webSignIn     func(WebSignIn) (string, error)
+	openURL       func(string)
+	onCoversReady func()
+	region        string
 
 	// Where Apple is, and how it's reached; tests put stand-ins here.
 	client                                     *http.Client
+	gate                                       *ampapi.RequestGate
+	retryDelay                                 func(http.Header) time.Duration
+	allowInsecureHTTP                          bool
 	web, amp, playURL, licenseURL, activityURL string
 	clk                                        clock
 	startHelper                                func(amhelper.Config) (helperServer, error)
-	newCDM                                     func(kid []byte) (cdm, error)
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -79,15 +95,22 @@ type Source struct {
 	// settle signs in as the current account, once, before the first answer.
 	settle sync.Once
 	// migrated turns the one account kept before into the list, once.
-	migrated      sync.Once
-	acctMu        sync.Mutex
-	wrapperFailed *wrapperFailure
-
-	heldMu sync.Mutex
-	held   *heldList
+	migrated sync.Once
+	acctMu   sync.Mutex
+	acctOpMu sync.Mutex
 
 	renewMu  sync.Mutex
 	renewing *renewCall
+	watchMu  sync.Mutex
+	watch    *wrapperhost.AccountToken
+	watchOf  string
+
+	// While a built-in wrapper 2FA sign-in is waiting for the verification
+	// code, the local VM must stay alive with its in-memory login session.
+	builtinLoginMu      sync.Mutex
+	pendingBuiltinLogin bool
+	builtinLoginRelease func()
+	builtinLoginTimer   *time.Timer
 
 	askMu     sync.Mutex
 	asking    int
@@ -113,30 +136,24 @@ type Source struct {
 	lastWarm    time.Time
 	warmGen     int
 
-	helperMu  sync.Mutex
-	helper    helperServer
-	helperCfg amhelper.Config
+	wrapperHostMu sync.Mutex
+	wrapperHostV  *wrapperhost.Host
 
-	coverMu       sync.Mutex
-	coverQueue    []coverJob
-	coverFetching int
-	coverKeptMu   sync.Mutex
+	coverMu          sync.Mutex
+	coverQueue       []coverJob
+	coverFetching    int
+	coverDirty       bool
+	coverNotifyTimer *time.Timer
+	coverKeptMu      sync.Mutex
 
-	songsMu   sync.Mutex
-	songs     *omap[keptSong]
-	resolving map[string]*resolveCall
+	playbackMu sync.Mutex
+	playbackR  *amplayback.Resolver
 
 	qualityMu sync.Mutex
 	quality   *string
 
-	llMu      sync.Mutex
-	audio     *omap[audioInfo]
-	known     *omap[*knownQ]
-	keptLL    *omap[keptLossless]
-	saving    func() bool
-	preparing map[string]*prepareCall
-	found     map[string]string // the level each song's playlists were read at
-	wokeAt    time.Time
+	llMu   sync.Mutex
+	wokeAt time.Time
 
 	pfMu      sync.Mutex
 	playedAt  time.Time
@@ -154,17 +171,8 @@ type Source struct {
 	subMu      sync.Mutex
 	subscribed *bool
 
-	// What the player said, and what's left to tell Apple of it (actMu):
-	// the song that plays, what the event before was of (for a start's hint),
-	// and the events in the order to send them, by one drain at a time.
-	actMu     sync.Mutex
-	durations *omap[int64]
-	reported  told
-	hasLast   bool
-	last      music.Origin
-	outbox    []playEvent
-	sending   bool
-	flushed   []chan struct{}
+	// reporter is the shared play-activity state machine and sender.
+	reporter *activity.Reporter
 }
 
 var (
@@ -178,53 +186,52 @@ var (
 // New makes the source. It asks nothing and starts nothing until it's first called.
 func New(o Options) *Source {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Source{
-		dataDir:     o.DataDir,
-		webSignIn:   o.WebSignIn,
-		region:      o.Region,
-		sfInfo:      map[string]*storefrontInfo{},
-		client:      &http.Client{},
-		web:         webBase,
-		amp:         ampBase,
-		playURL:     playbackURL,
-		licenseURL:  licenseURL,
-		activityURL: activityURL,
-		clk:         realClock{},
-		startHelper: startHelper,
-		newCDM:      newWidevine,
-		ctx:         ctx,
-		cancel:      cancel,
-		storage:     &jsonFile{path: filepath.Join(o.DataDir, "storage.json")},
-		settings:    &jsonFile{path: filepath.Join(o.DataDir, "settings.json")},
-		entries:     newOmap[*keptEntry](),
-		lib:         libraryState{changed: map[string]string{}},
-		resolving:   map[string]*resolveCall{},
-		audio:       newOmap[audioInfo](),
-		known:       newOmap[*knownQ](),
-		preparing:   map[string]*prepareCall{},
-		found:       map[string]string{},
-		lists:       newOmap[*songList](),
-		runs:        newOmap[[]string](),
-		stationAt:   newOmap[time.Time](),
-		durations:   newOmap[int64](),
+	s := &Source{
+		dataDir:       o.DataDir,
+		webSignIn:     o.WebSignIn,
+		openURL:       o.OpenURL,
+		onCoversReady: o.OnCoversReady,
+		region:        o.Region,
+		sfInfo:        map[string]*storefrontInfo{},
+		gate:          ampapi.NewRequestGate(8, 20, 40),
+		retryDelay:    ampapi.DefaultRetryDelay,
+		web:           webBase,
+		amp:           ampBase,
+		playURL:       playbackURL,
+		licenseURL:    licenseURL,
+		activityURL:   activityURL,
+		clk:           realClock{},
+		startHelper:   startHelper,
+		ctx:           ctx,
+		cancel:        cancel,
+		storage:       &jsonFile{path: filepath.Join(o.DataDir, "storage.json")},
+		settings:      &jsonFile{path: filepath.Join(o.DataDir, "settings.json")},
+		entries:       newOmap[*keptEntry](),
+		lib:           libraryState{changed: map[string]string{}},
+		lists:         newOmap[*songList](),
+		runs:          newOmap[[]string](),
+		stationAt:     newOmap[time.Time](),
 	}
+	s.client = &http.Client{CheckRedirect: s.checkRedirect}
+	s.reporter = s.newReporter()
+	return s
 }
 
 // Close stops what runs in the background, amhelper among it, and waits a
 // little for it to end.
 func (s *Source) Close() {
 	s.stopWarming()
+	s.coverMu.Lock()
+	if s.coverNotifyTimer != nil {
+		s.coverNotifyTimer.Stop()
+		s.coverNotifyTimer = nil
+	}
+	s.coverDirty = false
+	s.coverMu.Unlock()
 	s.bgMu.Lock()
 	s.closed = true
 	s.bgMu.Unlock()
 	s.cancel()
-	s.llMu.Lock()
-	pending := s.saving != nil && s.saving()
-	s.saving = nil
-	s.llMu.Unlock()
-	if pending {
-		s.flushKnown()
-	}
 	done := make(chan struct{})
 	go func() {
 		s.bg.Wait()
@@ -234,6 +241,7 @@ func (s *Source) Close() {
 	case <-done:
 	case <-time.After(5 * time.Second):
 	}
+	s.releaseBuiltinLogin()
 	s.stopHelper()
 }
 
@@ -245,13 +253,11 @@ func (s *Source) Setting(key string) string { return s.settings.getString(key) }
 func (s *Source) SetSetting(key, value string) error {
 	s.settings.set(key, value)
 	defer s.asked(true)()
-	if key == "wrapper" || key == "wrapperKey" {
-		s.retryWrapper()
-	}
 	return nil
 }
 
-// SignIn signs in with the window, adding the account and switching to it.
+// SignIn signs in, through the local wrapper where it is the wrapper in use,
+// else with the window, adding the account and switching to it.
 func (s *Source) SignIn() (*music.Account, error) {
 	defer s.asked(true)()
 	s.stopWarming()
@@ -277,10 +283,21 @@ func (s *Source) UseAccount(id string) (*music.Account, error) {
 	return s.useAccount(id)
 }
 
-func (s *Source) AddAccount(token string) (*music.Account, error) {
+func (s *Source) AddAccount(method string, fields music.AccountFields) (*music.Account, error) {
 	defer s.asked(true)()
 	s.stopWarming()
-	return s.addAccount(tokenIn(token))
+	return s.addAccount(method, fields)
+}
+
+func (s *Source) FieldsOfAccount(id string) (music.AccountFields, error) {
+	defer s.asked(false)()
+	return s.fieldsOfAccount(id)
+}
+
+func (s *Source) UpdateAccount(id string, fields music.AccountFields) error {
+	defer s.asked(true)()
+	s.stopWarming()
+	return s.updateAccount(id, fields)
 }
 
 func (s *Source) RemoveAccount(id string) error {
@@ -289,6 +306,17 @@ func (s *Source) RemoveAccount(id string) error {
 		s.stopWarming()
 	}
 	return s.removeAccount(id)
+}
+
+func (s *Source) ProbeRemoteWrapper(wrapperURL, wrapperKey string) (*music.RemoteWrapperInfo, error) {
+	defer s.asked(false)()
+	return s.probeRemoteWrapper(wrapperURL, wrapperKey)
+}
+
+func (s *Source) SignInRemoteWeb(wrapperURL, wrapperKey string) (*music.Account, error) {
+	defer s.asked(true)()
+	s.stopWarming()
+	return s.signInRemoteWeb(wrapperURL, wrapperKey)
 }
 
 func (s *Source) Account() (*music.Account, error) {

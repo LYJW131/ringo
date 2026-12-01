@@ -3,7 +3,6 @@ package applemusic
 import (
 	"net/http"
 	"slices"
-	"sync"
 	"time"
 
 	"ringo/internal/music"
@@ -179,11 +178,7 @@ func (s *Source) playing(id string) {
 	if !slices.ContainsFunc(next[:min(soon, len(next))], func(id string) bool { return !s.ready(id) }) {
 		return
 	}
-	// The catalog says which have ALAC, for the songs past the page's first.
-	s.spawn(func() {
-		s.learnAudio(next)
-		s.enqueue(next)
-	})
+	s.spawn(func() { s.enqueue(next) })
 }
 
 func (s *Source) warm() {
@@ -226,24 +221,21 @@ func (s *Source) warm() {
 // the account isn't asking for keys faster than a listener would: more wait
 // for the minute to pass.
 const (
-	firstFew    = 3
-	perMinute   = 15
-	queuedMost  = comingUp + firstFew
-	foundOnPage = 20
+	firstFew   = 3
+	perMinute  = 15
+	queuedMost = comingUp + firstFew
 	// For lossless, more of the page goes further, for nothing from the
 	// wrapper: what the catalog says of the first foundOnPage songs' audio,
 	// in one request, and their playlists from Apple's CDN, a few at a time.
 	// The one picked then waits for its keys only.
-	findingAtOnce = 4
 )
 
 func (s *Source) ready(id string) bool {
-	if ask, ok := s.wrapperTier(); ok {
-		if quality := s.playsAsKnown(id, ask); viaWrapper(quality) {
-			return s.preparedOrPreparing(id, quality)
-		}
+	quality := s.wantedQuality()
+	if quality == "" {
+		quality = "high"
 	}
-	return s.resolvedOrResolving(id)
+	return s.playbackResolver().PreparedOrPreparing(playbackRequest(id, quality, true))
 }
 
 func (s *Source) prefetch(tracks []music.Track, r *run) {
@@ -252,16 +244,9 @@ func (s *Source) prefetch(tracks []music.Track, r *run) {
 	if !wrapped && !s.signedIn() {
 		return
 	}
-	if wrapped {
-		page := all[:min(foundOnPage, len(all))]
-		s.spawn(func() {
-			s.learnAudio(page)
-			s.prepareFirst(all)
-			s.findAll(page)
-		})
-		return
+	if wrapped || s.signedIn() {
+		s.prepareFirst(all)
 	}
-	s.prepareFirst(all)
 }
 
 // A station's songs come ten at a time, and the app asks for the next ten
@@ -285,29 +270,8 @@ func (s *Source) stationSongs(station string, tracks []music.Track) {
 	s.stationAt.trim(runsMost)
 	s.pfMu.Unlock()
 	fresh := s.listed(tracks, &run{key: "station:" + station, start: start})
-	if s.throughWrapper() {
-		s.spawn(func() {
-			s.learnAudio(fresh)
-			s.enqueue(fresh)
-		})
-		return
-	}
-	if s.signedIn() {
-		s.prepareFirst(fresh)
-	}
-}
-
-func (s *Source) findAll(ids []string) {
-	for i := 0; i < len(ids); i += findingAtOnce {
-		var wg sync.WaitGroup
-		for _, id := range ids[i:min(i+findingAtOnce, len(ids))] {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				s.find(id)
-			}()
-		}
-		wg.Wait()
+	if s.throughWrapper() || s.signedIn() {
+		s.enqueue(fresh)
 	}
 }
 
@@ -378,14 +342,12 @@ func (s *Source) pump() {
 		s.pfMu.Lock()
 		s.startedAt = append(s.startedAt, s.clk.Now())
 		s.pfMu.Unlock()
-		quality := "high"
-		if ask, ok := s.wrapperTier(); ok {
-			quality = s.playsAsKnown(id, ask)
+		quality := s.wantedQuality()
+		if quality == "" {
+			quality = "high"
 		}
-		if viaWrapper(quality) {
-			s.prepare(id, quality, true)
-		} else if s.signedIn() {
-			s.resolve(id)
+		if s.throughWrapper() || s.signedIn() {
+			_ = s.playbackResolver().Warm(s.ctx, playbackRequest(id, quality, true))
 		}
 	}
 }

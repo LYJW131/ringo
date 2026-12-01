@@ -226,9 +226,9 @@ func (a *app) playlistRows(c *ui.Context, lists []music.Playlist, mine bool) {
 	}
 }
 
-// sidebarPins heads the library with what the listener pinned, as Music
-// does: a row that opens and closes them, its arrow in the margin before
-// the icons, and under it a row of each, set in from the pages' rows.
+// sidebarPins heads the library with what the listener pinned: a row that
+// opens and closes them, using the same trailing disclosure chevron as
+// sidebarGroup, and under it a row of each, set in from the pages' rows.
 func (a *app) sidebarPins(c *ui.Context) {
 	pins := a.library.pins
 	if len(pins) == 0 {
@@ -238,19 +238,23 @@ func (a *app) sidebarPins(c *ui.Context) {
 	b := ui.ButtonBase(c.Key("toggle")).Height(32).PaddingX(10).Gap(10).Radius(8).AlignItems(ui.Center).Justify(ui.Start).
 		FocusRing(false).Role(ui.RoleDisclosure).Label(T("Pinned"))
 	b.Expanded(!a.pinsCollapsed)
+	hovered := b.Hovered()
 	bg := ui.Transparent
-	if b.Hovered() {
+	if hovered {
 		bg = p.hover
 	}
 	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: hoverFade}))
 	b.Children(func() {
-		arrow := iconDown
-		if a.pinsCollapsed {
-			arrow = iconForward
-		}
-		ui.Icon(c, arrow).Size(8, 8).TextColor(p.faint).Absolute().Left(-6).Top(12)
 		ui.Icon(c, iconPin).Size(17, 17).TextColor(p.accent)
-		ui.Text(c, T("Pinned")).FontSize(13.5).FontWeight(500).TextColor(p.text).SingleLine().Shrink(1).MinWidth(0)
+		ui.Text(c, T("Pinned")).FontSize(13.5).FontWeight(500).TextColor(p.text).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+		// Match sidebarGroup: show the trailing chevron on hover or while closed.
+		if hovered || a.pinsCollapsed {
+			arrow := iconDown
+			if a.pinsCollapsed {
+				arrow = iconForward
+			}
+			ui.Icon(c, arrow).Size(12, 12).TextColor(p.faint)
+		}
 	})
 	if b.Clicked() {
 		a.pinsCollapsed = !a.pinsCollapsed

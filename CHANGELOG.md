@@ -2,6 +2,25 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.3.0]
+
+### Added
+
+- Built-in native lossless wrapper on macOS (arm64), Windows (x64) and Linux (x64): sign in directly with Apple ID, password and 2FA inside Ringo without running an external wrapper server or VM.
+- Multi-account switching with the built-in wrapper, isolating each account's local session and cleaning it up on sign-out.
+- Playback, stream resolution, listening activity reporting and wrapper management now run on the shared `amcore-go` core.
+
+### Changed
+
+- Full-width centered sign-in mode selector and a cleaner onboarding header.
+- Faster lossless startup and playback on Windows by pre-warming the local wrapper and reusing a shared HTTP/2 WinHTTP session.
+
+### Fixed
+
+- Private playlist covers now appear live in the sidebar, Pinned and open pages as soon as they finish downloading after sign-in.
+- Library albums now inherit artwork colors, moving covers, editorial notes, record label links, copyright and catalog metadata from their matching catalog album.
+- Removed the extra `wrapper-manager` sidecar so local sign-in and account removal no longer hit `already login` errors.
+
 ## [0.2.3]
 
 ### Fixed

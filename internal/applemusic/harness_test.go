@@ -12,7 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"ringo/internal/applemusic/amhelper"
+	"github.com/AMDL-Web/amcore-go/amhelper"
+	"github.com/AMDL-Web/amcore-go/ampapi"
 )
 
 // The tests' stand-ins for what the source reaches: Apple and amhelper
@@ -204,8 +205,9 @@ type fakeHelper struct{}
 
 const helperBaseURL = "http://127.0.0.1:1/s"
 
-func (fakeHelper) Base() string { return helperBaseURL }
-func (fakeHelper) Close() error { return nil }
+func (fakeHelper) Base() string                    { return helperBaseURL }
+func (fakeHelper) Close() error                    { return nil }
+func (fakeHelper) SetWrapper(string, string) error { return nil }
 
 // devJWT is a developer token that runs out at exp.
 func devJWT(exp time.Time) string {
@@ -228,14 +230,15 @@ func newTestSource(t *testing.T, serve func(*http.Request) *http.Response) *test
 	s := New(Options{DataDir: t.TempDir()})
 	ts := &testSource{Source: s, clk: clk}
 	s.clk = clk
-	s.client = &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
+	s.gate = ampapi.NewRequestGate(8, 100000, 100000)
+	s.client.Transport = roundTripper(func(r *http.Request) (*http.Response, error) {
 		res := serve(r)
 		if res == nil {
 			return nil, io.ErrUnexpectedEOF
 		}
 		res.Request = r
 		return res, nil
-	})}
+	})
 	s.startHelper = func(cfg amhelper.Config) (helperServer, error) {
 		ts.mu.Lock()
 		ts.started = append(ts.started, cfg)

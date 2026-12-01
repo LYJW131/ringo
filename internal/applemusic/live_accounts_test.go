@@ -32,7 +32,7 @@ func TestLiveAccounts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		a, err := s.AddAccount(strings.TrimSpace(string(raw)))
+		a, err := s.AddAccount(SignInMethodToken, music.AccountFields{Token: strings.TrimSpace(string(raw))})
 		if err != nil || a == nil {
 			t.Fatalf("adding: %s", failed(err))
 		}

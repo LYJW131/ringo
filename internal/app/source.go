@@ -3,6 +3,8 @@ package app
 import (
 	"strings"
 
+	"github.com/egoist/mygo/ui"
+
 	"ringo/internal/applemusic"
 	"ringo/internal/music"
 )
@@ -17,7 +19,13 @@ type signInPage = applemusic.WebSignIn
 // newSource makes the source, which starts nothing until it's first asked.
 func (a *app) newSource() music.Source {
 	music.ImageHeaders = applemusic.ImageHeaders
-	return applemusic.New(applemusic.Options{DataDir: userDataDir("apple-music"), WebSignIn: a.webSignIn, Region: systemRegion()})
+	return applemusic.New(applemusic.Options{
+		DataDir:       userDataDir("apple-music"),
+		WebSignIn:     a.webSignIn,
+		OpenURL:       a.openURL,
+		OnCoversReady: a.onCoversReady,
+		Region:        systemRegion(),
+	})
 }
 
 // systemRegion is the country or region of the first of the system's
@@ -33,4 +41,13 @@ func systemRegion() string {
 		}
 	}
 	return ""
+}
+
+// openURL opens url in the listener's browser through whichever window has
+// drawn. The wrapper's sign-in page is loopback-only and one-time.
+func (a *app) openURL(url string) {
+	services, ok := a.uiServices.Load().(ui.Services)
+	if ok {
+		services.OpenURL(url)
+	}
 }

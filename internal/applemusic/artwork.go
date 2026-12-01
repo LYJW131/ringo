@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Covers. Apple's catalog ones are templates the app sizes; those the
@@ -47,7 +48,8 @@ func ImageHeaders(u *url.URL) map[string]string {
 const (
 	coversKept = 500
 	// Each blobstore download is slow on its own, not for want of bandwidth.
-	coverFetches = 4
+	coverFetches        = 8
+	coverNotifyDebounce = 250 * time.Millisecond
 )
 
 var blobstore = regexp.MustCompile(`^https://[^/]+\.blobstore\.apple\.com/`)
@@ -148,9 +150,21 @@ func fileURL(path string) string {
 // keepCovers is one of the few fetching covers, until there are none left.
 func (s *Source) keepCovers() {
 	defer func() {
+		var notify func()
 		s.coverMu.Lock()
 		s.coverFetching--
+		if s.coverFetching == 0 && len(s.coverQueue) == 0 && s.coverDirty {
+			s.coverDirty = false
+			if s.coverNotifyTimer != nil {
+				s.coverNotifyTimer.Stop()
+				s.coverNotifyTimer = nil
+			}
+			notify = s.onCoversReady
+		}
 		s.coverMu.Unlock()
+		if notify != nil && s.ctx.Err() == nil {
+			notify()
+		}
 	}()
 	base, err := s.helperBase()
 	if err != nil {
@@ -188,5 +202,28 @@ func (s *Source) keepCovers() {
 		}
 		s.storage.set(coversKey, kept)
 		s.coverKeptMu.Unlock()
+		s.scheduleCoversReady()
 	}
+}
+
+func (s *Source) scheduleCoversReady() {
+	if s.onCoversReady == nil || s.ctx.Err() != nil {
+		return
+	}
+	s.coverMu.Lock()
+	s.coverDirty = true
+	if s.coverNotifyTimer == nil {
+		s.coverNotifyTimer = time.AfterFunc(coverNotifyDebounce, func() {
+			s.coverMu.Lock()
+			s.coverNotifyTimer = nil
+			dirty := s.coverDirty
+			s.coverDirty = false
+			notify := s.onCoversReady
+			s.coverMu.Unlock()
+			if dirty && notify != nil && s.ctx.Err() == nil {
+				notify()
+			}
+		})
+	}
+	s.coverMu.Unlock()
 }

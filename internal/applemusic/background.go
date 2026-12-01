@@ -29,7 +29,6 @@ func (s *Source) asked(wakes bool) (done func()) {
 	// sign in while the wrapper was still being asked.
 	s.settle.Do(func() {
 		s.migrate()
-		s.useWrapperAccount(false)
 	})
 	s.warmLibrary(firstWarmAfter)
 	if wakes {

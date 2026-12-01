@@ -15,6 +15,7 @@ import (
 const sidebarWidth = 232
 
 func (a *app) view(c *ui.Context) {
+	a.uiServices.Store(c.Services())
 	t := *c.Theme()
 	a.pal = paletteFor(&t)
 	p := a.pal
@@ -49,6 +50,10 @@ func (a *app) view(c *ui.Context) {
 	}
 	npOpen, npSettled := a.npState(c)
 	root.Children(func() {
+		if a.signIn.open && !a.signIn.here {
+			a.onboardingPage(c, p)
+			return
+		}
 		page := ui.Row(c).Fill().AlignItems(ui.Stretch)
 		page.Children(func() {
 			if npOpen && npSettled {
@@ -75,7 +80,6 @@ func (a *app) view(c *ui.Context) {
 		})
 		a.nowPlayingLayer(c, npOpen, npSettled)
 	})
-	a.signInDialog(c, a.pal, false)
 	a.playlistNameDialog(c)
 	a.deletePlaylistDialog(c)
 	a.artistBioDialog(c)

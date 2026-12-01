@@ -3,7 +3,8 @@ package player
 import (
 	"time"
 
-	"ringo/internal/audio"
+	engine "github.com/AMDL-Web/amcore-go/player"
+	"github.com/AMDL-Web/amcore-go/player/audio"
 
 	"ringo/internal/lyrics"
 	"ringo/internal/music"
@@ -37,6 +38,13 @@ func (p *Player) Hold(pos time.Duration) {
 
 // Attach makes out the current track's audio, playing.
 func (p *Player) Attach(out *audio.Player) {
+	id := ""
+	if p.track != nil {
+		id = p.track.ID
+	}
+	h := &engine.TrackHandle{TrackID: id, Player: out, Duration: out.Duration()}
+	act, _ := p.engine().Activate(h, engine.ActivationRequest{})
+	p.activation = act.Token
 	p.out = out
 	p.playing = true
 }

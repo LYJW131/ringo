@@ -3,3 +3,7 @@
 mygo_windows_*.syso
 /ringo
 /node_modules/
+/resources/linux-amd64/
+/resources/darwin-arm64/
+/resources/darwin-amd64/
+/resources/windows-amd64/

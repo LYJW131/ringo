@@ -213,6 +213,16 @@ func TestSidebarPinsFrames(t *testing.T) {
 			out := image.NewRGBA(image.Rect(0, 0, crop.Dx(), crop.Dy()))
 			draw.Draw(out, out.Bounds(), img, crop.Min, draw.Src)
 			saveFrame(t, dir, fmt.Sprintf("pins-dark%v-closed%v.png", dark, closed), out)
+			if !closed {
+				if pRow, ok := tt.Find(i18n.T("Pinned")); ok {
+					tt.Move(pRow.X+pRow.W/2, pRow.Y+pRow.H/2)
+					settled(tt)
+					himg := tt.Image()
+					hout := image.NewRGBA(image.Rect(0, 0, crop.Dx(), crop.Dy()))
+					draw.Draw(hout, hout.Bounds(), himg, crop.Min, draw.Src)
+					saveFrame(t, dir, fmt.Sprintf("pins-dark%v-hovered.png", dark), hout)
+				}
+			}
 			if closed {
 				continue
 			}

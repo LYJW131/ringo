@@ -95,6 +95,85 @@ func (a *app) loadMine() {
 	}()
 }
 
+type cachedPlaylistSource interface {
+	CachedPlaylists() ([]music.Playlist, bool)
+}
+
+// onCoversReady fills in newly downloaded local covers for playlists, pins, and
+// browse shelves without waiting for a focus cycle or hitting Apple's API again.
+func (a *app) onCoversReady() {
+	a.post(func() {
+		lib := a.library
+		if lib == nil || lib.account == nil {
+			return
+		}
+		cs, ok := lib.src.(cachedPlaylistSource)
+		if !ok {
+			return
+		}
+		lists, ok := cs.CachedPlaylists()
+		if !ok {
+			return
+		}
+		coverByID := make(map[string]string, len(lists))
+		var mine, saved []music.Playlist
+		for _, pl := range lists {
+			if pl.ImageURL != "" {
+				coverByID[pl.ID] = pl.ImageURL
+			}
+			if pl.Mine {
+				mine = append(mine, pl)
+			} else {
+				saved = append(saved, pl)
+			}
+		}
+		lib.mine, lib.saved = mine, saved
+		for i := range lib.pins {
+			if lib.pins[i].ImageURL == "" {
+				if img := coverByID[lib.pins[i].ID]; img != "" {
+					lib.pins[i].ImageURL = img
+				}
+			}
+		}
+		for id, pl := range lib.playlists {
+			if pl != nil && pl.ImageURL == "" {
+				if img := coverByID[id]; img != "" {
+					pl.ImageURL = img
+				}
+			}
+		}
+		fillBrowse := func(b *music.Browse) {
+			if b == nil {
+				return
+			}
+			for si := range b.Sections {
+				sec := &b.Sections[si]
+				for i := range sec.Playlists {
+					if sec.Playlists[i].ImageURL == "" {
+						if img := coverByID[sec.Playlists[i].ID]; img != "" {
+							sec.Playlists[i].ImageURL = img
+						}
+					}
+				}
+				for i := range sec.Items {
+					if sec.Items[i].Kind == music.ItemPlaylist && sec.Items[i].ImageURL == "" {
+						if img := coverByID[sec.Items[i].ID]; img != "" {
+							sec.Items[i].ImageURL = img
+						}
+					}
+				}
+			}
+		}
+		fillBrowse(lib.home)
+		for _, d := range lib.browses {
+			if d != nil {
+				fillBrowse(d.page)
+			}
+		}
+		a.keepPages()
+	})
+}
+
 // loadPins loads what the listener pinned, alongside their playlists. As
 // pins are only a way to what's elsewhere in the sidebar, failing to load
 // them says nothing, and those shown stay.

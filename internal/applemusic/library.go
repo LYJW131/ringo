@@ -36,6 +36,7 @@ type libraryState struct {
 // forgetLibrary forgets what was kept of the listener, who signed out or in.
 func (s *Source) forgetLibrary() {
 	s.forgetAll()
+	s.resetPlaybackResolver()
 	s.libMu.Lock()
 	s.lib = libraryState{changed: map[string]string{}}
 	s.edits = nil
@@ -490,6 +491,27 @@ func (s *Source) playlists() ([]music.Playlist, error) {
 	if err != nil {
 		return nil, err
 	}
+	return s.mapPlaylists(lists), nil
+}
+
+// CachedPlaylists re-maps the last fetched library playlist resources without
+// hitting Apple's API, picking up any private blobstore covers that finished
+// downloading in the background since Playlists() last ran.
+func (s *Source) CachedPlaylists() ([]music.Playlist, bool) {
+	s.keptMu.Lock()
+	e, _ := s.entries.get("playlists")
+	s.keptMu.Unlock()
+	if e == nil || e.at.IsZero() {
+		return nil, false
+	}
+	lists, ok := e.value.([]*resource)
+	if !ok {
+		return nil, false
+	}
+	return s.mapPlaylists(lists), true
+}
+
+func (s *Source) mapPlaylists(lists []*resource) []music.Playlist {
 	favorites, _ := s.favorites()
 	out := []music.Playlist{}
 	for _, p := range lists {
@@ -500,7 +522,7 @@ func (s *Source) playlists() ([]music.Playlist, error) {
 			out = append(out, pl)
 		}
 	}
-	return out, nil
+	return out
 }
 
 func (s *Source) createPlaylist(name string) (*music.Playlist, error) {

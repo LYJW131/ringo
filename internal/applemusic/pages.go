@@ -131,12 +131,34 @@ func (s *Source) album(id string) (*music.AlbumPage, error) {
 			a.Uploaded = a.Uploaded || song.Uploaded
 		}
 		if wholeAlbum != nil {
-			// The library's album may not say when it came out or how it
-			// sounds; the catalog's does, and Music's page shows it.
+			// The library's album omits much of what Music's page shows:
+			// artwork colors, moving cover, editorial notes, label, copyright,
+			// release date, audio traits and catalog links. Fill them from the
+			// catalog album without overwriting the library album's own name,
+			// track count or uploaded artwork.
 			w := s.toAlbum(wholeAlbum)
+			a.ImageURL = cmp.Or(a.ImageURL, w.ImageURL)
+			if len(a.Artists) == 0 || (len(w.Artists) > 0 && !isCatalogID(a.Artists[0].ID) && a.Artists[0].Name == w.Artists[0].Name) {
+				a.Artists = w.Artists
+			}
 			a.Released = cmp.Or(a.Released, w.Released)
+			a.Explicit = a.Explicit || w.Explicit
 			if a.Traits == (music.Traits{}) {
 				a.Traits = w.Traits
+			}
+			if a.Colors.BG == "" {
+				a.Colors = w.Colors
+			}
+			a.Notes = cmp.Or(a.Notes, w.Notes)
+			a.Tagline = cmp.Or(a.Tagline, w.Tagline)
+			a.Genre = cmp.Or(a.Genre, w.Genre)
+			a.Label = cmp.Or(a.Label, w.Label)
+			a.Copyright = cmp.Or(a.Copyright, w.Copyright)
+			a.Single = a.Single || w.Single
+			a.VideoURL = cmp.Or(a.VideoURL, w.VideoURL)
+			a.URL = cmp.Or(a.URL, w.URL)
+			if labels := whole.all(wholeAlbum.related("record-labels").Data); len(labels) > 0 {
+				a.Label, a.LabelPage = cmp.Or(labels[0].attrs().Name, a.Label), "label:"+labels[0].ID
 			}
 		}
 		page := &music.AlbumPage{Album: a, Tracks: songs}

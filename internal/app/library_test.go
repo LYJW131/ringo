@@ -149,12 +149,12 @@ func TestErrSignInAsksOnce(t *testing.T) {
 		t.Fatalf("dialog %+v, needs signing in %v", a.signIn, a.needsSignIn)
 	}
 	settled(tt)
-	if err := tt.Click("Cancel"); err != nil {
+	if err := tt.Click("Not Now"); err != nil {
 		t.Fatal(err)
 	}
 	settled(tt)
 	if a.signIn.open {
-		t.Fatal("Cancel left the dialog open")
+		t.Fatal("Not Now left onboarding open")
 	}
 
 	if err := tt.Click("Try Again"); err != nil {
@@ -195,20 +195,13 @@ func TestErrSetupOffersSettings(t *testing.T) {
 		t.Errorf("the page offers no settings: %q", tt.Texts())
 	}
 
-	a.settingsPage = "playback"
-	settings := ui.NewTester(a.settingsView, 760, 1400)
+	a.settingsPage = "account"
+	settings := ui.NewTester(a.settingsView, 760, 900)
 	settings.Frame()
-	// The field, under the title labelled as it is.
-	r, ok := settings.Find("Wrapper Address")
-	if !ok {
-		t.Fatal("no field")
+	if !settings.HasText(T("Add Account…")) {
+		t.Fatal("the account settings offer no way to add an account")
 	}
-	settings.ClickAt(r.X+20, r.Y+r.H+18)
-	settings.Type("http://wrapper.example")
-	settings.Key(0, ui.KeyEnter)
-	if got := wait(t, kept, "the setting"); got != "wrapper=http://wrapper.example" {
-		t.Fatalf("kept %s", got)
-	}
+	a.keepSetting(historySetting, "off")
 	until(t, ch, func() bool { return !a.needsSetup })
 	if a.askedSetup {
 		t.Error("it wouldn't ask next time it needs it")

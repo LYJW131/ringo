@@ -132,6 +132,7 @@ type settingsPage struct {
 	id, title string
 	icon      *ui.SVG
 	groups    []settingsGroup
+	hidden    bool
 }
 
 // settingsMatch reports whether a search, lower case, finds any of the texts.
@@ -145,6 +146,7 @@ func settingsMatch(query string, texts ...string) bool {
 }
 
 func (a *app) settingsView(c *ui.Context) {
+	a.uiServices.Store(c.Services())
 	t := *c.Theme()
 	p := paletteFor(&t)
 	useAccent(&t, p)
@@ -173,7 +175,9 @@ func (a *app) settingsView(c *ui.Context) {
 		ui.Column(c).Width(settingsSidebarWidth).Shrink(0).Padding(top, 12, 14, 12).Gap(2).Background(p.sidebar).DragWindow().Children(func() {
 			a.settingsSearch(c, p)
 			for _, pg := range pages {
-				a.settingsNavItem(c, p, pg, query == "" && pg.id == current.id)
+				if !pg.hidden {
+					a.settingsNavItem(c, p, pg, query == "" && pg.id == current.id)
+				}
 			}
 		})
 		ui.Box(c).Width(1).Shrink(0).Background(p.hairline)
@@ -195,7 +199,7 @@ func (a *app) settingsView(c *ui.Context) {
 				}
 				found := false
 				for _, pg := range pages {
-					if settingsFinds(pg, query) {
+					if !pg.hidden && settingsFinds(pg, query) {
 						found = true
 						a.settingsPageView(c, p, pg, query)
 					}
@@ -221,7 +225,6 @@ func (a *app) settingsView(c *ui.Context) {
 			edge.Opacity(edgeShown(edge, a.settingsUnderTop || header.Hovered()))
 		})
 	})
-	a.signInDialog(c, p, true)
 }
 
 // settingsSidebarWidth is the width of the list of the settings' pages.
@@ -493,8 +496,11 @@ func (a *app) settingsPages(c *ui.Context, p palette) []settingsPage {
 			desc = T("ALAC, up to 24-bit/192 kHz. From the next song on")
 		}
 		noWrapper := strings.TrimSpace(a.library.src.Setting("wrapper")) == ""
+		if src, ok := a.library.src.(interface{ HasWrapper() bool }); ok {
+			noWrapper = !src.HasWrapper()
+		}
 		if s.level() != "high" && noWrapper {
-			desc += "\n" + T("High Efficiency, Lossless and Hi-Res Lossless play through a wrapper. Until its address is filled in below, songs play in High Quality.")
+			desc += "\n" + T("High Efficiency, Lossless and Hi-Res Lossless require signing in with Apple ID or a Remote Wrapper in Account settings, or songs play in High Quality.")
 		}
 		row(T("Streaming"), desc, func() {
 			labels := make([]string, len(qualityLevels))
@@ -520,7 +526,7 @@ func (a *app) settingsPages(c *ui.Context, p palette) []settingsPage {
 		if s.atmos() != music.AtmosOff {
 			atmosDesc = Tf("%s These versions are AAC, 256 kbps, so those songs no longer play lossless.", atmosDesc)
 			if noWrapper {
-				atmosDesc += "\n" + T("Dolby Atmos plays through a wrapper. Until its address is filled in below, songs play as Streaming is set.")
+				atmosDesc += "\n" + T("Dolby Atmos requires signing in with Apple ID or a Remote Wrapper in Account settings, or songs play as Streaming is set.")
 			}
 		}
 		row(T("Dolby Atmos"), atmosDesc, func() {
@@ -537,8 +543,6 @@ func (a *app) settingsPages(c *ui.Context, p palette) []settingsPage {
 				a.changed()
 			}
 		})
-		a.textSetting(c, p, block, "wrapper", T("Wrapper Address"), T("The wrapper-manager that holds your Apple Music account, such as http://127.0.0.1:8080."), false)
-		a.textSetting(c, p, block, "wrapperKey", T("Wrapper Key"), T("The wrapper's key (API_KEY): for a wrapper-manager on Cloudflare, or one that faces the internet. Empty for one on this computer or your network without a key."), true)
 	}}, settingsGroup{"", func(row settingsRow, block settingsBlock) {
 		row(T("Sound Check"), T("Plays every song at the same volume"), func() {
 			if ui.Switch(c.Key("normalize"), &s.Normalize).Label(T("Sound Check")).Changed() {
@@ -618,5 +622,7 @@ func (a *app) settingsPages(c *ui.Context, p palette) []settingsPage {
 		})
 	}})
 
-	return []settingsPage{general, account, playback, advanced}
+	add := settingsPage{id: "add-account", title: T("Add Account"), icon: iconPlus, hidden: true, groups: a.accountFormGroups(c, p, false)}
+	edit := settingsPage{id: "edit-account", title: T("Edit Account"), icon: iconUser, hidden: true, groups: a.accountFormGroups(c, p, true)}
+	return []settingsPage{general, account, playback, advanced, add, edit}
 }
