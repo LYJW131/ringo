@@ -44,11 +44,24 @@ Not there yet: playing music videos, Replay, social profiles, concerts.
 
 Screenshots of the real window on macOS (Simplified Chinese UI, personal account details redacted), highlighting the native Apple Music views unique to Ringo.
 
-## Download
+## Download & Auto-Updates
 
-Get the package for your platform from [Releases](https://github.com/LYJW131/ringo/releases): a `.dmg` for macOS, an installer for Windows, a `.deb` or a `.tar.gz` for Linux.
+Get the package for your platform from [Releases](https://github.com/LYJW131/ringo/releases), or use the one-line install scripts (supports in-app Ed25519-verified delta auto-updates):
 
-The macOS app isn't notarized, so the first launch has to be allowed in System Settings › Privacy & Security.
+- **Windows**: run `ringo-setup-*.exe` (installs per-user and supports in-app auto-updates), or run in PowerShell:
+  ```powershell
+  irm https://github.com/LYJW131/ringo/releases/latest/download/install.ps1 | iex
+  ```
+- **Linux**:
+  - **Recommended (supports in-app auto-updates)**: install into `~/.local/ringo.app` (or extract the `.tar.gz` into a user-writable folder):
+    ```sh
+    curl -fsSL https://github.com/LYJW131/ringo/releases/latest/download/install.sh | sh
+    ```
+  - **System packages (`.deb` / `.rpm`)**: install into `/opt/ringo` and update via your package manager; "Check for Updates" still checks for new releases and offers a direct link to GitHub Releases.
+- **macOS**: download the `.dmg` or use the same `install.sh` one-liner above (supports in-app auto-updates). The `.dmg` isn't notarized, so the first launch has to be allowed in System Settings › Privacy & Security.
+
+> [!NOTE]
+> `v0.3.0` and earlier builds didn't ship with an update feed embedded; install a newer release once manually to enable automatic updates going forward.
 
 ## Signing in
 

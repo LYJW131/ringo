@@ -458,6 +458,30 @@ func (a *app) settingsPages(c *ui.Context, p palette) []settingsPage {
 	}
 	if a.updates {
 		general.groups = append(general.groups, settingsGroup{T("Software Update"), func(row settingsRow, block settingsBlock) {
+			if a.isReadOnlyUpdates() {
+				desc := T("Installed by a package manager. Check GitHub Releases for new versions.")
+				switch {
+				case a.updateCheck.checking:
+					desc = T("Checking for updates…")
+				case a.updateCheck.available != "":
+					desc = Tf("Version %s is available. Download the new version from GitHub Releases.", a.updateCheck.available)
+				case a.updateCheck.checked:
+					desc = T("You're up to date.")
+				}
+				row(Tf("Current Version %s", appVersion()), desc, func() {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						if a.updateCheck.available != "" {
+							if ui.Button(c.Key("open-releases"), T("Open Releases Page")).Clicked() {
+								openReleaseURL(a, safeReleaseURL(a.updateCheck.url, a.updateCheck.available))
+							}
+						}
+						if ui.Button(c.Key("check-updates"), T("Check for Updates")).Disabled(a.updateCheck.checking).Clicked() {
+							a.checkForUpdates()
+						}
+					})
+				})
+				return
+			}
 			desc := T("Check for a new version once a day")
 			if t := lastUpdateCheck(); !t.IsZero() {
 				desc = Tf("Check for a new version once a day. Last checked: %s", i18n.Ago(t, time.Now()))
@@ -474,9 +498,9 @@ func (a *app) settingsPages(c *ui.Context, p palette) []settingsPage {
 					setUpdateDownloads(on)
 				}
 			})
-			row(Tf("Current Version %s", mygo.App.Version()), "", func() {
+			row(Tf("Current Version %s", appVersion()), "", func() {
 				if ui.Button(c.Key("check-updates"), T("Check for Updates")).Clicked() {
-					checkForUpdates()
+					a.checkForUpdates()
 				}
 			})
 		}})

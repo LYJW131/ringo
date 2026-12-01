@@ -44,11 +44,24 @@
 
 截图为 macOS 真实窗口（简体中文界面，已隐去个人账户信息），重点展示 Ringo 区别于通用播放器插件的原生 Apple Music 页面。
 
-## 下载
+## 下载与自动更新
 
-在 [Releases](https://github.com/LYJW131/ringo/releases) 页面下载对应平台的包：macOS 是 `.dmg`，Windows 是安装程序，Linux 是 `.deb` 或 `.tar.gz`（解开后运行其中的 `ringo`）。
+在 [Releases](https://github.com/LYJW131/ringo/releases) 页面下载对应平台的包，或直接使用一键安装脚本（支持应用内 Ed25519 验签自动增量更新）：
 
-macOS 的包没有经过 Apple 公证，第一次打开要在「系统设置 › 隐私与安全性」里放行。
+- **Windows**：下载 `ringo-setup-*.exe` 安装程序（默认安装到当前用户目录，支持应用内自动更新），或在 PowerShell 中运行：
+  ```powershell
+  irm https://github.com/LYJW131/ringo/releases/latest/download/install.ps1 | iex
+  ```
+- **Linux**：
+  - **推荐（支持应用内自动更新）**：一键安装到 `~/.local/ringo.app`（或手动解压 `.tar.gz` 到用户可写目录运行）：
+    ```sh
+    curl -fsSL https://github.com/LYJW131/ringo/releases/latest/download/install.sh | sh
+    ```
+  - **系统包管理器（`.deb` / `.rpm`）**：安装到 `/opt/ringo`，由系统包管理器升级；点击「检查更新」仍会检查新版本并提供直达 Releases 页面的入口。
+- **macOS**：下载 `.dmg` 拖入「应用程序」，或使用上面的 `install.sh` 一键安装（支持应用内自动更新）。`.dmg` 安装包未经过 Apple 公证，第一次打开要在「系统设置 › 隐私与安全性」里放行。
+
+> [!NOTE]
+> `v0.3.0` 及更早版本尚未启用内置更新源，需要手动安装一次包含自动更新功能的新版本，之后即可在应用内自动检查并增量更新。
 
 ## 登录
 
