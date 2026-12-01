@@ -92,7 +92,7 @@ jobs:
           ref: ${{ vars.WRAPPER_REF || 'feat/vz-runner' }}
           path: .deps/wrapper
       - uses: actions/checkout@v7
-        if: matrix.name == 'Windows'
+        if: matrix.name == 'Windows' || matrix.name == 'macOS'
         with:
           repository: AMDL-Web/native-lite
           ref: ${{ vars.NATIVE_LITE_REF || 'main' }}
@@ -154,6 +154,17 @@ jobs:
             echo "::notice::native-lite source/dist not published yet; building Linux release without bundled native-runtime"
           fi
           rm -rf _deps
+      - name: Build and stage macOS arm64 native runtime
+        if: matrix.name == 'macOS'
+        run: |
+          set -euo pipefail
+          test -z "$(git ls-files '*.so')"
+          BUILD_DIR="$(pwd)/.deps/macos-build"
+          bash .deps/native-lite/macos/scripts/build-macos-arm64.sh "$BUILD_DIR"
+          NATIVE_LITE_DIR="$(pwd)/.deps/native-lite" \
+          NATIVE_BUILD_DIR="$BUILD_DIR" \
+          NATIVE_RUNTIME_SRC=download \
+            sh scripts/bundle-native.sh --stage-only
       - name: Build and stage Windows native runtime
         if: matrix.name == 'Windows'
         shell: msys2 {0}
@@ -175,8 +186,7 @@ jobs:
         # to: the installers go to the draft release by name. The macOS apps
         # are signed ad hoc, as there is no Developer ID to sign them with.
         run: |
-          trap 'rm -rf resources/windows-amd64 .deps' EXIT
+          trap 'rm -rf resources/windows-amd64 resources/darwin-arm64 resources/linux-amd64 .deps' EXIT
           go tool mygo build -platform "${{ matrix.platform }}"
-          rm -rf resources/linux-amd64
           find build -maxdepth 2 -type f \( -name '*.dmg' -o -name '*-setup-*.exe' -o -name '*.deb' -o -name '*.tar.gz' \) -print0 |
             xargs -0 gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber
