@@ -2,6 +2,17 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.3.5]
+
+### Changed
+
+- Upgraded `amcore-go/wrapperhost` to `v0.2.0` and updated the on-demand `AMDL-Web/native-lite` runtime pin to `runtime-3320bd6aa8a7` using the unified CLI protocol v2 across macOS (arm64), Windows (x64), and Linux (x64).
+
+### Fixed
+
+- Added background periodic token refresh and memory/crash fixes across macOS, Linux, and Windows, including avoiding `SIGABRT` on invalid CKC inputs and reducing `/status` P95 latency under concurrency on macOS.
+- Hardened seamless upgrades from legacy v1 installs (`v0.3.3` bundled runtimes and `v0.3.4` cached `runtime-ea6afb51cae5`) so stale v1 binaries are never mirrored, pre-warmed, or accepted as ready, automatically downloading the pinned v2 runtime and pruning obsolete runtime directories and legacy mirror caches.
+
 ## [0.3.4]
 
 ### Changed
