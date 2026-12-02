@@ -78,14 +78,53 @@ done
 if [ -d "$RT_SRC/notices" ] && [ "$(ls -A "$RT_SRC/notices" 2>/dev/null)" ]; then
   cp -f "$RT_SRC/notices/"* "$RES_WIN/native-runtime/notices/"
 else
-  for f in \
-    "$NATIVE_LITE_DIR/windows/third_party/LICENSE.Adam" \
-    "$NATIVE_LITE_DIR/windows/third_party/THIRD_PARTY.md" \
-    "$NATIVE_LITE_DIR/windows/third_party/dobby/LICENSE" \
-    "$NATIVE_LITE_DIR/windows/third_party/dobby/VERSION.native-lite" \
-    "$NATIVE_LITE_DIR/windows/third_party/libhybris-win/LICENSE."*; do
-    [ -f "$f" ] && cp -f "$f" "$RES_WIN/native-runtime/notices/"
+  SHARED_TP="$NATIVE_LITE_DIR/third_party"
+  copy_notice() {
+    local src="$1"
+    local dst_name="$2"
+    [ -f "$src" ] || { echo "missing required license/notice: $src" >&2; exit 2; }
+    cp -f "$src" "$RES_WIN/native-runtime/notices/$dst_name"
+  }
+
+  copy_notice "$NATIVE_LITE_DIR/LICENSE" "LICENSE"
+  copy_notice "$SHARED_TP/THIRD_PARTY.md" "THIRD_PARTY.md"
+  copy_notice "$SHARED_TP/LICENSE.Adam" "LICENSE.Adam"
+  copy_notice "$SHARED_TP/LICENSE.cJSON" "LICENSE.cJSON"
+  copy_notice "$SHARED_TP/LICENSE.cpp-httplib" "LICENSE.cpp-httplib"
+  copy_notice "$SHARED_TP/dobby/LICENSE" "LICENSE.Dobby"
+  for lic in \
+    LICENSE.Apache2 \
+    LICENSE.BSD-2 \
+    LICENSE.BSD-3 \
+    LICENSE.BSD-4 \
+    LICENSE.GPL3 \
+    LICENSE.ISC \
+    LICENSE.LGPLv21 \
+    LICENSE.MIT; do
+    copy_notice "$SHARED_TP/libhybris-win/$lic" "$lic"
   done
+  if [ -f "$SHARED_TP/dobby/VERSION.native-lite" ]; then
+    cp -f "$SHARED_TP/dobby/VERSION.native-lite" "$RES_WIN/native-runtime/notices/Dobby.VERSION.native-lite"
+  fi
+
+  FULL_COMMIT="$(git -C "$NATIVE_LITE_DIR" rev-parse HEAD 2>/dev/null || echo unknown)"
+  WRAPPER_PIN="$(awk -F'"' '/^DEFAULT_WRAPPER_REF = "/ { print $2; exit }' "$NATIVE_LITE_DIR/windows/scripts/fetch-wrapper-lib64.py" 2>/dev/null || true)"
+  cat > "$RES_WIN/native-runtime/notices/PINS.txt" <<PINS
+Source repository: https://github.com/AMDL-Web/native-lite @ ${FULL_COMMIT}
+LGPL-2.1 compliance: libhybris-core.dll and hybris-linker/q.so are built as
+separate dynamically linked libraries from third_party/libhybris-win/ and may
+be rebuilt and replaced independently. Complete corresponding source code is
+available at the repository and commit above.
+
+MinGW-w64 / GCC runtime DLLs (libstdc++-6.dll, libgcc_s_seh-1.dll,
+libwinpthread-1.dll): redistributed from MSYS2 UCRT64 under GPL-3.0 with the
+GCC Runtime Library Exception 3.1 (libstdc++/libgcc) and MIT/BSD (winpthreads).
+
+Android x86_64 runtime pins: https://github.com/AMDL-Web/wrapper @ ${WRAPPER_PIN:-unknown}
+See windows/scripts/fetch-wrapper-lib64.py for the exact SHA-256 lock list.
+The Android Apple libraries are proprietary runtime dependencies and are not
+covered by the open-source AGPL-3.0/MIT/Apache-2.0/LGPL-2.1 notices.
+PINS
 fi
 
 echo "[ringo-win] fetching & slimming Android x86_64 runtime from AMDL-Web/wrapper..."
