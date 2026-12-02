@@ -153,11 +153,14 @@ type Source struct {
 	wrapperHostV  *wrapperhost.Host
 
 	coverMu          sync.Mutex
+	coverURLs        map[string]string
+	coverInFlight    map[string]*coverFlight
 	coverQueue       []coverJob
 	coverFetching    int
 	coverDirty       bool
 	coverNotifyTimer *time.Timer
-	coverKeptMu      sync.Mutex
+	coverSem         chan struct{}
+	coverSaved       int
 
 	playbackMu sync.Mutex
 	playbackR  *amplayback.Resolver

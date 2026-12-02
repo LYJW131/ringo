@@ -1,12 +1,18 @@
 package applemusic
 
 import (
+	"bytes"
+	"context"
 	"errors"
+	"image"
+	"image/png"
+	"io"
 	"net/http"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"ringo/internal/music"
 )
@@ -37,41 +43,73 @@ func TestUploadedTracks(t *testing.T) {
 	}
 }
 
-// The cover of an uploaded album, and of each of its songs, is kept by
-// amhelper before the app is given it. Handed the blobstore's link, the app
-// gave up on a 4000-pixel one after its 30 seconds, and showed none.
+// The cover of an uploaded album, and of each of its songs (including library
+// song shelf items), is returned as a stable ringo-cover://<uuid> reference
+// and fetched/downscaled in-process rather than exposing raw presigned links.
 func TestUploadedCovers(t *testing.T) {
 	const (
-		albumArt = "https://store-033.blobstore.apple.com/sq/a/5194ccf7-8d6a-655b-b9e2-00ef5180ed89/image?X-Amz=1"
-		songArt  = "https://store-033.blobstore.apple.com/sq/b/6194ccf7-8d6a-655b-b9e2-00ef5180ed89/image?X-Amz=1"
+		albumUUID = "5194ccf7-8d6a-655b-b9e2-00ef5180ed89"
+		songUUID  = "6194ccf7-8d6a-655b-b9e2-00ef5180ed89"
+		albumArt  = "https://store-033.blobstore.apple.com/sq/a/" + albumUUID + "/image?X-Amz=1"
+		songArt   = "https://store-033.blobstore.apple.com/sq/b/" + songUUID + "/image?X-Amz=1"
 	)
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, image.NewRGBA(image.Rect(0, 0, 800, 800))); err != nil {
+		t.Fatal(err)
+	}
 	var (
-		mu   sync.Mutex
-		kept []string
+		mu      sync.Mutex
+		fetched []string
 	)
 	ts := newTestSource(t, func(r *http.Request) *http.Response {
-		if u := r.URL.String(); strings.HasPrefix(u, helperBaseURL+"/cover/") {
+		if strings.Contains(r.URL.Host, "blobstore.apple.com") {
 			mu.Lock()
-			kept = append(kept, strings.TrimPrefix(u, helperBaseURL+"/cover/"))
+			fetched = append(fetched, coverName(r.URL.String()))
 			mu.Unlock()
-			return answer(200, `{"ok":true}`)
+			return &http.Response{
+				StatusCode: 200,
+				Header:     http.Header{"Content-Type": {"image/png"}},
+				Body:       io.NopCloser(bytes.NewReader(pngBuf.Bytes())),
+			}
 		}
 		return nil
 	})
 	album := `{"id":"l.up","type":"library-albums","attributes":{"name":"x","artwork":{"url":"` + albumArt + `"}}}`
 	song := `{"id":"i.up","type":"library-songs","attributes":{"name":"x","artwork":{"url":"` + songArt + `"},"playParams":{"id":"i.up","kind":"song","reporting":false}}}`
-	if got := ts.toAlbum(resourceOf(t, album)).ImageURL; got != "" {
-		t.Errorf("before it's kept, the album's cover is %q", got)
+	if got := ts.toAlbum(resourceOf(t, album)).ImageURL; got != music.PrivateCoverScheme+albumUUID {
+		t.Errorf("album cover = %q, want %q", got, music.PrivateCoverScheme+albumUUID)
 	}
-	if got := ts.toTrack(resourceOf(t, song)).Album.ImageURL; got != "" {
-		t.Errorf("before it's kept, the song's cover is %q", got)
+	if got := ts.toTrack(resourceOf(t, song)).Album.ImageURL; got != music.PrivateCoverScheme+songUUID {
+		t.Errorf("song cover = %q, want %q", got, music.PrivateCoverScheme+songUUID)
+	}
+	it, ok := ts.item(&body{}, resourceOf(t, song))
+	if !ok || it.ImageURL != music.PrivateCoverScheme+songUUID {
+		t.Errorf("library-songs item cover = %q (ok=%v), want %q", it.ImageURL, ok, music.PrivateCoverScheme+songUUID)
 	}
 	ts.clk.settle(t)
-	if len(kept) != 2 {
-		t.Fatalf("kept %v", kept)
+	// Wait briefly for in-process cover goroutines to finish writing disk cache.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if fileNonEmpty(ts.coverPath(albumUUID)) && fileNonEmpty(ts.coverPath(songUUID)) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	if got := ts.toAlbum(resourceOf(t, album)).ImageURL; !strings.HasPrefix(got, "file://") || !strings.Contains(got, "5194ccf7") {
-		t.Errorf("once kept, the album's cover is %q", got)
+	if !fileNonEmpty(ts.coverPath(albumUUID)) || !fileNonEmpty(ts.coverPath(songUUID)) {
+		t.Fatalf("expected persisted covers on disk, fetched=%v", fetched)
+	}
+	// ResolveCover reads directly from disk without hitting blobstore again.
+	before := len(fetched)
+	data, handled, err := ts.ResolveCover(context.Background(), music.PrivateCoverScheme+albumUUID)
+	if !handled || err != nil || len(data) == 0 {
+		t.Fatalf("ResolveCover = (len=%d, handled=%v, err=%v)", len(data), handled, err)
+	}
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || format != "jpeg" || cfg.Width != coverMaxDim || cfg.Height != coverMaxDim {
+		t.Errorf("persisted cover = %s %dx%d (err=%v), want jpeg %dx%d", format, cfg.Width, cfg.Height, err, coverMaxDim, coverMaxDim)
+	}
+	if len(fetched) != before {
+		t.Errorf("ResolveCover hit network after disk persistence: %d -> %d", before, len(fetched))
 	}
 }
 

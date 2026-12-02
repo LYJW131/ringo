@@ -207,6 +207,7 @@ type app struct {
 	restored     bool   // playback picked up where it was left
 	savedSession string // the session as last kept
 	sessionDue   bool   // a save of the session is due
+	artAheadSig  string // current + neighbor track cover URLs last prefetched
 
 	// postFn, if set, takes what post would run on the main thread, as in
 	// tests, which have no window.

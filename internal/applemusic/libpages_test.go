@@ -198,7 +198,7 @@ func TestRecentlyPlayedOwnPlaylistHasLibraryCover(t *testing.T) {
 		t.Fatalf("Home has %+v", home.Sections)
 	}
 	it := home.Sections[0].Items[0]
-	want := fileURL(ts.coverPath(coverName(cover)))
+	want := music.PrivateCoverScheme + coverName(cover)
 	if it.ImageURL != want || it.Playlist == nil || it.Playlist.ImageURL != want {
 		t.Errorf("the playlist shows %q, want the library's cover %q", it.ImageURL, want)
 	}

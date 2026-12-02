@@ -1,8 +1,10 @@
 package app
 
 import (
+	"path/filepath"
 	"strings"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/applemusic"
@@ -19,7 +21,10 @@ type signInPage = applemusic.WebSignIn
 // newSource makes the source, which starts nothing until it's first asked.
 func (a *app) newSource() music.Source {
 	music.ImageHeaders = applemusic.ImageHeaders
-	return applemusic.New(applemusic.Options{
+	if dir, err := mygo.App.Path(mygo.PathCache); err == nil && dir != "" {
+		music.CoverCacheDir = filepath.Join(dir, "covers")
+	}
+	src := applemusic.New(applemusic.Options{
 		DataDir:                 userDataDir("apple-music"),
 		WebSignIn:               a.webSignIn,
 		OpenURL:                 a.openURL,
@@ -27,6 +32,8 @@ func (a *app) newSource() music.Source {
 		OnNativeRuntimeProgress: a.onNativeRuntimeProgress,
 		Region:                  systemRegion(),
 	})
+	music.CoverResolver = src.ResolveCover
+	return src
 }
 
 func (a *app) onNativeRuntimeProgress(p applemusic.NativeRuntimeProgress) {

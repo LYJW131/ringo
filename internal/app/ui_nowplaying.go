@@ -249,7 +249,7 @@ func (a *app) nowPlayingView(c *ui.Context) {
 	pl := a.pl
 	tr := pl.Current()
 	w, h := c.Size()
-	art := a.art.get(sized(tr.Album.ImageURL, 600), true)
+	art := a.art.getHigh(sized(tr.Album.ImageURL, 600), true)
 	// The colors stay the last song's while its cover loads, rather than
 	// going gray between the two.
 	shown := art
@@ -636,11 +636,19 @@ func (a *app) stageBar(c *ui.Context, tr *music.Track, art *artwork, accent ui.C
 		a.npRise(a.scrubber(c.Key("stage-scrub"), &a.npScrub, glassBar(5, 8), 16, accent.Mix(white, 0.35)), 2)
 		ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
 			ui.Row(c).Grow(1).Basis(0).MinWidth(0).Gap(12).AlignItems(ui.Center).Children(func() {
-				if bmp := bitmap(art); bmp != nil {
-					cov := a.npMorph(c, ui.Box(c.Key(tr.ID)).Size(44, 44))
-					in := artIn(cov, bmp)
-					cov.Children(func() { artImage(c, bmp, a.npRadius(c, 8, 44), in) })
+				bmp := bitmap(art)
+				r := a.npRadius(c, 8, 44)
+				cov := a.npMorph(c, ui.Box(c.Key(tr.ID)).Size(44, 44).Radius(r).Center().Shrink(0))
+				in := artIn(cov, bmp)
+				if in < 1 {
+					cov.Background(white.Alpha(0.08))
 				}
+				cov.Children(func() {
+					if in < 1 {
+						ui.Icon(c, iconNote).Size(15, 15).TextColor(white.Alpha(0.32)).Opacity(1 - in)
+					}
+					artImage(c, bmp, r, in)
+				})
 				// All but the cover, which flies to the bar's, fade as the
 				// rest of Now Playing does.
 				a.npRise(ui.Row(c).Shrink(1).MinWidth(0).Gap(12).AlignItems(ui.Center), 3).Children(func() {

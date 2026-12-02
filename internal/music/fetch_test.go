@@ -1,9 +1,11 @@
 package music
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync/atomic"
 	"testing"
 )
 
@@ -88,5 +90,69 @@ func TestSizedImageFillsItsPlaceholder(t *testing.T) {
 		if got := SizedImage(c.in, c.px); got != c.want {
 			t.Errorf("SizedImage(%q, %d) = %q, want %q", c.in, c.px, got, c.want)
 		}
+	}
+}
+
+// Fetch retries once on a transient 5xx response so a brief CDN hiccup doesn't
+// leave a cover blank.
+func TestFetchRetriesTransientError(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+	b, err := Fetch(srv.URL + "/c.jpg")
+	if err != nil || string(b) != "ok" {
+		t.Fatalf("Fetch = (%q, %v), want (\"ok\", nil)", b, err)
+	}
+	if got := hits.Load(); got != 2 {
+		t.Errorf("expected 2 requests (initial + 1 retry), got %d", got)
+	}
+}
+
+// When CoverCacheDir is set, a fetched HTTP cover is persisted on disk and
+// served from disk on subsequent fetches without hitting the network again.
+func TestFetchDiskCache(t *testing.T) {
+	was := CoverCacheDir
+	CoverCacheDir = t.TempDir()
+	t.Cleanup(func() { CoverCacheDir = was })
+
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Write([]byte("cached-cover"))
+	}))
+	defer srv.Close()
+
+	u := srv.URL + "/disk.jpg"
+	for range 2 {
+		b, err := Fetch(u)
+		if err != nil || string(b) != "cached-cover" {
+			t.Fatalf("Fetch = (%q, %v)", b, err)
+		}
+	}
+	if got := hits.Load(); got != 1 {
+		t.Errorf("expected 1 network fetch with disk cache, got %d", got)
+	}
+}
+
+// CoverResolver handles private ringo-cover:// URLs before HTTP fetching.
+func TestFetchCoverResolver(t *testing.T) {
+	was := CoverResolver
+	CoverResolver = func(_ context.Context, u string) ([]byte, bool, error) {
+		if u == PrivateCoverScheme+"abc" {
+			return []byte("private"), true, nil
+		}
+		return nil, false, nil
+	}
+	t.Cleanup(func() { CoverResolver = was })
+
+	b, err := Fetch(PrivateCoverScheme + "abc")
+	if err != nil || string(b) != "private" {
+		t.Fatalf("Fetch private = (%q, %v)", b, err)
 	}
 }

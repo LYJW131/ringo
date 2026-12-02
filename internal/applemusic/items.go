@@ -25,7 +25,7 @@ func (s *Source) item(b *body, r *resource) (music.Item, bool) {
 	it := music.Item{
 		ID:       r.ID,
 		Title:    a.Name,
-		ImageURL: art(a.Artwork),
+		ImageURL: s.keptArt(a.Artwork),
 		Colors:   colors(a.Artwork),
 		Explicit: explicit(a),
 		URL:      a.URL,
@@ -61,11 +61,11 @@ func (s *Source) item(b *body, r *resource) (music.Item, bool) {
 		}
 	case "songs", "library-songs":
 		t := s.toTrack(r)
-		it.Kind, it.ID, it.Track, it.Subtitle = music.ItemSong, t.ID, &t, a.ArtistName
+		it.Kind, it.ID, it.Track, it.Subtitle, it.ImageURL = music.ItemSong, t.ID, &t, a.ArtistName, t.Album.ImageURL
 	case "music-videos", "library-music-videos":
 		t := s.toTrack(r)
 		t.Video = true
-		it.Kind, it.ID, it.Track, it.Subtitle = music.ItemVideo, t.ID, &t, a.ArtistName
+		it.Kind, it.ID, it.Track, it.Subtitle, it.ImageURL = music.ItemVideo, t.ID, &t, a.ArtistName, t.Album.ImageURL
 		it.WideURL = a.Artwork.wideURL()
 	case "stations":
 		st := toStation(r)

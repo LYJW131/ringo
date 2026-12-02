@@ -610,10 +610,7 @@ func toArtist(item *resource) music.Artist {
 func (s *Source) toPlaylist(item *resource) music.Playlist {
 	a := item.attrs()
 	library := item.Type == "library-playlists"
-	image := art(a.Artwork)
-	if library {
-		image = s.keptArt(a.Artwork)
-	}
+	image := s.keptArt(a.Artwork)
 	description := a.Description.long()
 	if description == "" {
 		description = a.EditorialNotes.brief()

@@ -49,6 +49,7 @@ const sessionEvery = 30 * time.Second
 // keepSession saves the session a while after playback changed, and every
 // while again as it plays. Paused, nothing is due, and the app sleeps.
 func (a *app) keepSession() {
+	a.prefetchNeighborCovers()
 	if a.sessionDue {
 		return
 	}

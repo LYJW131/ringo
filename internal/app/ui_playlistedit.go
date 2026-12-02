@@ -103,6 +103,9 @@ type cachedPlaylistSource interface {
 // browse shelves without waiting for a focus cycle or hitting Apple's API again.
 func (a *app) onCoversReady() {
 	a.post(func() {
+		if a.art != nil {
+			a.art.clearFailed()
+		}
 		lib := a.library
 		if lib == nil || lib.account == nil {
 			return

@@ -234,3 +234,230 @@ func TestCoverFetchedTheSizeItShows(t *testing.T) {
 		t.Errorf("fetched %q, want %q", asked, want)
 	}
 }
+
+// A cover that failed once backs off briefly and retries once the backoff
+// elapses rather than staying blank until the app restarts, and clearFailed
+// lets it retry immediately.
+func TestArtCacheRetriesFailedCoverAfterBackoff(t *testing.T) {
+	var data bytes.Buffer
+	if err := jpeg.Encode(&data, image.NewRGBA(image.Rect(0, 0, 16, 16)), nil); err != nil {
+		t.Fatal(err)
+	}
+	var fail atomic.Bool
+	fail.Store(true)
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if fail.Load() {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Write(data.Bytes())
+	}))
+	defer srv.Close()
+
+	now := time.Unix(1e9, 0)
+	posts := make(chan func(), 8)
+	c := newArtCache(func(fn func()) { posts <- fn })
+	c.now = func() time.Time { return now }
+
+	u := sized(srv.URL+"/retry.jpg", 120)
+	c.get(u, false)
+	runPost(t, posts)
+	got := c.get(u, false)
+	if got == nil || !got.failed {
+		t.Fatalf("expected failed marker after 404, got %+v", got)
+	}
+	// Still inside 5s backoff: no extra request.
+	now = now.Add(2 * time.Second)
+	if again := c.get(u, false); again == nil || !again.failed {
+		t.Fatalf("expected cached failure during backoff, got %+v", again)
+	}
+	if hits.Load() != 1 {
+		t.Fatalf("expected 1 fetch during backoff, got %d", hits.Load())
+	}
+
+	// Past backoff: recovers once the server succeeds.
+	fail.Store(false)
+	now = now.Add(10 * time.Second)
+	c.get(u, false)
+	runPost(t, posts)
+	recovered := c.get(u, false)
+	if recovered == nil || recovered.failed || recovered.bmp == nil {
+		t.Fatalf("expected recovered bitmap after backoff, got %+v", recovered)
+	}
+	if hits.Load() != 2 {
+		t.Errorf("expected 2 fetches total, got %d", hits.Load())
+	}
+
+	// clearFailed drops cached failure entries immediately.
+	c.add("dead", &artwork{failed: true, failedAt: now, retries: 3, used: now})
+	c.clearFailed()
+	if _, ok := c.art["dead"]; ok {
+		t.Error("clearFailed kept a failed entry")
+	}
+}
+
+// High-priority covers (Now Playing, player bar, notch) jump ahead of normal
+// page covers queued on artScheduler.
+func TestArtSchedulerPrioritizesHighOverNormal(t *testing.T) {
+	s := newArtScheduler(1)
+	hold := s.acquire(false)
+
+	order := make(chan string, 2)
+	normalQueued := make(chan struct{})
+	go func() {
+		close(normalQueued)
+		rel := s.acquire(false)
+		order <- "normal"
+		rel()
+	}()
+	<-normalQueued
+	// Ensure the normal waiter is parked in the queue before queueing high.
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		s.mu.Lock()
+		n := len(s.normal)
+		s.mu.Unlock()
+		if n == 1 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	highQueued := make(chan struct{})
+	go func() {
+		close(highQueued)
+		rel := s.acquire(true)
+		order <- "high"
+		rel()
+	}()
+	<-highQueued
+	for time.Now().Before(deadline) {
+		s.mu.Lock()
+		h := len(s.high)
+		s.mu.Unlock()
+		if h == 1 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	hold()
+	first := <-order
+	second := <-order
+	if first != "high" || second != "normal" {
+		t.Errorf("wake order = [%s, %s], want [high, normal]", first, second)
+	}
+}
+
+// A normal cover that waited in the queue past artStaleAfter without being
+// asked for again (the user scrolled past or switched pages) is dropped
+// without hitting the network or marking itself failed.
+func TestArtCacheDropsStaleQueuedCover(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		var data bytes.Buffer
+		jpeg.Encode(&data, image.NewRGBA(image.Rect(0, 0, 8, 8)), nil)
+		w.Write(data.Bytes())
+	}))
+	defer srv.Close()
+
+	var now atomic.Int64
+	t0 := time.Unix(1e9, 0)
+	now.Store(t0.UnixNano())
+	posts := make(chan func(), 8)
+	c := newArtCache(func(fn func()) { posts <- fn })
+	c.now = func() time.Time { return time.Unix(0, now.Load()) }
+	c.sched = newArtScheduler(1)
+
+	hold := c.sched.acquire(false)
+	u := sized(srv.URL+"/stale.jpg", 96)
+	c.get(u, false)
+	// Wait until the cover goroutine is parked on the scheduler.
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		c.sched.mu.Lock()
+		n := len(c.sched.normal)
+		c.sched.mu.Unlock()
+		if n == 1 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	now.Store(t0.Add(artStaleAfter + time.Second).UnixNano())
+	hold()
+	runPost(t, posts)
+
+	if hits.Load() != 0 {
+		t.Errorf("stale cover still hit network (%d times)", hits.Load())
+	}
+	if _, ok := c.art[u]; ok {
+		t.Error("stale cover was cached as failed instead of dropped cleanly")
+	}
+	if c.busy[u] {
+		t.Error("stale cover stayed busy")
+	}
+}
+
+// A larger size of an already-loaded cover falls back immediately to the
+// loaded bitmap while fetching the large copy, and requesting the backdrop of
+// an already-loaded cover derives the blur from its kept bytes with zero extra
+// network fetches.
+func TestArtCacheReusesLoadedCoverForBackdropAndFallback(t *testing.T) {
+	var data bytes.Buffer
+	if err := jpeg.Encode(&data, image.NewRGBA(image.Rect(0, 0, 64, 64)), nil); err != nil {
+		t.Fatal(err)
+	}
+	var hits atomic.Int32
+	block600 := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.URL.Query().Get("s") == "600" {
+			<-block600
+		}
+		w.Write(data.Bytes())
+	}))
+	defer srv.Close()
+
+	posts := make(chan func(), 8)
+	c := newArtCache(func(fn func()) { posts <- fn })
+	tpl := srv.URL + "/art.jpg?s={size}"
+
+	// Load small 120px first.
+	c.get(sized(tpl, 120), false)
+	runPost(t, posts)
+	small := c.get(sized(tpl, 120), false)
+	if small == nil || small.bmp == nil {
+		t.Fatal("small cover did not load")
+	}
+
+	// Request 600px while it blocks on the server: immediately returns the
+	// loaded 120px artwork as a fallback instead of nil.
+	fb := c.getHigh(sized(tpl, 600), false)
+	if fb != small {
+		t.Fatalf("expected immediate fallback to loaded 120px cover, got %+v", fb)
+	}
+	close(block600)
+	runPost(t, posts)
+	large := c.getHigh(sized(tpl, 600), false)
+	if large == nil || large == small || large.bmp == nil {
+		t.Fatal("600px cover did not replace fallback")
+	}
+
+	// Now request the backdrop for the already-loaded 600px cover: zero extra
+	// HTTP fetches, immediate fallback to large, then backdrop ready.
+	hitsBefore := hits.Load()
+	bdImmediate := c.getHigh(sized(tpl, 600), true)
+	if bdImmediate != large {
+		t.Fatalf("expected immediate reuse of 600px cover while blur computes, got %+v", bdImmediate)
+	}
+	runPost(t, posts)
+	bd := c.getHigh(sized(tpl, 600), true)
+	if bd == nil || bd.backdrop == nil || bd.bmp != large.bmp {
+		t.Fatal("backdrop did not derive from loaded cover")
+	}
+	if hits.Load() != hitsBefore {
+		t.Errorf("backdrop refetched from network (%d -> %d)", hitsBefore, hits.Load())
+	}
+}

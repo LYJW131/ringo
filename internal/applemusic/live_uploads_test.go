@@ -1,6 +1,8 @@
 package applemusic
 
 import (
+	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -97,31 +99,16 @@ func TestLiveUploads(t *testing.T) {
 		t.Fatal("no uploaded album")
 	}
 
-	// Covers: each uploaded album's, kept by amhelper, then read back.
-	for _, p := range uploads {
-		s.keptArt(&artwork{URL: imageOf(t, s, p.Album.ID)})
-	}
+	// Covers: each uploaded album's, resolved and kept in-process.
 	shown := 0
-	deadline := time.Now().Add(5 * time.Minute)
 	for _, p := range uploads {
-		var u string
-		for u == "" && time.Now().Before(deadline) {
-			if u = s.keptArt(&artwork{URL: imageOf(t, s, p.Album.ID)}); u == "" {
-				time.Sleep(2 * time.Second)
-			}
-		}
-		path, ok := music.PathOf(u)
-		if !ok {
-			t.Errorf("a cover wasn't kept in 5 minutes")
+		u := s.keptArt(&artwork{URL: imageOf(t, s, p.Album.ID)})
+		data, handled, err := s.ResolveCover(context.Background(), u)
+		if !handled || err != nil {
+			t.Errorf("a cover wasn't kept: %v", err)
 			continue
 		}
-		f, err := os.Open(path)
-		if err != nil {
-			t.Error(err)
-			continue
-		}
-		cfg, format, err := image.DecodeConfig(f)
-		f.Close()
+		cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 		if err != nil {
 			t.Errorf("a kept cover: %v", err)
 			continue

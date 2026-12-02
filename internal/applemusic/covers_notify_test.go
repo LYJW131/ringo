@@ -1,29 +1,35 @@
 package applemusic
 
 import (
+	"bytes"
+	"context"
+	"image"
+	"image/png"
+	"io"
 	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/AMDL-Web/amcore-go/amhelper"
+	"ringo/internal/music"
 )
 
-type fakeCoverHelper struct {
-	base string
-}
-
-func (f *fakeCoverHelper) Base() string                 { return f.base }
-func (f *fakeCoverHelper) Close() error                 { return nil }
-func (f *fakeCoverHelper) SetWrapper(_, _ string) error { return nil }
-
-func TestKeepCoversNotifiesUIAndUpdatesCachedPlaylists(t *testing.T) {
+// Private playlist covers return a stable ringo-cover://<uuid> reference
+// immediately, download in-process without starting amhelper, and notify the
+// UI once ready.
+func TestKeepCoversNotifiesUIAndResolvesInProcess(t *testing.T) {
 	var apiHits atomic.Int32
-	var coverDone atomic.Int32
+	var coverHits atomic.Int32
 	notified := make(chan struct{}, 4)
 
-	coverURL := "https://is1-ssl.blobstore.apple.com/11111111-2222-3333-4444-555555555555/image"
+	var pngBuf bytes.Buffer
+	if err := png.Encode(&pngBuf, image.NewRGBA(image.Rect(0, 0, 100, 100))); err != nil {
+		t.Fatal(err)
+	}
+
+	const coverID = "11111111-2222-3333-4444-555555555555"
+	coverURL := "https://is1-ssl.blobstore.apple.com/" + coverID + "/image"
 	ts := newTestSource(t, func(r *http.Request) *http.Response {
 		switch {
 		case r.URL.Path == "/v1/me/library/playlists":
@@ -39,9 +45,13 @@ func TestKeepCoversNotifiesUIAndUpdatesCachedPlaylists(t *testing.T) {
 					},
 				}},
 			})
-		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/cover/11111111-2222-3333-4444-555555555555"):
-			coverDone.Add(1)
-			return answer(200, map[string]any{"ok": true})
+		case strings.Contains(r.URL.Host, "blobstore.apple.com"):
+			coverHits.Add(1)
+			return &http.Response{
+				StatusCode: 200,
+				Header:     http.Header{"Content-Type": {"image/png"}},
+				Body:       io.NopCloser(bytes.NewReader(pngBuf.Bytes())),
+			}
 		default:
 			return answer(404, "")
 		}
@@ -54,35 +64,34 @@ func TestKeepCoversNotifiesUIAndUpdatesCachedPlaylists(t *testing.T) {
 		default:
 		}
 	}
-	ts.startHelper = func(amhelper.Config) (helperServer, error) {
-		return &fakeCoverHelper{base: "http://127.0.0.1:1/sec"}, nil
-	}
 
-	// First call returns empty ImageURL while queueing the background cover fetch.
+	want := music.PrivateCoverScheme + coverID
 	lists, err := ts.Playlists()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(lists) != 1 || lists[0].ImageURL != "" {
-		t.Fatalf("first Playlists() = %+v, want 1 playlist with empty ImageURL", lists)
+	if len(lists) != 1 || lists[0].ImageURL != want {
+		t.Fatalf("first Playlists() = %+v, want 1 playlist with %q", lists, want)
 	}
 
-	// Wait for keepCovers to finish and notify the UI.
 	select {
 	case <-notified:
 	case <-time.After(3 * time.Second):
-		t.Fatalf("timed out waiting for OnCoversReady (coverDone=%d)", coverDone.Load())
+		t.Fatalf("timed out waiting for OnCoversReady (coverHits=%d)", coverHits.Load())
 	}
 
-	// CachedPlaylists returns the local file:// cover URL with ZERO extra Apple API calls.
+	data, handled, err := ts.ResolveCover(context.Background(), want)
+	if !handled || err != nil || len(data) == 0 {
+		t.Fatalf("ResolveCover(%q) = (len=%d, handled=%v, err=%v)", want, len(data), handled, err)
+	}
+	if hits := coverHits.Load(); hits != 1 {
+		t.Errorf("blobstore fetched %d times, want 1", hits)
+	}
+
 	hitsBefore := apiHits.Load()
 	cached, ok := ts.CachedPlaylists()
-	if !ok || len(cached) != 1 {
-		t.Fatalf("CachedPlaylists() = (%+v, %v), want 1 playlist", cached, ok)
-	}
-	want := fileURL(ts.coverPath("11111111-2222-3333-4444-555555555555"))
-	if cached[0].ImageURL != want {
-		t.Fatalf("CachedPlaylists()[0].ImageURL = %q, want %q", cached[0].ImageURL, want)
+	if !ok || len(cached) != 1 || cached[0].ImageURL != want {
+		t.Fatalf("CachedPlaylists() = (%+v, %v), want %q", cached, ok, want)
 	}
 	if apiHits.Load() != hitsBefore {
 		t.Fatalf("CachedPlaylists hit Apple API (%d -> %d)", hitsBefore, apiHits.Load())

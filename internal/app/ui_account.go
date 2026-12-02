@@ -89,6 +89,9 @@ func (a *app) loadAccount() {
 
 // afterAccount loads anew what's personal to who listens to a source.
 func (a *app) afterAccount() {
+	if a.art != nil {
+		a.art.clearFailed()
+	}
 	lib := a.library
 	lib.accountAsked = true
 	lib.forget()

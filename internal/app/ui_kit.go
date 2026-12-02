@@ -170,9 +170,24 @@ func pillWidth(c *ui.Context, label string, icon bool) float32 {
 // cover shows an artwork, or a placeholder of the same size while it loads.
 // It is a small one, in a row or a bar, which doesn't move.
 func (a *app) cover(c *ui.Context, url string, px int, size, radius float32) ui.Element {
+	return a.coverAt(c, url, px, size, radius, false)
+}
+
+// coverHigh is cover on the priority lane (player bar).
+func (a *app) coverHigh(c *ui.Context, url string, px int, size, radius float32) ui.Element {
+	return a.coverAt(c, url, px, size, radius, true)
+}
+
+func (a *app) coverAt(c *ui.Context, url string, px int, size, radius float32, high bool) ui.Element {
 	p := a.pal
 	box := ui.Box(c).Size(size, size).Radius(radius).Center()
-	bmp := bitmap(a.art.get(sized(url, px), false))
+	var art *artwork
+	if high {
+		art = a.art.getHigh(sized(url, px), false)
+	} else {
+		art = a.art.get(sized(url, px), false)
+	}
+	bmp := bitmap(art)
 	in := artIn(box, bmp)
 	if in < 1 {
 		box.Background(p.hover)
