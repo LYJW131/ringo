@@ -22,7 +22,7 @@ const (
 	// PinnedNativeLiteTag is the verified AMDL-Web/native-lite release tag
 	// (CLI protocol v2) that Ringo downloads on demand for built-in Apple ID
 	// lossless playback.
-	PinnedNativeLiteTag = "runtime-fcae52cfc1dd"
+	PinnedNativeLiteTag = "runtime-3320bd6aa8a7"
 
 	nativeRuntimeDirName      = "native-runtime"
 	nativeRuntimeReady        = ".ready"
@@ -70,24 +70,24 @@ func defaultNativeRuntimePin(goos, goarch string) (NativeRuntimePin, bool) {
 			Tag:    PinnedNativeLiteTag,
 			Asset:  "native-runtime-darwin-arm64.zip",
 			URL:    base + "native-runtime-darwin-arm64.zip",
-			SHA256: "3e6083bf25e570780bc39b86053763b2a09f40cbfd25382c40355fa6ec50dc05",
-			Size:   32876622,
+			SHA256: "8c23954e18d728aca0d49c338ff24578956e3b4ca5ff572f1b8dbeab06b2662c",
+			Size:   32877639,
 		}, true
 	case "linux-amd64":
 		return NativeRuntimePin{
 			Tag:    PinnedNativeLiteTag,
 			Asset:  "native-runtime-linux-amd64.zip",
 			URL:    base + "native-runtime-linux-amd64.zip",
-			SHA256: "9ca19f534fa0bef0fd2a6edecb3a3d94647d628b950d0e44d1f7b0448865a93c",
-			Size:   30388850,
+			SHA256: "7ab83742483460ff30e50692b47ad6bc66892ab118a7c70cc1edaf87b4ca4432",
+			Size:   30388846,
 		}, true
 	case "windows-amd64":
 		return NativeRuntimePin{
 			Tag:    PinnedNativeLiteTag,
 			Asset:  "native-runtime-windows-amd64.zip",
 			URL:    base + "native-runtime-windows-amd64.zip",
-			SHA256: "47d26aaed62973c6c6b5fa76b0cd510822405c385744fe88a3e7a7d6ce3449c7",
-			Size:   32174544,
+			SHA256: "0efe63e639eb9d6fa7308ca3c8dd989df03bd761d9f59926bd1b3493969d3ce8",
+			Size:   32174540,
 		}, true
 	default:
 		return NativeRuntimePin{}, false
