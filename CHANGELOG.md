@@ -2,6 +2,14 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.3.6]
+
+### Fixed
+
+- Unified private and uploaded Apple Music blobstore covers under stable `ringo-cover://<uuid>` references (fixing leaked raw presigned links on library songs and music videos), with in-process decoding/downscaling (JPEG, PNG, GIF, and static/animated WebP) isolated from `amhelper` and `wrapperhost`.
+- Upgraded the artwork cache with priority scheduling for Now Playing, the player bar, and the notch, off-screen stale queue dropping, exponential backoff retries (instead of permanent failure lockouts), same-cover backdrop reuse and cross-size fallback, neighbor track cover prefetching, and a persistent on-disk CDN cover cache.
+- Kept a stable 44×44 cover placeholder in Now Playing's Stage bar while artwork loads.
+
 ## [0.3.5]
 
 ### Changed
