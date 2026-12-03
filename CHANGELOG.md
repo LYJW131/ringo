@@ -2,6 +2,12 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.3.7]
+
+### Fixed
+
+- Automatically tuck the macOS notch live activity wings back into the camera housing after 15 seconds of pause (and on restored paused sessions), while preserving hover-to-expand and immediately re-expanding when playback resumes.
+
 ## [0.3.6]
 
 ### Fixed
