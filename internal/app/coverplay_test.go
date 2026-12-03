@@ -77,18 +77,24 @@ func TestCoverLoadsAheadOfItsPlayButton(t *testing.T) {
 // clicked last plays, whichever comes first.
 func TestLastCoverClickedPlays(t *testing.T) {
 	a := newTestApp()
-	asked, let := heldAlbums(a)
+	asked := make(chan string, 2)
+	let := map[string]chan struct{}{"x": make(chan struct{}), "y": make(chan struct{})}
+	fake(a).album = func(id string) (*music.AlbumPage, error) {
+		asked <- id
+		<-let[id]
+		return &music.AlbumPage{Album: music.Album{ID: id, Name: id}, Tracks: []music.Track{song(id+".1", id+" one"), song(id+".2", id+" two")}}, nil
+	}
 	ch := posts(a)
 	a.playAlbum("x")
 	wait(t, asked, "the first album")
 	a.playAlbum("y")
 	wait(t, asked, "the second album")
-	let <- struct{}{}
+	close(let["x"])
 	runPost(t, ch)
 	if a.pl.Current() != nil {
 		t.Fatalf("played %s, clicked before the other", a.pl.Current().ID)
 	}
-	let <- struct{}{}
+	close(let["y"])
 	runPost(t, ch)
 	if tr := a.pl.Current(); tr == nil || tr.ID != "y.1" {
 		t.Fatalf("played %+v", tr)
