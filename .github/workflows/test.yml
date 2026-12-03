@@ -17,49 +17,121 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.detect.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Detect code changes
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          base=""
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            base="$PR_BASE"
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            base="$PUSH_BEFORE"
+          fi
+
+          if [ -z "$base" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            if ! git fetch --no-tags --depth=1 origin "$base" 2>/dev/null; then
+              echo "code=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+
+          if ! files=$(git diff --name-only "$base" HEAD 2>/dev/null) || [ -z "$files" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          code=false
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            case "$f" in
+              README.md|README.en.md|CHANGELOG.md|AGENTS.md|docs/*|brand/*|.claude/*|.agents/*)
+                ;;
+              *)
+                code=true
+                break
+                ;;
+            esac
+          done <<< "$files"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: Linux, os: ubuntu-latest }
-          - { name: macOS, os: macos-latest }
+          - { name: "Linux (1/2)", os: ubuntu-latest, platform: Linux, shard: 1, primary: true }
+          - { name: "Linux (2/2)", os: ubuntu-latest, platform: Linux, shard: 2, primary: false }
+          - { name: "macOS (1/2)", os: macos-latest, platform: macOS, shard: 1, primary: true }
+          - { name: "macOS (2/2)", os: macos-latest, platform: macOS, shard: 2, primary: false }
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: ./.github/actions/go
         with:
-          go-version-file: go.mod
-          cache: false
-      # Per job, like the Release workflow's, falling back to the job's last
-      # cache when go.mod or go.sum changes.
-      - name: Find Go's caches
-        id: go-env
-        run: |
-          echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
-          echo "mod=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v6
-        with:
-          path: |
-            ${{ steps.go-env.outputs.build }}
-            ${{ steps.go-env.outputs.mod }}
-          key: test-go-${{ matrix.name }}-${{ hashFiles('go.mod', 'go.sum') }}
-          restore-keys: test-go-${{ matrix.name }}-
+          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.primary }}
+      # Keep GOMODCACHE complete (including go.mod tool dependencies such as
+      # mygo) on main so release builds hit warm caches without downloading.
+      - name: Warm module cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.primary
+        run: go mod download
       # gofmt prints the files it would change, and nothing when there are none.
       - name: Format
-        if: matrix.name == 'Linux'
+        if: matrix.platform == 'Linux' && matrix.primary
         run: test -z "$(gofmt -l internal icon main.go | tee /dev/stderr)"
       - name: Vet
+        if: matrix.primary
         run: go vet ./...
       - name: Build
+        if: matrix.primary
         run: go build -o /dev/null .
       # The apps of every platform compile from any one machine, without cgo.
+      # Running the cross-builds concurrently utilizes all runner cores and
+      # warms GOCACHE for release builds on main.
       - name: Build for the other platforms
-        if: matrix.name == 'Linux'
+        if: matrix.platform == 'Linux' && matrix.primary
         run: |
+          set -euo pipefail
+          pids=()
           for platform in darwin/arm64 darwin/amd64 windows/amd64 windows/arm64 linux/arm64; do
-            GOOS=${platform%/*} GOARCH=${platform#*/} go build -o /dev/null .
+            (GOOS=${platform%/*} GOARCH=${platform#*/} go build -o /dev/null .) &
+            pids+=("$!")
           done
-      - name: Test
-        run: go test ./...
+          failed=0
+          for pid in "${pids[@]}"; do
+            if ! wait "$pid"; then
+              failed=1
+            fi
+          done
+          exit "$failed"
+      - name: Test packages
+        if: matrix.primary
+        run: |
+          set -euo pipefail
+          pkgs=$(go list ./... | grep -v '/internal/app$')
+          if [ -n "$pkgs" ]; then
+            # shellcheck disable=SC2086
+            go test $pkgs
+          fi
+      - name: Test internal/app
+        run: bash .github/scripts/test-app.sh ${{ matrix.shard }} 2
