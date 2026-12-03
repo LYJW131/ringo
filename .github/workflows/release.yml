@@ -65,53 +65,60 @@ jobs:
     needs: draft-release
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    # Bash on every runner: it is the one shell the steps are written for,
-    # and not what a Windows runner runs them in by itself.
     defaults:
       run:
         shell: bash
     strategy:
       fail-fast: false
+      # One target per runner so delta generation and packaging run in parallel
+      # across all six architectures instead of serially per OS. Windows builds
+      # run on Ubuntu with isolated/fallback NSIS installation to avoid slow
+      # Windows runner setup and share main's warm Linux Go caches.
       matrix:
         include:
-          - { name: macOS, os: macos-latest, platform: "darwin/arm64,darwin/amd64" }
-          # The Windows installers are made by NSIS, which a Windows runner
-          # has. An Ubuntu runner has to install it, and as 0.2.1 was
-          # released none could reach its package mirrors to: the job failed
-          # four times over, and the installers were built this way instead.
-          - { name: Windows, os: windows-latest, platform: "windows/amd64,windows/arm64" }
-          - { name: Linux, os: ubuntu-latest, platform: "linux/amd64,linux/arm64" }
+          - { name: macOS arm64, slug: darwin-arm64, os: macos-latest, platform: darwin/arm64, nsis: false, install_sh: false, install_ps1: false }
+          - { name: macOS amd64, slug: darwin-amd64, os: macos-latest, platform: darwin/amd64, nsis: false, install_sh: false, install_ps1: false }
+          - { name: Windows amd64, slug: windows-amd64, os: ubuntu-latest, platform: windows/amd64, nsis: true, install_sh: false, install_ps1: true }
+          - { name: Windows arm64, slug: windows-arm64, os: ubuntu-latest, platform: windows/arm64, nsis: true, install_sh: false, install_ps1: false }
+          - { name: Linux amd64, slug: linux-amd64, os: ubuntu-latest, platform: linux/amd64, nsis: false, install_sh: true, install_ps1: false }
+          - { name: Linux arm64, slug: linux-arm64, os: ubuntu-latest, platform: linux/arm64, nsis: false, install_sh: false, install_ps1: false }
     steps:
       - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ needs.draft-release.outputs.tag }}
+      # Overlap NSIS installation with Bun/Go setup and cache restore so it
+      # adds no wall-clock time to Windows release jobs.
+      - name: Start NSIS install
+        if: matrix.nsis
+        run: |
+          (set +e; bash .github/scripts/install-nsis.sh; echo $? > "$RUNNER_TEMP/nsis.rc") > "$RUNNER_TEMP/nsis.log" 2>&1 &
       # mygo build evaluates mygo.config.ts with Bun.
       - uses: oven-sh/setup-bun@v2
-      - uses: actions/setup-go@v7
+      # Restore warm Go module and build caches populated on main without
+      # saving per-tag orphan caches (sibling tag refs cannot share caches).
+      - uses: ./.github/actions/go
         with:
-          go-version-file: go.mod
-          cache: false
-      # setup-go's own cache is keyed on the runner and go.sum alone, so
-      # jobs on one kind of runner race for one key and only one of them
-      # keeps its build cache, and any change to go.sum, like bumping mygo,
-      # starts every job cold. This one is per job, and falls back to the
-      # job's last cache when go.mod or go.sum changes.
-      - name: Find Go's caches
-        id: go-env
+          save: 'false'
+      - name: Wait for NSIS
+        if: matrix.nsis
         run: |
-          echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
-          echo "mod=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v6
-        with:
-          path: |
-            ${{ steps.go-env.outputs.build }}
-            ${{ steps.go-env.outputs.mod }}
-          key: go-${{ matrix.name }}-${{ hashFiles('go.mod', 'go.sum') }}
-          restore-keys: go-${{ matrix.name }}-
+          for _ in $(seq 360); do
+            [ -f "$RUNNER_TEMP/nsis.rc" ] && break
+            sleep 1
+          done
+          if [ "$(cat "$RUNNER_TEMP/nsis.rc" 2>/dev/null || echo 1)" != "0" ]; then
+            echo "::error::NSIS installation failed or timed out"
+            tail -60 "$RUNNER_TEMP/nsis.log" || true
+            exit 1
+          fi
+          makensis -VERSION
       - name: Build
         env:
           GH_TOKEN: ${{ github.token }}
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          INCLUDE_INSTALL_SH: ${{ matrix.install_sh }}
+          INCLUDE_INSTALL_PS1: ${{ matrix.install_ps1 }}
+          EXPECT_NSIS: ${{ matrix.nsis }}
         # Built with updates in mygo.config.ts, mygo build signs each platform's
         # update archive, computes delta patches from earlier releases and
         # writes update-<os>-<arch>.json manifests plus install.sh/install.ps1.
@@ -127,7 +134,14 @@ jobs:
           rm -rf dist
           mkdir -p dist
           while IFS= read -r -d '' f; do
-            cp -f "$f" "dist/$(basename "$f")"
+            base=$(basename "$f")
+            if [ "$base" = "install.sh" ] && [ "$INCLUDE_INSTALL_SH" != "true" ]; then
+              continue
+            fi
+            if [ "$base" = "install.ps1" ] && [ "$INCLUDE_INSTALL_PS1" != "true" ]; then
+              continue
+            fi
+            cp -f "$f" "dist/$base"
           done < <(find build -maxdepth 2 -type f \( \
             -name '*.dmg' -o \
             -name '*-setup-*.exe' -o \
@@ -139,9 +153,13 @@ jobs:
             -name 'install.ps1' -o \
             -name 'update-*.json' \
           \) -print0)
+          if [ "$EXPECT_NSIS" = "true" ] && [ -z "$(find dist -maxdepth 1 -name '*-setup-*.exe' -print -quit)" ]; then
+            echo "::error::missing Windows NSIS installer in dist/"
+            exit 1
+          fi
       - uses: actions/upload-artifact@v7
         with:
-          name: release-${{ matrix.name }}
+          name: release-${{ matrix.slug }}
           path: dist/
           retention-days: 1
 
@@ -167,6 +185,12 @@ jobs:
           for target in darwin-arm64 darwin-amd64 windows-amd64 windows-arm64 linux-amd64 linux-arm64; do
             if [ ! -f "update-${target}.json" ]; then
               echo "::error::missing update-${target}.json"
+              exit 1
+            fi
+          done
+          for script in install.sh install.ps1; do
+            if [ ! -f "$script" ]; then
+              echo "::error::missing $script"
               exit 1
             fi
           done
