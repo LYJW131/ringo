@@ -113,6 +113,160 @@ func TestFirstUseFrames(t *testing.T) {
 	}
 }
 
+// Activity wings show beside the notch while music plays and tuck back in
+// after notchPauseGrace paused: they used to stay out forever once a track
+// had been cued, covering menu bar icons beside the housing.
+func TestNotchActivityTucksAfterPause(t *testing.T) {
+	now := time.Date(2026, 12, 3, 14, 0, 0, 0, time.UTC)
+	defer func(f func() time.Time) { notchNow = f }(notchNow)
+	notchNow = func() time.Time { return now }
+	defer func(f func() mygo.Point) { cursorPoint = f }(cursorPoint)
+	cursorPoint = func() mygo.Point { return mygo.Point{X: 0, Y: 500} }
+
+	a := newTestApp()
+	a.settings.Notch, a.settings.NotchActivity = true, true
+	n := &notch{a: a, real: true, w0: 185, h0: 32, winW: notchOpenW + 60, winH: 240}
+	a.notch = n
+	a.pl.Cue([]music.Track{{ID: "7", Name: "宝船", Duration: 200000}})
+
+	// A restored paused session does not claim space beside the notch.
+	if w, _ := n.target(); w != n.w0 || n.activity {
+		t.Fatalf("paused before playing: w=%v activity=%v", w, n.activity)
+	}
+
+	out := audio.NewPlayer(&silence{})
+	out.SetVolume(0)
+	a.pl.Attach(out)
+	defer out.Close()
+
+	wingsW := n.w0 + 2*max(0, n.h0-12) + 20
+	if w, _ := n.target(); w != wingsW || !n.activity {
+		t.Fatalf("while playing: w=%v want %v, activity=%v", w, wingsW, n.activity)
+	}
+
+	// Pausing keeps the wings during the grace period, and resuming resets it.
+	a.pl.TogglePlay()
+	if w, _ := n.target(); w != wingsW {
+		t.Fatalf("just paused: w=%v want %v", w, wingsW)
+	}
+	now = now.Add(notchPauseGrace - time.Second)
+	if w, _ := n.target(); w != wingsW {
+		t.Fatalf("within grace period: w=%v want %v", w, wingsW)
+	}
+
+	a.pl.TogglePlay() // resume
+	if w, _ := n.target(); w != wingsW || !n.pausedAt.IsZero() {
+		t.Fatalf("resumed: w=%v pausedAt=%v", w, n.pausedAt)
+	}
+	a.pl.TogglePlay() // pause again
+	n.target()
+	now = now.Add(notchPauseGrace - 5*time.Second)
+	if w, _ := n.target(); w != wingsW {
+		t.Fatalf("within reset grace period: w=%v want %v", w, wingsW)
+	}
+
+	// Past the grace period, the wings tuck back into the housing.
+	now = now.Add(5 * time.Second)
+	if w, _ := n.target(); w != n.w0 || n.activity {
+		t.Fatalf("past grace period: w=%v want %v, activity=%v", w, n.w0, n.activity)
+	}
+
+	// Resting the pointer over the housing still opens the mini player.
+	cursorPoint = func() mygo.Point {
+		return mygo.Point{X: int(n.screenX + n.winW/2), Y: int(n.screenY + n.h0/2)}
+	}
+	n.poll()
+	n.enteredAt = n.lastInside.Add(-time.Second)
+	n.poll()
+	if !n.open {
+		t.Fatal("hovering the tucked housing did not open the player")
+	}
+	if w, _ := n.target(); w != notchOpenW {
+		t.Fatalf("opened while paused: w=%v want %v", w, notchOpenW)
+	}
+
+	// Resuming from there brings the wings back once the pointer leaves.
+	a.pl.TogglePlay()
+	n.syncActivity()
+	cursorPoint = func() mygo.Point { return mygo.Point{X: 0, Y: 500} }
+	n.lastInside = time.Now().Add(-time.Second)
+	n.poll()
+	if n.open {
+		t.Fatal("did not close after pointer left")
+	}
+	if w, _ := n.target(); w != wingsW || !n.activity {
+		t.Fatalf("after resuming: w=%v want %v, activity=%v", w, wingsW, n.activity)
+	}
+
+	// Pausing and expiring while hovered keeps the player open until the
+	// pointer leaves, then tucks straight back into the housing.
+	n.open = true
+	a.pl.TogglePlay()
+	n.syncActivity()
+	now = now.Add(notchPauseGrace)
+	if w, _ := n.target(); w != notchOpenW || n.activity {
+		t.Fatalf("expired while open: w=%v want %v, activity=%v", w, notchOpenW, n.activity)
+	}
+	n.open = false
+	if w, _ := n.target(); w != n.w0 {
+		t.Fatalf("closed after expiring: w=%v want %v", w, n.w0)
+	}
+}
+
+// With MM_FRAMES set, saves the notch's activity wings playing, tucking in
+// after pause, opening on hover while tucked, and returning on resume.
+func TestNotchActivityFrames(t *testing.T) {
+	dir := os.Getenv("MM_FRAMES")
+	if dir == "" {
+		t.Skip()
+	}
+	now := time.Date(2026, 12, 3, 14, 0, 0, 0, time.UTC)
+	defer func(f func() time.Time) { notchNow = f }(notchNow)
+	notchNow = func() time.Time { return now }
+
+	a := newTestApp()
+	a.settings.Notch, a.settings.NotchActivity = true, true
+	n := &notch{a: a, real: true, w0: 185, h0: 32, winW: notchOpenW + 60, winH: 240}
+	a.notch = n
+	a.pl.Cue([]music.Track{coveredSong(a)})
+	out := audio.NewPlayer(&silence{})
+	out.SetVolume(0)
+	a.pl.Attach(out)
+	defer out.Close()
+
+	main := ui.NewTester(a.view, 1200, 800)
+	main.Frame()
+	tt := ui.NewTester(n.view, int(n.winW), int(n.winH))
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	saveFrame(t, dir, "notch-activity-playing.png", tt.Image())
+
+	a.pl.TogglePlay()
+	tt.Frame()
+	now = now.Add(notchPauseGrace)
+	tt.Frame()
+	tt.Advance(160 * time.Millisecond)
+	tt.Frame()
+	saveFrame(t, dir, "notch-activity-tucking-160.png", tt.Image())
+	tt.Advance(time.Second)
+	tt.Frame()
+	saveFrame(t, dir, "notch-activity-paused-tucked.png", tt.Image())
+
+	n.open = true
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	saveFrame(t, dir, "notch-activity-paused-hover.png", tt.Image())
+
+	a.pl.TogglePlay()
+	n.open = false
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	saveFrame(t, dir, "notch-activity-resumed.png", tt.Image())
+}
+
 // macOnly skips a test of the greeting, which only macOS shows: the notch
 // is a Mac's.
 func macOnly(t *testing.T) {

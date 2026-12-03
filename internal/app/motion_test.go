@@ -244,6 +244,7 @@ func TestMotionOnlyLarge(t *testing.T) {
 	tr := coveredSong(a)
 	tr.Album.VideoURL = "https://example.test/hls/polar.m3u8"
 	a.pl.Cue([]music.Track{tr})
+	a.pl.Hold(0)
 	// A display with a notch, which shows the song that plays beside it.
 	a.settings.Notch, a.settings.NotchActivity = true, true
 	n := &notch{a: a, real: true, w0: 185, h0: 32, winW: notchOpenW + 60, winH: 240}

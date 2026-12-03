@@ -28,6 +28,9 @@ type notch struct {
 
 	open       bool // the pointer is over it: it shows the player
 	hello      bool // it shows itself, turned off, with a way to keep it
+	activity   bool // the cover and levels beside the housing are shown
+	pausedAt   time.Time
+	pauseTimer *time.Timer
 	enteredAt  time.Time
 	lastInside time.Time
 	passing    bool   // clicks pass through to what is under the window
@@ -41,9 +44,10 @@ type notch struct {
 }
 
 const (
-	notchOpenW  = 468
-	notchIdleW  = 330
-	notchHelloW = 340
+	notchOpenW      = 468
+	notchIdleW      = 330
+	notchHelloW     = 340
+	notchPauseGrace = 15 * time.Second
 )
 
 func newNotch(a *app) *notch {
@@ -147,7 +151,9 @@ func (n *notch) setEnabled(on bool) {
 		n.poll()
 		return
 	}
-	n.open, n.hello = false, false
+	n.open, n.hello, n.activity = false, false, false
+	n.pausedAt = time.Time{}
+	n.stopPauseTimer()
 	n.win.Hide()
 	n.watch()
 }
@@ -217,8 +223,78 @@ func (n *notch) keep() {
 	n.setEnabled(true)
 }
 
+// syncActivity keeps the activity wings shown while music plays, and for
+// notchPauseGrace after it pauses, then tucks them back in so they stop
+// covering menu bar icons.
+func (n *notch) syncActivity() {
+	s := n.a.settings
+	tr := n.a.pl.Current()
+	if tr == nil || !s.Notch || !s.NotchActivity {
+		n.activity = false
+		n.pausedAt = time.Time{}
+		n.stopPauseTimer()
+		return
+	}
+	if n.a.pl.Playing() {
+		n.activity = true
+		n.pausedAt = time.Time{}
+		n.stopPauseTimer()
+		return
+	}
+	if !n.activity {
+		n.pausedAt = time.Time{}
+		n.stopPauseTimer()
+		return
+	}
+	now := notchNow()
+	if n.pausedAt.IsZero() {
+		n.pausedAt = now
+		n.startPauseTimer(notchPauseGrace)
+		return
+	}
+	if rem := notchPauseGrace - now.Sub(n.pausedAt); rem > 0 {
+		if n.pauseTimer == nil {
+			n.startPauseTimer(rem)
+		}
+		return
+	}
+	n.activity = false
+	n.pausedAt = time.Time{}
+	n.stopPauseTimer()
+}
+
+func (n *notch) startPauseTimer(d time.Duration) {
+	n.stopPauseTimer()
+	if n.win == nil {
+		return // as in tests
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(d, func() {
+		mygo.RunOnMain(func() {
+			if n.pauseTimer != timer {
+				return
+			}
+			n.pauseTimer = nil
+			n.syncActivity()
+			if n.win != nil {
+				n.win.Invalidate()
+				n.poll()
+			}
+		})
+	})
+	n.pauseTimer = timer
+}
+
+func (n *notch) stopPauseTimer() {
+	if n.pauseTimer != nil {
+		n.pauseTimer.Stop()
+		n.pauseTimer = nil
+	}
+}
+
 // target returns the size the shape goes to.
 func (n *notch) target() (w, h float32) {
+	n.syncActivity()
 	tr := n.a.pl.Current()
 	s := n.a.settings
 	switch {
@@ -232,7 +308,7 @@ func (n *notch) target() (w, h float32) {
 		// Over a menu bar without a notch, it would hide the menus and
 		// icons there: nothing shows until the pointer asks for it.
 		return 0, 0
-	case tr != nil && s.NotchActivity && s.Notch:
+	case tr != nil && n.activity:
 		// Wings just wide enough for the cover and the levels, so they
 		// hide no more of the menu bar than they must.
 		return n.w0 + 2*max(0, n.h0-12) + 20, n.h0
@@ -243,6 +319,9 @@ func (n *notch) target() (w, h float32) {
 
 // cursorPoint is where the pointer is on the screen.
 var cursorPoint = func() mygo.Point { return mygo.Screen.CursorScreenPoint() }
+
+// notchNow returns the current time for the pause timer; tests swap it.
+var notchNow = time.Now
 
 // poll follows the pointer, which the window cannot always see: it lets
 // clicks through where it draws nothing, and opens while over it.
@@ -356,6 +435,7 @@ func (n *notch) view(c *ui.Context) {
 	}
 	open := stage.AnimateTo("open", opened, spring)
 	hello := stage.AnimateTo("hello", b2f(n.hello), spring)
+	activity := stage.AnimateTo("activity", b2f(n.activity || n.hello), spring)
 	foot := 10 + 18*open
 	flare := 6 + 8*open
 	cx := n.winW / 2
@@ -377,9 +457,7 @@ func (n *notch) view(c *ui.Context) {
 				n.idle(c, open, (w-notchIdleW)/2)
 				return
 			}
-			if a.settings.NotchActivity || !a.settings.Notch {
-				n.compact(c, tr, 1-open)
-			}
+			n.compact(c, tr, activity*(1-open))
 			n.helloRow(c, hello*(1-open), (w-notchHelloW)/2)
 			if open > 0.02 {
 				n.expanded(c, tr, open, (w-notchOpenW)/2)
@@ -533,6 +611,9 @@ func (a *app) syncWindows() {
 	sig := playerSig{id, pl.Playing(), pl.Loading(), pl.Shuffle(), pl.Repeat(), a.volume, a.nowPlaying, pl.Err()}
 	if sig != a.sig {
 		a.sig = sig
+		if a.notch != nil {
+			a.notch.syncActivity()
+		}
 		a.redraw()
 		if sig.playing && !sig.loading && a.notch != nil {
 			a.notch.greet()
