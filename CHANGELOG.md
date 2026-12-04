@@ -2,6 +2,18 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.3.8]
+
+### Changed
+
+- Upgraded `amcore-go` to `v0.2.0` and `amcore-go/wrapperhost` to `v0.3.0`, enabling the verified AES-128-CBC fast path, zero-allocation MP4 streaming, compact `/key` negotiation, and per-instance key-epoch tracking.
+- Updated the on-demand `AMDL-Web/native-lite` runtime pin to `runtime-02fec7928808` across macOS (arm64), Windows (x64), and Linux (x64).
+- Upgraded `github.com/egoist/mygo` to `v0.11.1`.
+
+### Fixed
+
+- Enforced TLS certificate verification with TLS 1.3 fallback and fixed m3u8/FairPlay resource leaks in the updated built-in `native-lite` runtime.
+
 ## [0.3.7]
 
 ### Fixed
