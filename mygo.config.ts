@@ -4,7 +4,7 @@ export default () => ({
   name: "Ringo",
   identifier: "io.github.lyjw131.ringo",
   slug: "ringo",
-  version: "0.3.8",
+  version: "0.3.9",
   out: "build",
   updates: {
     publicKey: "M8wZ5hMXEhU7I2fkgaMrEFDoV8TF+xHphCzV4HfH7Q0=",
