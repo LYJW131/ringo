@@ -1,3 +1,3 @@
 # internal/video
 
-- `internal/video`: thin adapter over `github.com/AMDL-Web/amcore-go/motionvideo` mapping its `motionvideo.Decoder` frames onto `github.com/egoist/mygo/ui.VideoDecoder` for Apple Music's animated covers (AVFoundation via purego on macOS, embedded `h264.wasm` via wazero elsewhere, plus HLS selection and disk caching).
+- `internal/video`: fetches Apple Music animated-cover HLS renditions via `github.com/AMDL-Web/amcore-go/hls`, caches fragmented MP4s on disk with immediate post-write LRU trimming, and opens them with MyGo's native `github.com/egoist/mygo/ui/video` system video engine (AVFoundation on macOS, Media Foundation on Windows, GStreamer on Linux).

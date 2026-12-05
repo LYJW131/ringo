@@ -1,27 +1,29 @@
 package applemusic
 
 import (
-	"io"
+	"errors"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/music"
 	vid "ringo/internal/video"
 )
 
 // With APPLE_MUSIC_TOKEN_FILE, reading only: a card of Home's picks and an
-// album's page each have a moving cover that fetches and decodes, its
-// variant the size the app asks for. What's printed is the videos' sizes
-// and rates, not what they are of.
+// album's page each have a moving cover that fetches and decodes through
+// MyGo's native ui/video backend, its variant the size the app asks for.
+// What's printed is the videos' sizes, not what they are of.
 func TestLiveMotion(t *testing.T) {
 	file := os.Getenv("APPLE_MUSIC_TOKEN_FILE")
 	if file == "" {
 		t.Skip("APPLE_MUSIC_TOKEN_FILE names a file holding a media-user-token")
 	}
 	if !vid.Supported() {
-		t.Skip("no decoder on this machine")
+		t.Skip("no native ui/video backend on this target")
 	}
 	raw, err := os.ReadFile(file)
 	if err != nil {
@@ -79,30 +81,31 @@ func TestLiveMotion(t *testing.T) {
 			continue
 		}
 		fetched := time.Since(start)
-		d, err := vid.Open(data)
+		p, err := vid.OpenData(data)
+		if errors.Is(err, vid.ErrUnsupported) {
+			t.Skipf("native video framework unavailable on this machine: %v", err)
+		}
 		if err != nil {
 			t.Errorf("%s: %v", c.name, err)
 			continue
 		}
-		n := 0
-		var size string
-		var frame time.Duration
-		for n < 90 {
-			f, err := d.Next()
-			if err == io.EOF {
-				break
-			}
-			if err != nil {
-				t.Errorf("%s: frame %d: %v", c.name, n, err)
-				break
-			}
-			size, frame = f.Image.Bounds().Size().String(), f.Duration
-			n++
+		p.SetLoop(true).SetMuted(true)
+		tt := ui.NewTester(func(ctx *ui.Context) {
+			ui.Video(ctx, p).Size(200, 200)
+		}, 200, 200)
+		deadline := time.Now().Add(5 * time.Second)
+		for !p.Ready() && p.Err() == nil && time.Now().Before(deadline) {
+			tt.Advance(20 * time.Millisecond)
+			time.Sleep(10 * time.Millisecond)
 		}
-		d.Close()
-		if n < 90 {
-			t.Errorf("%s: %d frames", c.name, n)
+		if err := p.Err(); err != nil {
+			t.Errorf("%s: playback error: %v", c.name, err)
+		} else if !p.Ready() {
+			t.Errorf("%s: player never became ready", c.name)
+		} else {
+			w, h := p.Size()
+			t.Logf("%s: %d KB fetched in %v, ready frame %dx%d", c.name, len(data)>>10, fetched.Round(time.Millisecond), w, h)
 		}
-		t.Logf("%s: %d KB fetched in %v, %d frames of %s at %.2f a second", c.name, len(data)>>10, fetched.Round(time.Millisecond), n, size, float64(time.Second)/float64(frame))
+		p.Close()
 	}
 }

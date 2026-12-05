@@ -368,10 +368,13 @@ func Run() error {
 		a.syncDock()
 		a.win.OnShow(a.syncDock)
 		a.win.OnHide(a.syncDock)
-		// Hidden, it draws nothing for a while: what the heap took for
-		// the pages it showed goes back to the system, which Go would
-		// keep for minutes.
-		a.win.OnHide(func() { go debug.FreeOSMemory() })
+		// Hidden, it draws nothing for a while: stop active animated covers so
+		// native video players do not stay resident, and give unused heap pages
+		// back to the system, which Go would keep for minutes.
+		a.win.OnHide(func() {
+			a.motion.stop()
+			go debug.FreeOSMemory()
+		})
 		// Shown or switched to a while after, it shows what's new.
 		a.win.OnFocus(a.freshenHome)
 		a.applyTray()
@@ -408,6 +411,7 @@ func Run() error {
 	// Windows leaves an icon in the notification area after its app until
 	// the pointer passes over it.
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+		a.motion.close()
 		if a.tray != nil {
 			a.tray.Destroy()
 		}

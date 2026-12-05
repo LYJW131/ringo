@@ -1,8 +1,11 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"fmt"
-	"os"
+	"image"
+	"image/color"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -14,16 +17,50 @@ import (
 	"ringo/internal/video"
 )
 
-// openClip opens the clip of internal/video's tests, counting how many
-// times it's asked for.
-func openClip(loads *atomic.Int32) func(string, int, int, motionSize) (ui.VideoDecoder, error) {
-	return func(string, int, int, motionSize) (ui.VideoDecoder, error) {
-		loads.Add(1)
-		data, err := os.ReadFile("../video/testdata/clip.mp4")
-		if err != nil {
-			return nil, err
+// fakeMotionDecoder is an in-memory ui.VideoDecoder of solid-colored frames,
+// independent of host media frameworks so motion UI tests run deterministically
+// everywhere.
+type fakeMotionDecoder struct {
+	failAfter int
+	n         int
+	once      sync.Once
+	closed    chan struct{}
+}
+
+func newFakeMotionDecoder(failAfter int) *fakeMotionDecoder {
+	return &fakeMotionDecoder{failAfter: failAfter, closed: make(chan struct{})}
+}
+
+func (d *fakeMotionDecoder) Next() (ui.VideoFrame, error) {
+	if d.failAfter > 0 && d.n >= d.failAfter {
+		return ui.VideoFrame{}, errors.New("decode failed")
+	}
+	img := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	c := color.RGBA{R: uint8(40 + (d.n*23)%180), G: uint8(80 + (d.n*17)%140), B: 210, A: 255}
+	for y := range 8 {
+		for x := range 8 {
+			img.SetRGBA(x, y, c)
 		}
-		return video.Open(data)
+	}
+	d.n++
+	return ui.VideoFrame{Image: img, Duration: time.Second / 30}, nil
+}
+
+func (d *fakeMotionDecoder) Rewind() error {
+	d.n = 0
+	return nil
+}
+
+func (d *fakeMotionDecoder) Close() error {
+	d.once.Do(func() { close(d.closed) })
+	return nil
+}
+
+// openClip opens an in-memory video player, counting how many times it's asked for.
+func openClip(loads *atomic.Int32) func(context.Context, string, int, int, motionSize) (*ui.VideoPlayer, error) {
+	return func(context.Context, string, int, int, motionSize) (*ui.VideoPlayer, error) {
+		loads.Add(1)
+		return ui.NewVideoPlayer(newFakeMotionDecoder(0))
 	}
 }
 
@@ -70,7 +107,7 @@ func TestMotionStillWhenAsked(t *testing.T) {
 			t.Errorf("%s: %d videos fetched, %d players", c.name, n, len(a.motion.clips))
 		}
 	}
-	// And with neither, it plays.
+	// And with neither, it plays muted and looping.
 	a := newTestApp()
 	ch := posts(a)
 	tt, shown, loads := motionView(a)
@@ -81,9 +118,14 @@ func TestMotionStillWhenAsked(t *testing.T) {
 	tt.Frame()
 	runPost(t, ch)
 	tt.Frame()
-	if loads.Load() != 1 || a.motion.clips["https://example.test/hls/master.m3u8|486x486"].player == nil {
-		t.Errorf("on: %d fetched, clips %v", loads.Load(), a.motion.clips)
+	cl := a.motion.clips["https://example.test/hls/master.m3u8|486x486"]
+	if loads.Load() != 1 || cl == nil || cl.player == nil {
+		t.Fatalf("on: %d fetched, clips %v", loads.Load(), a.motion.clips)
 	}
+	if !cl.player.Loop() || !cl.player.Muted() {
+		t.Errorf("motion player loop=%v muted=%v, want both true", cl.player.Loop(), cl.player.Muted())
+	}
+	a.motion.close()
 }
 
 // No more covers than motionPlayers decode at once: one more that shows
@@ -96,6 +138,7 @@ func TestMotionPlayers(t *testing.T) {
 	var loads atomic.Int32
 	ch := make(chan func(), 16)
 	m := &motionArt{clips: map[string]*motionClip{}, load: openClip(&loads), post: func(fn func()) { ch <- fn }, players: motionPlayers}
+	defer m.close()
 	now := time.Now()
 	for i := range motionPlayers + 1 {
 		glance(m, now, fmt.Sprint("https://example.test/", i), 400, 400, motionCard, true)
@@ -134,6 +177,7 @@ func TestMotionPrimeTakesAPlayer(t *testing.T) {
 	var loads atomic.Int32
 	ch := make(chan func(), 16)
 	m := &motionArt{clips: map[string]*motionClip{}, load: openClip(&loads), post: func(fn func()) { ch <- fn }, players: 2}
+	defer m.close()
 	now := time.Now()
 	for i := range 2 {
 		glance(m, now, fmt.Sprint("https://example.test/row", i), 80, 80, motionSquare, true)
@@ -149,15 +193,137 @@ func TestMotionPrimeTakesAPlayer(t *testing.T) {
 	if len(m.clips) != 2 {
 		t.Fatalf("a third row took a player: %v", m.clips)
 	}
-	glance(m, later, "https://example.test/stage", 900, 900, motionStageMac, true)
+	glance(m, later, "https://example.test/stage", 900, 900, motionStage, true)
 	if _, ok := m.clips["https://example.test/stage|960x960"]; !ok || len(m.clips) != 2 {
 		t.Errorf("Now Playing's cover found no player: %v", m.clips)
 	}
 	runPost(t, ch)
-	for _, cl := range m.clips {
-		if cl.player != nil {
-			cl.player.Close()
+}
+
+// Once the host media framework reports ErrUnsupported, motionArt stops
+// attempting to fetch or open any further animated covers.
+func TestMotionUnsupportedDisablesFutureLoads(t *testing.T) {
+	var loads atomic.Int32
+	ch := make(chan func(), 8)
+	m := &motionArt{
+		clips: map[string]*motionClip{},
+		load: func(context.Context, string, int, int, motionSize) (*ui.VideoPlayer, error) {
+			loads.Add(1)
+			return nil, video.ErrUnsupported
+		},
+		post:    func(fn func()) { ch <- fn },
+		players: 4,
+	}
+	defer m.close()
+	now := time.Now()
+	glance(m, now, "https://example.test/a", 400, 400, motionHead, true)
+	runPost(t, ch)
+	if !m.unsupported {
+		t.Fatal("motionArt did not mark unsupported after video.ErrUnsupported")
+	}
+	glance(m, now.Add(time.Second), "https://example.test/b", 400, 400, motionHead, true)
+	if loads.Load() != 1 {
+		t.Errorf("fetched %d times after ErrUnsupported, want 1", loads.Load())
+	}
+}
+
+// A player that hits an asynchronous decoding error after opening is closed
+// and backed off until motionRetry, instead of retrying every frame.
+func TestMotionAsyncErrorDropsPlayerAndBacksOff(t *testing.T) {
+	var loads atomic.Int32
+	ch := make(chan func(), 8)
+	var dec *fakeMotionDecoder
+	m := &motionArt{
+		clips: map[string]*motionClip{},
+		load: func(context.Context, string, int, int, motionSize) (*ui.VideoPlayer, error) {
+			loads.Add(1)
+			dec = newFakeMotionDecoder(1)
+			return ui.NewVideoPlayer(dec)
+		},
+		post:    func(fn func()) { ch <- fn },
+		players: 4,
+	}
+	defer m.close()
+	now := time.Now()
+	glance(m, now, "https://example.test/a", 400, 400, motionHead, true)
+	runPost(t, ch)
+	p := glance(m, now.Add(time.Second/60), "https://example.test/a", 400, 400, motionHead, true)
+	if p == nil {
+		t.Fatal("expected player after load")
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Video(c, p).Size(20, 20)
+	}, 40, 40)
+	deadline := time.Now().Add(5 * time.Second)
+	for p.Err() == nil && time.Now().Before(deadline) {
+		tt.Advance(50 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
+	}
+	if p.Err() == nil {
+		t.Fatal("player never reported its async decode error")
+	}
+	if got := glance(m, now.Add(time.Second), "https://example.test/a", 400, 400, motionHead, true); got != nil {
+		t.Fatalf("expected nil after async decode error, got %v", got)
+	}
+	select {
+	case <-dec.closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("errored player decoder was never closed")
+	}
+	if loads.Load() != 1 {
+		t.Errorf("fetched %d times during backoff, want 1", loads.Load())
+	}
+	// After motionRetry elapses, the cover may be retried.
+	glance(m, now.Add(time.Second+motionRetry+time.Second), "https://example.test/a", 400, 400, motionHead, true)
+	runPost(t, ch)
+	if loads.Load() != 2 {
+		t.Errorf("after motionRetry fetched %d times, want 2", loads.Load())
+	}
+}
+
+// Stopping motionArt (such as hiding the window) cancels in-flight loads and
+// closes active players without penalizing those covers when they return.
+func TestMotionStopCancelsInFlightAndAllowsResume(t *testing.T) {
+	started := make(chan struct{}, 2)
+	canceled := make(chan struct{}, 2)
+	ch := make(chan func(), 8)
+	var loads atomic.Int32
+	m := newMotionArt(func(fn func()) { ch <- fn })
+	m.players = 4
+	m.load = func(ctx context.Context, _ string, _, _ int, _ motionSize) (*ui.VideoPlayer, error) {
+		n := loads.Add(1)
+		if n == 1 {
+			started <- struct{}{}
+			<-ctx.Done()
+			canceled <- struct{}{}
+			return nil, ctx.Err()
 		}
+		return ui.NewVideoPlayer(newFakeMotionDecoder(0))
+	}
+	defer m.close()
+
+	now := time.Now()
+	glance(m, now, "https://example.test/a", 400, 400, motionHead, true)
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("in-flight load never started")
+	}
+	m.stop()
+	select {
+	case <-canceled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stop() did not cancel in-flight load")
+	}
+	if len(m.clips) != 0 {
+		t.Fatalf("clips after stop = %v, want empty", m.clips)
+	}
+	// Showing again immediately reloads without waiting for motionRetry.
+	later := now.Add(50 * time.Millisecond)
+	glance(m, later, "https://example.test/a", 400, 400, motionHead, true)
+	runPost(t, ch)
+	if p := glance(m, later.Add(time.Second/60), "https://example.test/a", 400, 400, motionHead, true); p == nil {
+		t.Fatal("cover did not resume playing after stop()")
 	}
 }
 
@@ -226,7 +392,7 @@ func TestMotionAskedAsShown(t *testing.T) {
 	if cl := a.motion.clips[key]; cl == nil || cl.player == nil {
 		t.Errorf("Now Playing's cover doesn't move: %v", a.motion.clips)
 	}
-	a.motion.stop()
+	a.motion.close()
 }
 
 // A song's cover moves where it shows large, in Now Playing, and stays
@@ -272,7 +438,7 @@ func TestMotionOnlyLarge(t *testing.T) {
 	if cl := a.motion.clips[key]; cl == nil || cl.player == nil || len(a.motion.clips) != 1 {
 		t.Errorf("Now Playing's cover: clips %v", a.motion.clips)
 	}
-	a.motion.stop()
+	a.motion.close()
 }
 
 // A cover that says it shows for a frame now and then, as a row a list
@@ -282,6 +448,7 @@ func TestMotionNotForAGlimpse(t *testing.T) {
 	var loads atomic.Int32
 	ch := make(chan func(), 16)
 	m := &motionArt{clips: map[string]*motionClip{}, load: openClip(&loads), post: func(fn func()) { ch <- fn }, players: 4}
+	defer m.close()
 	now := time.Now()
 	for i := range 90 {
 		at := now.Add(time.Duration(i) * time.Second / 30)
@@ -303,7 +470,6 @@ func TestMotionNotForAGlimpse(t *testing.T) {
 	if len(ch) > 0 {
 		(<-ch)()
 	}
-	m.stop()
 }
 
 // glance is m's player of a cover that showed a frame before now, as one
@@ -352,7 +518,7 @@ func motionFrames(t *testing.T, dir, name string, a *app, ch chan func(), tt *ui
 }
 
 // With MM_FRAMES set, saves an album's page and Home's picks as their
-// covers move, testdata's clip for each video.
+// covers move, using synthetic frames for each video.
 func TestMotionFrames(t *testing.T) {
 	dir := framesDir(t)
 	var loads atomic.Int32
@@ -365,6 +531,7 @@ func TestMotionFrames(t *testing.T) {
 	tt := ui.NewTester(a.view, 1180, 780)
 	tt.SetDark(true)
 	motionFrames(t, dir, "motion-album", a, ch, tt)
+	a.motion.close()
 
 	a = newTestApp()
 	ch = posts(a)
@@ -380,6 +547,7 @@ func TestMotionFrames(t *testing.T) {
 	tt = ui.NewTester(a.view, 1180, 780)
 	tt.SetDark(true)
 	motionFrames(t, dir, "motion-home", a, ch, tt)
+	a.motion.close()
 
 	// Now Playing, its cover moving as its page never said: the source is
 	// asked, and answers before the videos load.
@@ -393,4 +561,5 @@ func TestMotionFrames(t *testing.T) {
 	settled(tt)
 	runPost(t, ch)
 	motionFrames(t, dir, "motion-nowplaying", a, ch, tt)
+	a.motion.close()
 }
