@@ -50,10 +50,23 @@ func (a *app) ownList(id string) bool {
 
 // isSaved reports whether the listener saved playlist pl, as its page or
 // the sidebar says, or as they since added it to their library or deleted
-// it from there (setInLibrary).
+// it from there (setInLibrary). Both library and catalog IDs are checked.
 func (a *app) isSaved(pl *music.Playlist) bool {
-	was := pl.Saved || slices.ContainsFunc(a.saved, func(s music.Playlist) bool { return s.ID == pl.ID })
-	return a.library.inLibrary(music.ItemPlaylist, pl.ID, was)
+	lib := a.library
+	if on, ok := lib.kept[itemKey(music.ItemPlaylist, pl.ID)]; ok {
+		return on
+	}
+	if pl.CatalogID != "" {
+		if on, ok := lib.kept[itemKey(music.ItemPlaylist, pl.CatalogID)]; ok {
+			return on
+		}
+	}
+	was := pl.Saved || slices.ContainsFunc(a.saved, func(s music.Playlist) bool {
+		return s.ID == pl.ID ||
+			(s.CatalogID != "" && s.CatalogID == pl.ID) ||
+			(pl.CatalogID != "" && (s.ID == pl.CatalogID || s.CatalogID == pl.CatalogID))
+	})
+	return was
 }
 
 // loadMine loads the playlists the listener made and saved, once someone
@@ -65,10 +78,15 @@ func (a *app) loadMine() {
 		return
 	}
 	lib.mineAt = time.Now()
+	lib.mineGen++
+	gen := lib.mineGen
 	a.loadPins()
 	go func() {
 		lists, err := lib.src.Playlists()
 		a.post(func() {
+			if lib.mineGen != gen {
+				return
+			}
 			if err != nil {
 				a.problem(err, T("Couldn't load your playlists"))
 				return
@@ -182,9 +200,14 @@ func (a *app) onCoversReady() {
 // them says nothing, and those shown stay.
 func (a *app) loadPins() {
 	lib := a.library
+	lib.pinGen++
+	gen := lib.pinGen
 	go func() {
 		pins, err := lib.src.Pins()
 		a.post(func() {
+			if lib.pinGen != gen {
+				return
+			}
 			if err != nil {
 				log.Printf("pins: %v", err)
 				return
@@ -237,17 +260,20 @@ func (a *app) submitName() {
 			return
 		}
 		old := pl.Name
+		lib.mineGen++
 		lib.setPlaylistName(id, name)
 		go func() {
 			err := lib.src.RenamePlaylist(id, name)
 			a.post(func() {
 				if err != nil {
+					lib.mineGen++
 					lib.setPlaylistName(id, old)
 					a.actionFailed(err, T("Couldn't rename the playlist. Try again later."))
 					return
 				}
 				// The sidebar's list asked for before the change may have come
 				// back meanwhile: asked again, the source has the new name.
+				a.keepPages()
 				a.loadMine()
 			})
 		}()
@@ -265,9 +291,14 @@ func (a *app) submitName() {
 			}
 			a.naming.open = false
 			pl.Mine = true
+			lib.mineGen++
 			lib.mine = slices.Insert(slices.Clone(lib.mine), 0, *pl)
-			pl.Tracks = nil
+			pl.Tracks = []music.Track{}
 			lib.playlists[pl.ID] = pl
+			lib.plAt[pl.ID] = time.Now()
+			a.insertPlaylistCard(*pl)
+			a.markLibraryBrowsesDirty(music.PageAllPlaylists, music.PageRecentlyAdded)
+			a.keepPages()
 			a.open(route{page: pagePlaylist, id: pl.ID})
 			if add != nil {
 				a.addTo(pl.ID, add)
@@ -293,8 +324,11 @@ func (a *app) deleteChosen() {
 		return
 	}
 	pl := lib.mine[i]
+	lib.mineGen++
 	lib.mine = slices.Delete(slices.Clone(lib.mine), i, i+1)
 	undoCards := lib.dropPlaylistCards(id)
+	undoPin := a.dropPin(music.ItemPlaylist, id)
+	a.markLibraryBrowsesDirty(music.PageAllPlaylists, music.PageRecentlyAdded)
 	// Leave no way back to its page, and leave it for the page before.
 	gone := func(r route) bool { return r.page == pagePlaylist && r.id == id }
 	a.history = slices.DeleteFunc(a.history, gone)
@@ -310,13 +344,18 @@ func (a *app) deleteChosen() {
 		err := lib.src.DeletePlaylist(id)
 		a.post(func() {
 			if err != nil {
+				lib.mineGen++
 				lib.mine = slices.Insert(slices.Clone(lib.mine), min(i, len(lib.mine)), pl)
 				undoCards()
+				if undoPin != nil {
+					undoPin()
+				}
 				a.actionFailed(err, T("Couldn't delete the playlist. Try again later."))
 				return
 			}
 			delete(lib.playlists, id)
 			a.toast = T("Playlist deleted")
+			a.keepPages()
 			// As after a rename: the list may have come back from before.
 			a.loadMine()
 		})
@@ -324,11 +363,19 @@ func (a *app) deleteChosen() {
 }
 
 // setPlaylistName names the listener's playlist id wherever the app shows
-// it: the sidebar, its page, and its cards, as All Playlists has.
+// it: the sidebar, pins, its page, and its cards, as All Playlists has.
 func (l *library) setPlaylistName(id, name string) {
 	for i := range l.mine {
 		if l.mine[i].ID == id {
 			l.mine[i].Name = name
+		}
+	}
+	for i := range l.pins {
+		if it := &l.pins[i]; it.Kind == music.ItemPlaylist && (it.ID == id || it.Pin != nil && it.Pin.ID == id || it.Playlist != nil && it.Playlist.ID == id) {
+			it.Title = name
+			if it.Playlist != nil {
+				it.Playlist.Name = name
+			}
 		}
 	}
 	if pl := l.playlists[id]; pl != nil {
@@ -348,22 +395,39 @@ func (l *library) setPlaylistName(id, name string) {
 
 // isPlaylistCard reports whether it is a card of playlist id.
 func isPlaylistCard(it *music.Item, id string) bool {
-	return it.Kind == music.ItemPlaylist && itemID(it, it.Playlist != nil, func() string { return it.Playlist.ID }) == id
+	if it.Kind != music.ItemPlaylist {
+		return false
+	}
+	if itemID(it, it.Playlist != nil, func() string { return it.Playlist.ID }) == id {
+		return true
+	}
+	return it.Playlist != nil && it.Playlist.CatalogID != "" && it.Playlist.CatalogID == id
 }
 
 // playlistSections are the sections of the pages loaded with a card of
 // playlist id.
 func (l *library) playlistSections(id string) []*music.Section {
 	var out []*music.Section
-	for _, d := range l.browses {
-		if d.page == nil {
-			continue
+	scan := func(page *music.Browse) {
+		if page == nil {
+			return
 		}
-		for i := range d.page.Sections {
-			sec := &d.page.Sections[i]
+		for i := range page.Sections {
+			sec := &page.Sections[i]
 			if slices.ContainsFunc(sec.Items, func(it music.Item) bool { return isPlaylistCard(&it, id) }) {
 				out = append(out, sec)
 			}
+		}
+	}
+	scan(l.home)
+	for _, d := range l.browses {
+		if d == nil || d.page == nil {
+			continue
+		}
+		n := len(out)
+		scan(d.page)
+		if len(out) > n {
+			d.gen++
 		}
 	}
 	return out
@@ -385,17 +449,39 @@ func (l *library) dropPlaylistCards(id string) (undo func()) {
 	}
 }
 
-// addTo adds tr to the listener's playlist pid; a toast says how it went.
+// addTo adds tr to the listener's playlist pid: at once in the app if loaded,
+// and then with its source, rolling back if it refuses.
 func (a *app) addTo(pid string, tr *music.Track) {
+	lib := a.library
 	id := tr.ID
+	added := *tr
+	pl := lib.playlists[pid]
+	var before []music.Track
+	var beforeCount int
+	if pl != nil {
+		before, beforeCount = pl.Tracks, pl.TrackCount
+		pl.Tracks = append(slices.Clone(before), added)
+		pl.TrackCount = len(pl.Tracks)
+		lib.plAt[pid] = time.Now()
+	}
 	go func() {
-		err := a.library.src.AddToPlaylist(pid, []string{id})
+		err := lib.src.AddToPlaylist(pid, []string{id})
 		a.post(func() {
 			if err != nil {
+				if pl != nil && lib.playlists[pid] == pl {
+					pl.Tracks, pl.TrackCount = before, beforeCount
+				}
 				a.actionFailed(err, T("Couldn't add it to the playlist. Try again later."))
 				return
 			}
 			a.toast = T("Added to the playlist")
+			a.keepPages()
+			if pl != nil && lib.playlists[pid] == pl {
+				// The tracks are already shown; only the sidebar's covers may
+				// have changed.
+				a.loadMine()
+				return
+			}
 			a.playlistChanged(pid)
 		})
 	}()
@@ -408,22 +494,26 @@ func (a *app) removeFrom(pid string, tr *music.Track) {
 	id := tr.ID
 	pl := lib.playlists[pid]
 	var before []music.Track
+	var beforeCount int
 	if pl != nil {
 		// A new list: the player may be playing the old one.
-		before = pl.Tracks
+		before, beforeCount = pl.Tracks, pl.TrackCount
 		pl.Tracks = slices.DeleteFunc(slices.Clone(before), func(t music.Track) bool { return t.ID == id })
+		pl.TrackCount = len(pl.Tracks)
+		lib.plAt[pid] = time.Now()
 	}
 	go func() {
 		err := lib.src.RemoveFromPlaylist(pid, []string{id})
 		a.post(func() {
 			if err != nil {
 				if pl != nil && lib.playlists[pid] == pl {
-					pl.Tracks = before
+					pl.Tracks, pl.TrackCount = before, beforeCount
 					a.playlistRefused(pid)
 				}
 				a.actionFailed(err, T("Couldn't remove it from the playlist. Try again later."))
 				return
 			}
+			a.keepPages()
 			// The songs listed are right: only the sidebar's covers may
 			// have changed.
 			a.loadMine()
@@ -448,6 +538,7 @@ func (a *app) moveTrack(pid string, tr *music.Track, by int) {
 	moved := slices.Clone(before)
 	moved[from], moved[to] = moved[to], moved[from]
 	pl.Tracks = moved
+	lib.plAt[pid] = time.Now()
 	go func() {
 		err := lib.src.MovePlaylistTrack(pid, from, to)
 		a.post(func() {
@@ -457,7 +548,9 @@ func (a *app) moveTrack(pid string, tr *music.Track, by int) {
 					a.playlistRefused(pid)
 				}
 				a.actionFailed(err, T("Couldn't move the song. Try again later."))
+				return
 			}
+			a.keepPages()
 		})
 	}()
 }

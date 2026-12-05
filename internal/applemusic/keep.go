@@ -46,7 +46,20 @@ func (s *Source) favorite(kind, id string, on bool) error {
 		method = "DELETE"
 	}
 	_, err := s.me("/favorites", params{"ids[" + typ + "]": id}, reqOpts{method: method})
-	return err
+	if err != nil {
+		return err
+	}
+	s.forget("library")
+	s.forget("recentlyAdded")
+	if kind == music.ItemPlaylist {
+		s.forget("playlists")
+	}
+	var inLib *bool
+	if on && (kind == music.ItemAlbum || kind == music.ItemPlaylist) {
+		inLib = boolPtr(true)
+	}
+	s.noteLibChange(kind, id, inLib, boolPtr(on))
+	return nil
 }
 
 // addToLibrary adds what id is to the library, or takes it out. An album or
@@ -69,22 +82,39 @@ func (s *Source) addToLibrary(kind, id string, on bool) error {
 		if !isCatalogID(id) {
 			return nil // a library song is in the library
 		}
-		_, err := s.me("/library", params{"ids[" + typ + "]": id, "representation": "ids"}, reqOpts{method: "POST"})
-		return err
+		b, err := s.me("/library", params{"ids[" + typ + "]": id, "representation": "ids"}, reqOpts{method: "POST"})
+		if err != nil {
+			return err
+		}
+		if own := operationID(b, typ, id); own != "" {
+			s.noteLibraryID(kind, id, own)
+		}
+		s.noteLibChange(kind, id, boolPtr(true), nil)
+		return nil
 	}
 	own := id
 	if isCatalogID(id) {
-		own = ""
-		if r := s.inLibrary(typ, id); r != nil {
-			own = r.ID
+		own = s.libraryIDOf(kind, id)
+		if own == "" {
+			if r := s.inLibrary(typ, id); r != nil {
+				own = r.ID
+				s.noteLibraryID(kind, id, own)
+			}
 		}
 	}
 	if own == "" {
+		s.noteLibChange(kind, id, boolPtr(false), nil)
 		return nil
 	}
 	// By the catalog's type name, as an album's and a playlist's go.
-	_, err := s.me("/library/"+typ+"/"+own, nil, reqOpts{method: "DELETE"})
-	return err
+	if _, err := s.me("/library/"+typ+"/"+own, nil, reqOpts{method: "DELETE"}); err != nil {
+		return err
+	}
+	s.noteLibChange(kind, id, boolPtr(false), nil)
+	if own != id {
+		s.noteLibChange(kind, own, boolPtr(false), nil)
+	}
+	return nil
 }
 
 // autoplayMost is how many songs to go on with are asked for at a time.

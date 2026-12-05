@@ -36,11 +36,17 @@ func (s *Source) item(b *body, r *resource) (music.Item, bool) {
 	switch r.Type {
 	case "albums", "library-albums":
 		album := s.toAlbum(r)
+		if r.Type == "library-albums" && album.CatalogID != "" {
+			s.noteLibraryID(music.ItemAlbum, album.CatalogID, album.ID)
+		}
 		it.Kind, it.ID, it.Album, it.Subtitle, it.ImageURL = music.ItemAlbum, album.ID, &album, a.ArtistName, album.ImageURL
 		it.VideoURL = album.VideoURL
 		it.TallVideoURL, it.TallURL = tallMotion(a, "")
 	case "playlists", "library-playlists":
 		p := s.toPlaylist(r)
+		if r.Type == "library-playlists" && p.CatalogID != "" {
+			s.noteLibraryID(music.ItemPlaylist, p.CatalogID, p.ID)
+		}
 		if p.ImageURL == "" && a.Artwork == nil {
 			p.ImageURL = s.ownCover(r.ID)
 		}

@@ -99,6 +99,11 @@ func (s *Source) album(id string) (*music.AlbumPage, error) {
 	if strings.HasPrefix(id, "l.") {
 		b, err := s.me("/library/albums/"+id, params{"include": "catalog,tracks"}, reqOpts{})
 		if err != nil {
+			if errors.Is(err, music.ErrUnavailable) {
+				if cat := s.catalogIDOf(music.ItemAlbum, id); cat != "" {
+					return s.album(cat)
+				}
+			}
 			return nil, err
 		}
 		item, err := first(b)
@@ -131,6 +136,8 @@ func (s *Source) album(id string) (*music.AlbumPage, error) {
 			a.Uploaded = a.Uploaded || song.Uploaded
 		}
 		if wholeAlbum != nil {
+			a.CatalogID = wholeAlbum.ID
+			s.noteLibraryID(music.ItemAlbum, wholeAlbum.ID, id)
 			// The library's album omits much of what Music's page shows:
 			// artwork colors, moving cover, editorial notes, label, copyright,
 			// release date, audio traits and catalog links. Fill them from the
@@ -160,6 +167,13 @@ func (s *Source) album(id string) (*music.AlbumPage, error) {
 			if labels := whole.all(wholeAlbum.related("record-labels").Data); len(labels) > 0 {
 				a.Label, a.LabelPage = cmp.Or(labels[0].attrs().Name, a.Label), "label:"+labels[0].ID
 			}
+		}
+		s.applyAlbumOverlay(&a)
+		s.applyTrackOverlays(songs)
+		s.noteAlbum(a)
+		s.noteAlbumTracks(id, songs)
+		if a.CatalogID != "" {
+			s.noteAlbumTracks(a.CatalogID, songs)
 		}
 		page := &music.AlbumPage{Album: a, Tracks: songs}
 		if wholeAlbum != nil {
@@ -198,10 +212,17 @@ func (s *Source) album(id string) (*music.AlbumPage, error) {
 	}
 	songs := s.songsOf(tracks)
 	libraryKnown(songs, asked)
+	s.applyTrackOverlays(songs)
 	markPopular(refs, songs)
 	s.prefetch(songs, nil)
 	a := s.toAlbum(item)
 	a.Saved, a.Favorite = own != nil, favorite
+	if own != nil {
+		s.noteLibraryID(music.ItemAlbum, id, own.ID)
+	}
+	s.applyAlbumOverlay(&a)
+	s.noteAlbum(a)
+	s.noteAlbumTracks(id, songs)
 	// Music names the label as the label's page does, not as the album's
 	// line of who released it may: of Fantasy, in China, that line says
 	// JVR MUSIC INTERNATIONAL LTD., and Music the label's Chinese name.
@@ -464,6 +485,7 @@ func (s *Source) artist(id string) (*music.ArtistPage, error) {
 	}
 	page := &music.ArtistPage{Artist: toArtist(item)}
 	page.Artist.Favorite = favorite
+	s.applyArtistOverlay(&page.Artist)
 	var canvasTop []*resource
 	if canvas := item.Views["canvas"]; canvas != nil {
 		page.Sections, canvasTop = s.canvas(b, id, canvas.Data)
@@ -654,11 +676,20 @@ func (s *Source) playlist(id string) (*music.Playlist, error) {
 func (s *Source) playlistAt(id string, work bool) (*music.Playlist, error) {
 	if strings.HasPrefix(id, "p.") {
 		found, err := s.libraryPlaylist(id, false)
+		e := s.edited(id)
 		if err != nil {
-			return nil, err
+			if errors.Is(err, music.ErrUnavailable) && e != nil && !e.deleted && e.created != nil {
+				cp := *e.created
+				found, err = &cp, nil
+			} else {
+				return nil, err
+			}
+		}
+		if found.CatalogID != "" {
+			s.noteLibraryID(music.ItemPlaylist, found.CatalogID, found.ID)
 		}
 		// As the listener last changed it, which Apple may not answer with yet.
-		if e := s.edited(id); e != nil {
+		if e != nil {
 			if e.deleted {
 				return nil, fail("unavailable", i18n.T("Apple Music doesn't have this"))
 			}
@@ -669,6 +700,41 @@ func (s *Source) playlistAt(id string, work bool) (*music.Playlist, error) {
 			if e.tracks != nil {
 				edited.Tracks = s.songsOf(e.tracks)
 				edited.TrackCount = len(edited.Tracks)
+			}
+			if len(e.pendingAdd) > 0 {
+				// Reconcile pendingAdd: keep only tracks not already present
+				// in the list (or append them from knownTracks if Apple hasn't
+				// indexed the POST yet).
+				present := make(map[string]int, len(edited.Tracks))
+				for _, tr := range edited.Tracks {
+					present[tr.ID]++
+				}
+				var missing []music.Track
+				var stillPending []string
+				for _, tid := range e.pendingAdd {
+					if present[tid] > 0 {
+						present[tid]--
+						continue
+					}
+					stillPending = append(stillPending, tid)
+					if tr, ok := s.knownTrack(tid); ok {
+						missing = append(missing, tr)
+					}
+				}
+				if len(stillPending) != len(e.pendingAdd) {
+					s.libMu.Lock()
+					if cur := s.edits[id]; cur != nil {
+						cur.pendingAdd = stillPending
+					}
+					s.libMu.Unlock()
+				}
+				if len(missing) > 0 {
+					tracks := make([]music.Track, 0, len(edited.Tracks)+len(missing))
+					tracks = append(tracks, edited.Tracks...)
+					tracks = append(tracks, missing...)
+					edited.Tracks = tracks
+					edited.TrackCount = len(tracks)
+				}
 			}
 			found = &edited
 		}
@@ -712,11 +778,16 @@ func (s *Source) playlistAt(id string, work bool) (*music.Playlist, error) {
 	}
 	songs := s.songsOf(tracks)
 	libraryKnown(songs, asked)
+	s.applyTrackOverlays(songs)
 	if work {
 		s.prefetch(songs, nil)
 	}
 	p := s.toPlaylist(item)
 	p.Saved, p.Favorite, p.TrackCount, p.Tracks = own != nil, favorite, len(songs), songs
+	if own != nil {
+		s.noteLibraryID(music.ItemPlaylist, id, own.ID)
+	}
+	s.applyPlaylistOverlay(&p)
 	if c := item.related("curator").Data; len(c) > 0 && c[0] != nil {
 		p.OwnerPage = "curator:" + c[0].ID
 		if cur := b.get(c[0]); cur != nil && p.Owner == "" {

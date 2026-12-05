@@ -51,15 +51,18 @@ type library struct {
 
 	mine, saved []music.Playlist // the listener's playlists: made, and saved
 	mineAt      time.Time        // when they were last asked for
+	mineGen     int              // bumped on playlist list mutations to drop stale loads
 	// pins are what the listener pinned in their library, which the
 	// sidebar lists at the top of it, as Music does.
-	pins []music.Item
+	pins   []music.Item
+	pinGen int // bumped on pin mutations to drop stale loads
 
 	liked      map[string]bool // the tracks known to be liked, or not
 	wantLikes  []string        // the tracks a heart showed for, to ask about
 	moves      *motionKnown    // which covers move (motionknown.go)
 	likedList  []music.Track   // the liked songs' page
 	likedPaged paged
+	likedGen   int // bumped on like mutations to reconcile stale loads
 	// likedTotal is how many liked songs the source says there are in all,
 	// or 0 where it doesn't say.
 	likedTotal int
@@ -138,6 +141,9 @@ func (l *library) forget() {
 	l.wantKept, l.askedKept, l.doubted = nil, map[string]bool{}, map[string]bool{}
 	l.unsaid = map[string]bool{}
 	l.likedList, l.likedPaged, l.likedAt, l.likedTotal = nil, paged{}, time.Time{}, 0
+	l.mineGen++
+	l.pinGen++
+	l.likedGen++
 	l.warm = newWarmQueue()
 }
 

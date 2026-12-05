@@ -49,7 +49,7 @@ func (s *Source) libraryFound(page string, list libraryList, p params, v music.L
 	}
 	term := strings.ToLower(strings.TrimSpace(v.Term))
 	found := []music.Item{}
-	for _, it := range s.editedItems(all) {
+	for _, it := range s.editedLibraryItems(base, v, false, all) {
 		if itemHas(it, term) {
 			found = append(found, it)
 		}

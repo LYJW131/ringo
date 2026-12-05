@@ -41,37 +41,61 @@ func (l *library) inLibrary(kind, id string, was bool) bool {
 	return was
 }
 
-// overlay sets what kind and id name on or off in marks at once, as the
-// listener asked, and then asks send to make it so: going back, saying so,
-// if it refuses, or saying done of it if it does. Signed out, it asks the
-// listener to sign in.
-func (a *app) overlay(marks func() map[string]bool, kind, id string, on bool, send func() error, done func()) {
+// overlay sets what kind and id name (and any paired catalog/library ID) on or
+// off in marks at once, as the listener asked, runs opt for immediate UI sync,
+// and then asks send to make it so: going back, saying so, if it refuses, or
+// saying done of it if it does. Signed out, it asks the listener to sign in.
+func (a *app) overlay(marks func() map[string]bool, kind, id string, on bool, opt func() func(), send func() error, done func()) {
 	lib := a.library
 	if lib.signedOut() {
 		a.promptSignIn()
 		return
 	}
-	key := itemKey(kind, id)
-	if lib.busy[key] {
-		return
+	ids := a.pairedIDs(kind, id)
+	keys := make([]string, len(ids))
+	for i, x := range ids {
+		keys[i] = itemKey(kind, x)
+		if lib.busy[keys[i]] {
+			return
+		}
+	}
+	type prev struct {
+		key string
+		val bool
+		had bool
 	}
 	m := marks()
-	was, had := m[key]
-	m[key], lib.busy[key] = on, true
+	saved := make([]prev, len(keys))
+	for i, key := range keys {
+		was, had := m[key]
+		saved[i] = prev{key: key, val: was, had: had}
+		m[key], lib.busy[key] = on, true
+	}
+	var undo func()
+	if opt != nil {
+		undo = opt()
+	}
 	go func() {
 		err := send()
 		a.post(func() {
-			delete(lib.busy, key)
+			for _, key := range keys {
+				delete(lib.busy, key)
+			}
 			// Forgotten meanwhile, as the listener signed out: there is
 			// nothing to go back to.
 			now := marks()
 			if err != nil {
-				if now[key] == on && now != nil {
-					if had {
-						now[key] = was
-					} else {
-						delete(now, key)
+				for _, p := range saved {
+					if now != nil && now[p.key] == on {
+						if p.had {
+							now[p.key] = p.val
+						} else {
+							delete(now, p.key)
+						}
 					}
+				}
+				if undo != nil {
+					undo()
 				}
 				a.actionFailed(err, T("That didn't work. Try again later."))
 				return
@@ -85,6 +109,56 @@ func (a *app) overlay(marks func() map[string]bool, kind, id string, on bool, se
 // song's favorite is its like (toggleLike).
 func (a *app) setFavorite(kind, id string, on bool) {
 	a.overlay(func() map[string]bool { return a.library.favorites }, kind, id, on,
+		func() func() {
+			lib := a.library
+			ids := a.pairedIDs(kind, id)
+			var undos []func()
+			if on && (kind == music.ItemAlbum || kind == music.ItemPlaylist) {
+				// Favoriting an album or playlist in Apple Music adds it to the library too.
+				var keptPrev []struct {
+					key string
+					val bool
+					had bool
+				}
+				wasIn := false
+				for _, x := range ids {
+					key := itemKey(kind, x)
+					v, had := lib.kept[key]
+					keptPrev = append(keptPrev, struct {
+						key string
+						val bool
+						had bool
+					}{key, v, had})
+					if had && v {
+						wasIn = true
+					}
+					lib.kept[key] = true
+				}
+				undos = append(undos, func() {
+					for _, p := range keptPrev {
+						if p.had {
+							lib.kept[p.key] = p.val
+						} else {
+							delete(lib.kept, p.key)
+						}
+					}
+				})
+				if !wasIn {
+					undos = append(undos, a.optimisticInLibrary(kind, id, true))
+				}
+			}
+			if kind == music.ItemAlbum {
+				if on {
+					if al := a.findAlbum(id); al != nil {
+						undos = append(undos, a.insertAlbumCard(*al, true))
+					}
+				} else {
+					undos = append(undos, a.dropAlbumCards(ids, true))
+				}
+				a.markLibraryBrowsesDirty(music.PageLibraryAlbums)
+			}
+			return chainUndo(undos...)
+		},
 		func() error { return a.library.src.Favorite(kind, id, on) },
 		func() {
 			if on {
@@ -92,14 +166,19 @@ func (a *app) setFavorite(kind, id string, on bool) {
 			} else {
 				a.toast = T("Removed from Favorites")
 			}
+			if on && kind == music.ItemPlaylist {
+				a.loadMine()
+			}
+			a.keepPages()
 		})
 }
 
 // setInLibrary adds what kind and id name to the listener's library, or
-// deletes it from there. A playlist shows in the sidebar, or goes, once its
-// source has it.
+// deletes it from there. Loaded library pages, sidebar playlists and pins
+// update at once, rolling back if the source refuses.
 func (a *app) setInLibrary(kind, id string, on bool) {
 	a.overlay(func() map[string]bool { return a.library.kept }, kind, id, on,
+		func() func() { return a.optimisticInLibrary(kind, id, on) },
 		func() error { return a.library.src.AddToLibrary(kind, id, on) },
 		func() {
 			if on {
@@ -113,6 +192,7 @@ func (a *app) setInLibrary(kind, id string, on bool) {
 			case music.ItemAlbum:
 				a.keepTracks(id, on)
 			}
+			a.keepPages()
 		})
 }
 
@@ -242,7 +322,13 @@ func (a *app) shareAndFavorite(m *ui.Menu, kind, id, url string, favorite bool) 
 // right click on its card.
 func (a *app) albumItems(al music.Album) func(m *ui.Menu) {
 	return func(m *ui.Menu) {
-		a.listItems(m, music.ItemAlbum, al.ID, al.Name, al.URL, al.Saved, al.Favorite, al.Uploaded, func() {
+		saved := al.Saved
+		fav := al.Favorite
+		if al.CatalogID != "" {
+			saved = a.library.inLibrary(music.ItemAlbum, al.CatalogID, saved)
+			fav = a.library.isFavorite(music.ItemAlbum, al.CatalogID, fav)
+		}
+		a.listItems(m, music.ItemAlbum, al.ID, al.Name, al.URL, saved, fav, al.Uploaded, func() {
 			first := true
 			for _, ar := range al.Artists {
 				if ar.ID == "" {
