@@ -546,26 +546,39 @@ func (a *app) loadLikedPage() {
 		return
 	}
 	lib.likedPaged.loading, lib.likedPaged.err = true, ""
-	offset := len(lib.likedList)
+	offset := 0
+	if lib.likedPaged.loaded {
+		offset = len(lib.likedList)
+	}
 	if offset == 0 {
 		lib.likedAt = time.Now()
 	}
+	who := lib.listener()
 	go func() {
 		page, err := answered(lib.src.Liked(offset))
 		a.post(func() {
 			lib.likedPaged.loading = false
+			if lib.listener() != who {
+				return
+			}
 			if err != nil {
 				lib.likedPaged.err = a.problem(err, T("Couldn't load your favorite songs"))
 				return
 			}
-			lib.likedList = append(lib.likedList, page.Tracks...)
+			if offset == 0 {
+				lib.likedList = append([]music.Track(nil), page.Tracks...)
+			} else {
+				lib.likedList = append(lib.likedList, page.Tracks...)
+			}
 			lib.likedPaged.loaded, lib.likedPaged.more = true, page.More && len(page.Tracks) > 0
 			lib.likedTotal = page.Total
 			if lib.liked == nil {
 				lib.liked = map[string]bool{}
 			}
 			for i := range page.Tracks {
-				lib.liked[page.Tracks[i].ID] = true
+				if on, known := lib.liked[page.Tracks[i].ID]; !known || on {
+					lib.liked[page.Tracks[i].ID] = true
+				}
 			}
 			a.keepPages()
 		})

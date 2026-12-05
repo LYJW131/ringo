@@ -25,7 +25,16 @@ func pinKind(kind string) string {
 // pinnedAt is where what kind and id name is among the pins, or -1.
 func (l *library) pinnedAt(kind, id string) int {
 	return slices.IndexFunc(l.pins, func(it music.Item) bool {
-		return pinKind(it.Kind) == pinKind(kind) && (it.ID == id || it.Pin != nil && it.Pin.ID == id)
+		if pinKind(it.Kind) != pinKind(kind) {
+			return false
+		}
+		if it.ID == id || it.Pin != nil && it.Pin.ID == id {
+			return true
+		}
+		if it.Album != nil && it.Album.CatalogID != "" && it.Album.CatalogID == id {
+			return true
+		}
+		return it.Playlist != nil && it.Playlist.CatalogID != "" && it.Playlist.CatalogID == id
 	})
 }
 
@@ -55,23 +64,27 @@ func (a *app) pinItem(m *ui.Menu, kind, id string) {
 	}
 }
 
-// setPinned pins what kind and id name, or unpins it. An unpinned one goes
-// from the sidebar at once; a pinned one shows as the source lists it.
+// setPinned pins what kind and id name, or unpins it: at once in the sidebar
+// and then with the source, rolling back if it refuses.
 func (a *app) setPinned(kind, id string, on bool) {
 	lib := a.library
 	before := lib.pins
+	lib.pinGen++
 	if !on {
 		if i := lib.pinnedAt(kind, id); i >= 0 {
 			lib.pins = slices.Delete(slices.Clone(before), i, i+1)
+		}
+	} else if lib.pinnedAt(kind, id) < 0 {
+		if it := a.findItemForPin(kind, id); it != nil {
+			lib.pins = append(slices.Clone(before), *it)
 		}
 	}
 	go func() {
 		err := lib.src.Pin(kind, id, on)
 		a.post(func() {
 			if err != nil {
-				if !on {
-					lib.pins = before
-				}
+				lib.pins = before
+				lib.pinGen++
 				a.actionFailed(err, T("Couldn't change your pins. Try again later."))
 			}
 			a.loadPins()
@@ -101,11 +114,13 @@ func (a *app) movePin(from, to int) {
 		after = moved[to-1].Pin.Position
 	}
 	lib.pins = moved
+	lib.pinGen++
 	go func() {
 		err := lib.src.MovePin(it.Pin.ID, after)
 		a.post(func() {
 			if err != nil {
 				lib.pins = before
+				lib.pinGen++
 				a.actionFailed(err, T("Couldn't change your pins. Try again later."))
 			}
 			// Its place has a new mark, which the next move after it needs.

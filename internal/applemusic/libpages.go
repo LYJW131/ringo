@@ -257,7 +257,11 @@ func (s *Source) libraryPage(page, next string) (*music.Browse, error) {
 	if n := b.total(); n > 0 {
 		total = n
 	}
-	items := s.editedItems(s.items(b, b.Data))
+	rawItems := s.items(b, b.Data)
+	items := s.editedLibraryItems(page, view, next == "", rawItems)
+	if total > 0 && next == "" {
+		total = max(len(items), total+(len(items)-len(rawItems)))
+	}
 	out := &music.Browse{Sections: []music.Section{{Style: list.style, Items: items}}, Total: total}
 	if next == "" {
 		out.Title = list.title()
@@ -298,7 +302,7 @@ func (s *Source) libraryArtist(id, next string) (*music.Browse, error) {
 		return nil, fail("unavailable", i18n.T("Apple Music doesn't have this"))
 	}
 	albums := a.related("albums")
-	items := s.items(b, albums.Data)
+	items := s.editedItems(s.items(b, albums.Data))
 	out := &music.Browse{Title: a.attrs().Name, Sections: []music.Section{{Style: music.ShelfGrid, Items: items}}}
 	if cat := b.all(a.related("catalog").Data); len(cat) > 0 {
 		out.ImageURL, out.Artist = art(cat[0].attrs().Artwork), cat[0].ID

@@ -285,7 +285,25 @@ type body struct {
 		} `json:"results"`
 		// Total is how many a list has in all, which the library's lists say.
 		Total int `json:"total"`
+		// Operation holds the library IDs Apple created for POST /v1/me/library?representation=ids.
+		Operation map[string]map[string][]*resource `json:"operation"`
 	} `json:"meta"`
+}
+
+// operationID is the library resource ID Apple returned for adding catalog id of typ.
+func operationID(b *body, typ, id string) string {
+	if b == nil {
+		return ""
+	}
+	if b.Meta != nil {
+		if list := b.Meta.Operation[typ][id]; len(list) > 0 && list[0] != nil && list[0].ID != "" {
+			return list[0].ID
+		}
+	}
+	if len(b.Data) == 1 && b.Data[0] != nil && b.Data[0].ID != "" {
+		return b.Data[0].ID
+	}
+	return ""
 }
 
 // total is how many the list has in all, or 0 where Apple didn't say.
@@ -501,7 +519,7 @@ func (s *Source) toTrack(item *resource) music.Track {
 		albumArtists = []music.Artist{artistOf("albums", albumIDOf(item), a.AlbumArtistName)}
 	}
 	own := uploaded(item)
-	return music.Track{
+	tr := music.Track{
 		ID:      id,
 		Name:    a.Name,
 		Artists: artists,
@@ -526,6 +544,8 @@ func (s *Source) toTrack(item *resource) music.Track {
 		Saved:      strings.HasPrefix(item.Type, "library-") || a.InLibrary,
 		SavedKnown: strings.HasPrefix(item.Type, "library-"),
 	}
+	s.noteTrack(tr)
+	return tr
 }
 
 // songsOf is the songs among items, music videos left out.
@@ -545,6 +565,12 @@ func (s *Source) toAlbum(item *resource) music.Album {
 	if a.PlayParams != nil && a.PlayParams.CatalogID != "" {
 		id = string(a.PlayParams.CatalogID)
 	}
+	catID := ""
+	if item.Type == "library-albums" {
+		if d := item.related("catalog").Data; len(d) > 0 && d[0] != nil && isCatalogID(d[0].ID) {
+			catID = d[0].ID
+		}
+	}
 	var artists []music.Artist
 	if a.ArtistName != "" {
 		artists = []music.Artist{artistOf("albums", id, a.ArtistName)}
@@ -557,8 +583,10 @@ func (s *Source) toAlbum(item *resource) music.Album {
 		written = a.PlainEditorialNotes
 	}
 	tagline := a.EditorialNotes.tag()
-	return music.Album{
-		ID: id, Name: a.Name, ImageURL: s.keptArt(a.Artwork), Artists: artists, Released: a.ReleaseDate,
+	al := music.Album{
+		ID: id, CatalogID: catID, Name: a.Name, ImageURL: s.keptArt(a.Artwork), Artists: artists, Released: a.ReleaseDate,
+		Saved:      item.Type == "library-albums" || a.InLibrary,
+		Favorite:   a.InFavorites,
 		Explicit:   explicit(a),
 		Traits:     traits(a),
 		Colors:     colors(a.Artwork),
@@ -572,6 +600,8 @@ func (s *Source) toAlbum(item *resource) music.Album {
 		VideoURL:   motion(a, squareMove...),
 		URL:        a.URL,
 	}
+	s.noteAlbum(al)
+	return al
 }
 
 func (s *Source) toAlbums(items []*resource) []music.Album {
@@ -624,6 +654,7 @@ func (s *Source) toPlaylist(item *resource) music.Playlist {
 		TrackCount:  a.TrackCount,
 		Mine:        library && a.CanEdit,
 		Saved:       library && !a.CanEdit,
+		Fixed:       library && a.CanDelete != nil && !*a.CanDelete && !a.HasCatalog,
 		Modified:    a.LastModifiedDate,
 		Colors:      colors(a.Artwork),
 		Traits:      traits(a),
@@ -637,6 +668,11 @@ func (s *Source) toPlaylist(item *resource) music.Playlist {
 			if out.CatalogID == "" {
 				out.CatalogID = string(play.GlobalID)
 			}
+		}
+	}
+	if library && out.CatalogID == "" {
+		if d := item.related("catalog").Data; len(d) > 0 && d[0] != nil && strings.HasPrefix(d[0].ID, "pl.") {
+			out.CatalogID = d[0].ID
 		}
 	}
 	return out

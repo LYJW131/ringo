@@ -140,8 +140,17 @@ type Source struct {
 	pinMu  sync.Mutex
 	pinned map[string]string
 	// edits are changes to the listener's playlists that Apple took but may
-	// not answer with yet, by playlist (playlistEdit).
-	edits map[string]*playlistEdit
+	// not answer with yet, by playlist (playlistEdit). libIDs/catIDs pair
+	// catalog and library IDs learned from API responses, libChanges tracks
+	// recent library/favorite mutations, and knownTracks keeps recently seen
+	// tracks so Liked/playlist overlays can show them before Apple indexes.
+	edits       map[string]*playlistEdit
+	libIDs      map[string]string
+	catIDs      map[string]string
+	libChanges  map[string]*libChange
+	knownTracks *omap[music.Track]
+	knownAlbums *omap[music.Album]
+	albumTracks *omap[[]string]
 
 	warmMu      sync.Mutex
 	warmTimer   *warmTimer
@@ -225,6 +234,9 @@ func New(o Options) *Source {
 		settings:                &jsonFile{path: filepath.Join(o.DataDir, "settings.json")},
 		entries:                 newOmap[*keptEntry](),
 		lib:                     libraryState{changed: map[string]string{}},
+		knownTracks:             newOmap[music.Track](),
+		knownAlbums:             newOmap[music.Album](),
+		albumTracks:             newOmap[[]string](),
 		lists:                   newOmap[*songList](),
 		runs:                    newOmap[[]string](),
 		stationAt:               newOmap[time.Time](),

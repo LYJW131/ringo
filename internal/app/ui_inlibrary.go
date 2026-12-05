@@ -119,17 +119,6 @@ func (a *app) askInLibrary() {
 	}()
 }
 
-// reaskInLibrary asks again whether tr is in the library, unless it's known
-// to be: liking a song may have added it.
-func (a *app) reaskInLibrary(tr music.Track) {
-	lib := a.library
-	if in, _ := a.songInLibrary(&tr); in || !lib.canKeep(&tr) {
-		return
-	}
-	delete(lib.askedKept, itemKey(trackKind(&tr), tr.ID))
-	lib.wantKept = append(lib.wantKept, keptSong{trackKind(&tr), tr.ID})
-}
-
 // doubtPlayer has the songs the player holds asked about anew, as another
 // listener signed in: what they said of the library was the one before's.
 func (a *app) doubtPlayer() {
@@ -211,6 +200,11 @@ func (a *app) albumKept(al *music.Album, tracks []music.Track) bool {
 			lib.kept[key] = true
 		case some && none:
 			lib.kept[key] = false
+		}
+	}
+	if al.CatalogID != "" {
+		if on, ok := lib.kept[itemKey(music.ItemAlbum, al.CatalogID)]; ok {
+			return on
 		}
 	}
 	return lib.inLibrary(music.ItemAlbum, al.ID, al.Saved)

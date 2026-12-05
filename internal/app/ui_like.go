@@ -103,21 +103,53 @@ func (a *app) toggleLike(tr *music.Track) {
 	}
 	id, like := tr.ID, !lib.liked[tr.ID]
 	lib.liked[id] = like
+	lib.likedGen++
 	liked := *tr
+	// Update the liked songs list and library browse pages optimistically so
+	// Favorite Songs and Library -> Songs respond at once.
+	beforeList, beforeTotal := lib.likedList, lib.likedTotal
+	if lib.likedPaged.loaded || len(lib.likedList) > 0 {
+		a.likedChanged(liked, like)
+	}
+	var undos []func()
+	key := itemKey(trackKind(&liked), liked.ID)
+	if like {
+		wasKept, hadKept := lib.kept[key]
+		lib.kept[key] = true
+		undos = append(undos, func() {
+			if lib.kept == nil {
+				return
+			}
+			if hadKept {
+				lib.kept[key] = wasKept
+			} else {
+				delete(lib.kept, key)
+			}
+		})
+		undos = append(undos, a.insertSongRow(liked, false))
+		undos = append(undos, a.insertSongRow(liked, true))
+		a.markLibraryBrowsesDirty(music.PageLibrarySongs, music.PageLibraryAlbums, music.PageRecentlyAdded, music.PageLibraryArtist)
+	} else {
+		undos = append(undos, a.dropSongRows([]string{id}, nil, true))
+		a.markLibraryBrowsesDirty(music.PageLibrarySongs)
+	}
+	undo := chainUndo(undos...)
 	go func() {
 		err := lib.src.Like(id, like)
 		a.post(func() {
 			if err != nil {
 				if lib.liked != nil {
 					lib.liked[id] = !like
+					lib.likedGen++
+					if lib.likedPaged.loaded || len(beforeList) > 0 {
+						lib.likedList, lib.likedTotal = beforeList, beforeTotal
+					}
+					undo()
 				}
 				a.actionFailed(err, T("That didn't work. Try again later."))
 				return
 			}
-			a.likedChanged(liked, like)
-			if like {
-				a.reaskInLibrary(liked)
-			}
+			a.keepPages()
 		})
 	}()
 }

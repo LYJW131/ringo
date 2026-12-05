@@ -227,10 +227,14 @@ func (a *app) warmBrowse(page string) warmJob {
 		key: "browse:" + page,
 		due: func() bool {
 			d := lib.browses[page]
-			return d == nil || !d.loading && (d.page == nil || !d.paged && time.Since(d.at) > warmStale)
+			return d == nil || !d.loading && (d.page == nil || d.dirty || !d.paged && time.Since(d.at) > warmStale)
 		},
 		start: func(done func()) {
 			w, start := lib.warm, time.Now()
+			gen := 0
+			if d := lib.browses[page]; d != nil {
+				gen = d.gen
+			}
 			go func() {
 				b, err := preloadBrowse(lib.src, page)
 				a.post(func() {
@@ -244,10 +248,10 @@ func (a *app) warmBrowse(page string) warmJob {
 						d = &browseData{}
 						lib.browses[page] = d
 					}
-					if lib.warm != w || d.loading || d.page != nil && (d.paged || !d.at.Before(start)) {
+					if lib.warm != w || d.loading || d.gen != gen || d.page != nil && !d.dirty && (d.paged || !d.at.Before(start)) {
 						return
 					}
-					d.page, d.at, d.err = b, time.Now(), ""
+					d.page, d.at, d.err, d.dirty = b, time.Now(), "", false
 					d.next, d.paged = paged{loaded: true, more: b.Next != ""}, false
 					a.keepPages()
 				})

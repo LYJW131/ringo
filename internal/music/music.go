@@ -35,11 +35,14 @@ type Artist struct {
 }
 
 type Album struct {
-	ID       string   `json:"id"`
-	Name     string   `json:"name"`
-	ImageURL string   `json:"imageUrl,omitempty"`
-	Artists  []Artist `json:"artists,omitempty"`
-	Released string   `json:"released,omitempty"` // as the source has it, such as 2024-03-01
+	ID string `json:"id"`
+	// CatalogID is the catalog's ID of an album from the listener's library,
+	// where it has one.
+	CatalogID string   `json:"catalogId,omitempty"`
+	Name      string   `json:"name"`
+	ImageURL  string   `json:"imageUrl,omitempty"`
+	Artists   []Artist `json:"artists,omitempty"`
+	Released  string   `json:"released,omitempty"` // as the source has it, such as 2024-03-01
 	// Saved says it is in the listener's library.
 	Saved bool `json:"saved,omitempty"`
 	// Uploaded says some of its songs are the listener's uploads (see

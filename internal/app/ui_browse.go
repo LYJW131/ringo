@@ -26,6 +26,11 @@ type browseData struct {
 	// paged says the page has its next parts joined to it, which loading
 	// it anew would drop: it is, only as asked again (loadBrowse).
 	paged bool
+	// dirty says a local library edit made this page out of date, so its
+	// next open refreshes it in place regardless of listsFresh or paged.
+	dirty bool
+	// gen is bumped on local edits so an older in-flight load is dropped.
+	gen int
 }
 
 // browseID is the page of the source's that r shows, if it shows one.
@@ -57,19 +62,23 @@ func (a *app) loadBrowse(page string, again bool) {
 		d = &browseData{}
 		lib.browses[page] = d
 	}
-	if d.loading || d.page != nil && !again && (d.paged || time.Since(d.at) <= listsFresh) {
+	if d.loading || d.page != nil && !again && !d.dirty && (d.paged || time.Since(d.at) <= listsFresh) {
 		return
 	}
 	d.loading, d.err = true, ""
+	gen := d.gen
 	go func() {
 		b, err := answered(lib.src.Browse(page))
 		a.post(func() {
 			d.loading = false
+			if d.gen != gen {
+				return
+			}
 			if err != nil {
 				d.err = a.problem(err, T("Couldn't load this page"))
 				return
 			}
-			d.page, d.at, d.next, d.paged = b, time.Now(), paged{loaded: true, more: b.Next != ""}, false
+			d.page, d.at, d.next, d.paged, d.dirty = b, time.Now(), paged{loaded: true, more: b.Next != ""}, false, false
 			a.keepPages()
 		})
 	}()
@@ -82,13 +91,14 @@ func (a *app) loadNext(d *browseData) {
 		return
 	}
 	was := d.page
+	gen := d.gen
 	d.next.loading, d.next.err = true, ""
 	go func() {
 		b, err := answered(a.library.src.Browse(was.Next))
 		a.post(func() {
 			d.next.loading = false
-			// Loaded anew meanwhile, from its start.
-			if d.page != was {
+			// Loaded anew or edited locally meanwhile.
+			if d.page != was || d.gen != gen {
 				return
 			}
 			if err != nil {
