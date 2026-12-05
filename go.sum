@@ -2,8 +2,6 @@ github.com/AMDL-Web/amcore-go v0.2.0 h1:rMUzF4sP+qFYafkvboNTnaN8w9Vdr9Aj04B49nE7
 github.com/AMDL-Web/amcore-go v0.2.0/go.mod h1:pHDvx0YzYtgMGJhVPTSVp1DnfDH9yAwIlZwo7eojqsk=
 github.com/AMDL-Web/amcore-go/activity v0.1.0 h1:N7QiybyPTI27XrNXg3PtbAap5laGHyARn6A6iC6AJs0=
 github.com/AMDL-Web/amcore-go/activity v0.1.0/go.mod h1:GoeOmKMCqikz/1aX3oS+0vaEXU/nUTsKqIU2NgLQueI=
-github.com/AMDL-Web/amcore-go/motionvideo v0.1.0 h1:fUsSgHUlp9U1724wkKCE1n41Rbu/kM+PMP6gV12DIAw=
-github.com/AMDL-Web/amcore-go/motionvideo v0.1.0/go.mod h1:EpcDzkVxUN7ZedxfXCWU2qjEXnAv/ilKDAEDMmf0XKg=
 github.com/AMDL-Web/amcore-go/playback v0.1.0 h1:SQaq/6GDt48F3m8FjG6nazYS6BsHZkwxJyb1BPVTTic=
 github.com/AMDL-Web/amcore-go/playback v0.1.0/go.mod h1:fhcNOOv9MPKJPXvrVRp1Fy11vD+q3EeiypmnniRH4vc=
 github.com/AMDL-Web/amcore-go/player v0.1.0 h1:38WrtyZnWGqinCpx01gh5cWFd/DUqcWIj+JZcnMki9I=

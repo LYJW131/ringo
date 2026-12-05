@@ -122,6 +122,5 @@ Ringo 的 Apple Music 部分最初是 MyGo Music 的插件 [mygo-music-apple-mus
 
 - 播放器和界面基础来自 [MyGo Music](https://github.com/egoist/mygo-music)（AGPL-3.0），界面框架是 [MyGo](https://github.com/egoist/mygo)。
 - Apple Music 部分移植自 [mygo-music-apple-music](https://github.com/LYJW131/mygo-music-apple-music)；播放与无损底层共用 [amcore-go](https://github.com/AMDL-Web/amcore-go) 与 [native-lite](https://github.com/AMDL-Web/native-lite)，无损部分的实现基于 [apple-music-downloader](https://github.com/AMDL-Web/apple-music-downloader)、[wrapper](https://github.com/WorldObservationLog/wrapper) 和 [Temari](https://github.com/WorldObservationLog/Temari)。
-- 动态封面用 [FFmpeg](https://ffmpeg.org) 的 H.264 解码器解码（LGPL-2.1 或更高版本），编译成 WebAssembly 后由 [wazero](https://wazero.io)（Apache-2.0）运行；`internal/video/wasm/build.sh` 用固定版本的源码重建它。
-- 高效档的 HE-AAC 用 FFmpeg 的 AAC 解码器解码（LGPL-2.1 或更高版本），同样编译成 WebAssembly 由 wazero 运行；`github.com/AMDL-Web/amcore-go` 的 `player/heaac/wasm/build.sh` 用固定版本的源码重建它。
+- 高效档的 HE-AAC 用 [FFmpeg](https://ffmpeg.org) 的 AAC 解码器解码（LGPL-2.1 或更高版本），编译成 WebAssembly 后由 [wazero](https://wazero.io)（Apache-2.0）运行；`github.com/AMDL-Web/amcore-go` 的 `player/heaac/wasm/build.sh` 用固定版本的源码重建它。
 - 品牌资产的说明见 [brand/README.md](brand/README.md)。Ringo 的名称与图形不使用 Apple 的商标；Apple Music 是 Apple Inc. 的商标。

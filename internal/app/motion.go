@@ -1,8 +1,14 @@
 package app
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
@@ -24,11 +30,7 @@ import (
 // Most of what the source answers doesn't say which covers move, so those
 // that show are asked about, a frame's at a time, once each (motionKnown).
 
-// motionSize is the biggest variant fetched for a place, in pixels. Past
-// these, the next sizes up took about twice the CPU to decode for no
-// difference at the size they show: a card at
-// 436×582 takes some 6% of a core, a page's head at 486² as much, an
-// artist's at 768×432 some 8%.
+// motionSize is the biggest variant fetched for a place, in pixels.
 // motionLeast is the fewest pixels across a cover is asked for at, to move:
 // a card's, some 200 points.
 const motionLeast = 400
@@ -46,50 +48,37 @@ var (
 	motionSquare = motionSize{456, 456, false}
 	motionCard   = motionSize{436, 582, false}
 	motionHead   = motionSize{486, 486, true}
-	motionArtist = motionSize{768, 432, true}
-	// motionArtistMac is an artist's head where the Mac's own decoder plays
-	// it (video.Hardware), as large as Music on the Mac plays it: there it
-	// takes almost no CPU, where FFmpeg's took half a core.
-	motionArtistMac = motionSize{1920, 1080, true}
-	// motionStage is the cover of Now Playing, some 450 points across;
-	// motionStageMac, as sharp as that is on a Retina display, where the
-	// Mac's decoder plays it.
-	motionStage    = motionSize{486, 486, true}
-	motionStageMac = motionSize{960, 960, true}
+	// motionArtist is an artist's head, as large as Music plays it: MyGo's
+	// native ui/video hands decoding to the system media framework.
+	motionArtist = motionSize{1920, 1080, true}
+	// motionStage is the cover of Now Playing, some 450 points across, as
+	// sharp as that is on a Retina display.
+	motionStage = motionSize{960, 960, true}
 )
 
 // artistMotion is the biggest variant fetched for the head of an artist's
 // page on this machine.
-func artistMotion() motionSize {
-	if video.Hardware() {
-		return motionArtistMac
-	}
-	return motionArtist
-}
+func artistMotion() motionSize { return motionArtist }
 
 // stageMotion is the biggest variant fetched for the cover of Now Playing
 // on this machine.
-func stageMotion() motionSize {
-	if video.Hardware() {
-		return motionStageMac
-	}
-	return motionStage
-}
+func stageMotion() motionSize { return motionStage }
 
-// motionPlayers is how many covers decode at once with FFmpeg's decoder:
-// five cards took 20–40% of a core between them on an M4 Pro, so four keep
-// it near a third at most, and a screen of Home shows three or four cards.
-// Others show their still. motionPlayersMac is as many where the Mac's own
-// decoder plays them, which takes almost no CPU: a screen of cards shows a
-// dozen covers.
+// motionFade is how an animated cover fades in over its still once its first
+// frame is ready: a plain one-way fade, without scaling or blur.
+var motionFade = ui.Animation{Duration: 480 * time.Millisecond}
+
+// motionPlayers is how many system video players stay open at once on
+// Windows and Linux (covering a screen of Home's cards without spinning up a
+// dozen media pipelines at once); macOS AVFoundation handles more cheaply.
 const (
-	motionPlayers    = 4
+	motionPlayers    = 6
 	motionPlayersMac = 12
 )
 
 // motionMost is how many covers decode at once on this machine.
 func motionMost() int {
-	if video.Hardware() {
+	if runtime.GOOS == "darwin" {
 		return motionPlayersMac
 	}
 	return motionPlayers
@@ -117,6 +106,7 @@ type motionClip struct {
 	failed  bool
 	prime   bool // of a prime place (motionSize)
 	seen    time.Time
+	cancel  context.CancelFunc
 }
 
 // motionArt keeps the covers' players, and starts them as they show. Its
@@ -125,7 +115,7 @@ type motionArt struct {
 	clips map[string]*motionClip
 	// load fetches and opens a cover's video, on a goroutine; post runs
 	// what it found on the main thread, and redraws.
-	load func(url string, w, h int, size motionSize) (ui.VideoDecoder, error)
+	load func(ctx context.Context, url string, w, h int, size motionSize) (*ui.VideoPlayer, error)
 	post func(func())
 	// later runs a function on the main thread after a while, without
 	// redrawing, to let go of what stopped showing; nil leaves that to the
@@ -136,10 +126,31 @@ type motionArt struct {
 	players int
 	// sighted is when each cover last said it shows, by its clip's key.
 	sighted map[string]time.Time
+	// unsupported is set once the system media framework reports ErrUnsupported.
+	unsupported bool
+	// closed is set by close() during shutdown so no further loads start.
+	closed bool
+	ctx    context.Context
+	cancel context.CancelFunc
+	loads  sync.WaitGroup
 }
 
 func newMotionArt(post func(func())) *motionArt {
-	return &motionArt{clips: map[string]*motionClip{}, load: loadMotion, post: post}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &motionArt{
+		clips:  map[string]*motionClip{},
+		load:   loadMotion,
+		post:   post,
+		ctx:    ctx,
+		cancel: cancel,
+	}
+}
+
+func (m *motionArt) baseCtx() context.Context {
+	if m.ctx == nil {
+		m.ctx, m.cancel = context.WithCancel(context.Background())
+	}
+	return m.ctx
 }
 
 var motionCache = sync.OnceValue(func() *video.Cache {
@@ -147,35 +158,59 @@ var motionCache = sync.OnceValue(func() *video.Cache {
 	if err != nil {
 		return nil
 	}
-	video.SetCacheDir(filepath.Join(dir, "wazero"))
-	return video.NewCache(filepath.Join(dir, "motion"), motionCacheBytes)
+	c := video.NewCache(filepath.Join(dir, "motion"), motionCacheBytes)
+	go c.Trim()
+	return c
+})
+
+var motionHTTP = sync.OnceValue(func() *http.Client {
+	return video.NewHTTPClient()
 })
 
 // loadMotion fetches the variant of a cover's video for w×h pixels, from
-// the cache if it's there, and opens it, for the Mac's own decoder where
-// there is one. The cache keeps it by the variant, which places of other
-// sizes may pick too; the master playlist that says which is a few
-// kilobytes.
-func loadMotion(url string, w, h int, size motionSize) (ui.VideoDecoder, error) {
-	cache := motionCache()
-	v, err := video.Choose(url, w, h, size.w, size.h, music.Fetch)
+// the cache if it's there, and opens it with MyGo's native ui/video player.
+// The cache keeps it by the variant, which places of other sizes may pick
+// too; the master playlist that says which is a few kilobytes.
+func loadMotion(ctx context.Context, url string, w, h int, size motionSize) (*ui.VideoPlayer, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+
+	client := motionHTTP()
+	v, err := video.ChooseHTTP(ctx, client, music.Agent, url, w, h, size.w, size.h)
 	if err != nil {
 		return nil, err
 	}
-	data, ok := cache.Get(v.URI)
-	if !ok {
-		if data, err = video.FetchVariant(v, music.Fetch); err != nil {
+	cache := motionCache()
+	if cache == nil {
+		var buf bytes.Buffer
+		if _, err := video.DownloadVariant(ctx, client, music.Agent, v, &buf, video.DefaultMaxFileBytes); err != nil {
 			return nil, err
 		}
-		cache.Put(v.URI, data)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return video.OpenData(buf.Bytes())
 	}
-	return video.Play(data)
+	path, ok := cache.GetPath(v.URI)
+	if !ok {
+		path, err = cache.PutStream(v.URI, func(dst io.Writer) error {
+			_, err := video.DownloadVariant(ctx, client, music.Agent, v, dst, video.DefaultMaxFileBytes)
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return video.OpenFile(path)
 }
 
 // motionOn reports whether covers move: the listener wants them to, the
 // desktop doesn't ask for less motion, and this machine can decode them.
 func (a *app) motionOn(c *ui.Context) bool {
-	return a.settings.AnimatedArt && !c.Preferences().ReduceMotion && video.Supported()
+	return a.settings.AnimatedArt && !c.Preferences().ReduceMotion && video.Supported() && (a.motion == nil || !a.motion.unsupported)
 }
 
 func (a *app) motionArt() *motionArt {
@@ -206,14 +241,20 @@ func (a *app) motionOver(c *ui.Context, el ui.Element, mv moving, w, h float32, 
 			}
 		}
 	}
-	if p == nil {
+	if p == nil || p.Err() != nil {
 		el.Jump("motion", 0)
 		return
 	}
-	in := el.AnimateTo("motion", 1, artFade)
-	if in <= 0 {
-		return
+	wasReady := p.Ready()
+	var in float32
+	if wasReady {
+		in = el.AnimateTo("motion", 1, motionFade)
+	} else {
+		el.Jump("motion", 0)
 	}
+	// Build ui.Video even before Ready() so MyGo's system engine un-holds the
+	// player, binds window wakeup, and decodes its first frame while staying
+	// transparent until Ready() turns true.
 	v := ui.Video(c.Key("motion"), p).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Radius(radius)
 	if len(focus) == 2 {
 		v.ObjectPosition(focus[0], focus[1])
@@ -221,16 +262,22 @@ func (a *app) motionOver(c *ui.Context, el ui.Element, mv moving, w, h float32, 
 	if in < 1 {
 		v.Opacity(in)
 	}
+	if (!wasReady && p.Ready() && p.Err() == nil) || p.Err() != nil {
+		c.Invalidate()
+	}
 }
 
 // player is the player of the video at url for a place of w×h pixels, nil
-// until it has a frame. Only a cover that shows is played, or takes a
-// player of those that stopped showing; and one shows only when two
-// frames running say so (motionStale apart at most): a list lays out a
-// few rows past its edge now and then, which say they show for a frame,
-// and took players and decoded there, out of sight. again says a frame
-// should follow soon, to see whether a cover seen once shows on.
+// until it opens. Only a cover that shows is played, or takes a player of
+// those that stopped showing; and one shows only when two frames running
+// say so (motionStale apart at most): a list lays out a few rows past its
+// edge now and then, which say they show for a frame, and took players and
+// decoded there, out of sight. again says a frame should follow soon, to
+// see whether a cover seen once shows on.
 func (m *motionArt) player(now time.Time, url string, w, h int, size motionSize, shows bool) (p *ui.VideoPlayer, again bool) {
+	if m.closed || m.unsupported {
+		return nil, false
+	}
 	key := fmt.Sprintf("%s|%dx%d", url, size.w, size.h)
 	if shows {
 		last, seen := m.sighted[key]
@@ -247,6 +294,17 @@ func (m *motionArt) player(now time.Time, url string, w, h int, size motionSize,
 		delete(m.clips, key)
 		cl = nil
 	}
+	if cl != nil && cl.player != nil && cl.player.Err() != nil {
+		err := cl.player.Err()
+		cl.player.Close()
+		cl.player = nil
+		if errors.Is(err, video.ErrUnsupported) {
+			m.unsupported = true
+		}
+		cl.failed = true
+		cl.seen = now
+		return nil, false
+	}
 	switch {
 	case cl != nil && cl.failed:
 		return nil, false
@@ -256,29 +314,49 @@ func (m *motionArt) player(now time.Time, url string, w, h int, size motionSize,
 		if !m.room(now, size.prime) {
 			return nil, false
 		}
-		cl = &motionClip{loading: true, prime: size.prime}
+		clipCtx, clipCancel := context.WithCancel(m.baseCtx())
+		cl = &motionClip{loading: true, prime: size.prime, cancel: clipCancel}
 		m.clips[key] = cl
+		m.loads.Add(1)
 		go func() {
-			dec, err := m.load(url, min(w, size.w), min(h, size.h), size)
-			var p *ui.VideoPlayer
-			if err == nil {
-				// The first frame decodes here, off the main thread.
-				if p, err = ui.NewVideoPlayer(dec); err == nil {
-					p.SetLoop(true)
+			p, err := m.load(clipCtx, url, min(w, size.w), min(h, size.h), size)
+			canceled := clipCtx.Err() != nil
+			clipCancel()
+			m.loads.Done()
+			if canceled {
+				if p != nil {
+					p.Close()
 				}
+				return
 			}
 			m.post(func() {
 				cl.loading = false
-				if m.clips[key] != cl {
+				cl.cancel = nil
+				if m.closed || m.clips[key] != cl {
 					// Let go of while it loaded.
 					if p != nil {
 						p.Close()
 					}
 					return
 				}
-				// A cover that doesn't play shows its still, and isn't
-				// tried again for motionRetry.
-				cl.player, cl.failed = p, err != nil
+				if errors.Is(err, video.ErrUnsupported) {
+					m.unsupported = true
+					cl.failed = true
+					return
+				}
+				if err != nil {
+					if errors.Is(err, context.Canceled) {
+						delete(m.clips, key)
+						return
+					}
+					// A cover that doesn't play shows its still, and isn't
+					// tried again for motionRetry.
+					cl.failed = true
+					return
+				}
+				p.SetLoop(true).SetMuted(true)
+				cl.player = p
+				m.sweepLater()
 			})
 		}()
 	}
@@ -332,17 +410,34 @@ func (m *motionArt) most() int {
 
 // drop lets go of a cover's player, and of its decoder and memory.
 func (m *motionArt) drop(key string) {
-	if cl := m.clips[key]; cl != nil && cl.player != nil {
-		cl.player.Close()
+	if cl := m.clips[key]; cl != nil {
+		if cl.cancel != nil {
+			cl.cancel()
+			cl.cancel = nil
+		}
+		if cl.player != nil {
+			cl.player.Close()
+		}
 	}
 	delete(m.clips, key)
 }
 
-// sweep lets go of the covers that haven't shown for motionKeep; those that
-// failed stay, so as not to be tried again before motionRetry.
+// sweep lets go of the covers that haven't shown for motionKeep, and drops
+// players that hit an asynchronous decoding error; those that failed stay, so
+// as not to be tried again before motionRetry.
 func (m *motionArt) sweep(now time.Time) {
 	for key, cl := range m.clips {
-		if !cl.failed && !cl.loading && now.Sub(cl.seen) >= motionKeep {
+		switch {
+		case cl.player != nil && cl.player.Err() != nil:
+			err := cl.player.Err()
+			cl.player.Close()
+			cl.player = nil
+			if errors.Is(err, video.ErrUnsupported) {
+				m.unsupported = true
+			}
+			cl.failed = true
+			cl.seen = now
+		case !cl.failed && !cl.loading && now.Sub(cl.seen) >= motionKeep:
 			m.drop(key)
 		}
 	}
@@ -356,12 +451,15 @@ func (m *motionArt) sweep(now time.Time) {
 // sweepLater sweeps once covers have had time to stop showing, and again
 // while any has a player.
 func (m *motionArt) sweepLater() {
-	if m.sweeping || m.later == nil {
+	if m.sweeping || m.later == nil || m.closed {
 		return
 	}
 	m.sweeping = true
 	m.later(motionKeep, func() {
 		m.sweeping = false
+		if m.closed {
+			return
+		}
 		m.sweep(time.Now())
 		for _, cl := range m.clips {
 			if cl.player != nil || cl.loading {
@@ -372,14 +470,38 @@ func (m *motionArt) sweepLater() {
 	})
 }
 
-// stop lets go of every cover's player, as covers stop moving.
+// stop lets go of every cover's player and cancels in-flight loads, while
+// keeping motionArt usable when covers show again (for example after hiding
+// the window or toggling Animated Art off and back on).
 func (m *motionArt) stop() {
-	if m == nil {
+	if m == nil || m.closed {
 		return
+	}
+	if m.cancel != nil {
+		m.cancel()
+		m.ctx, m.cancel = context.WithCancel(context.Background())
 	}
 	for key, cl := range m.clips {
 		if !cl.failed {
 			m.drop(key)
 		}
 	}
+	clear(m.sighted)
+}
+
+// close stops all active players and waits for in-flight loads to finish so
+// nothing writes into the cache directory during shutdown.
+func (m *motionArt) close() {
+	if m == nil || m.closed {
+		return
+	}
+	m.closed = true
+	if m.cancel != nil {
+		m.cancel()
+	}
+	m.loads.Wait()
+	for key := range m.clips {
+		m.drop(key)
+	}
+	clear(m.sighted)
 }

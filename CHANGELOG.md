@@ -2,6 +2,13 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.3.9]
+
+### Changed
+
+- Migrated animated cover playback from `amcore-go/motionvideo` (embedded H.264 WebAssembly) to MyGo's native `ui/video` system media engine (AVFoundation on macOS, Media Foundation on Windows, GStreamer on Linux) backed by `amcore-go/hls` and an on-disk cache with immediate post-write LRU trimming.
+- Kept Ringo's plain one-way fade-in transition without scaling or blur (extended slightly to 480ms), `InView()` two-frame debounce, and `prime` slot preemption while stopping active animated-cover players when the main window hides and closing cleanly on quit.
+
 ## [0.3.8]
 
 ### Changed
