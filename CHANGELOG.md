@@ -2,6 +2,14 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.3.10]
+
+### Fixed
+
+- Kept Apple Music library views, detail headers, and sidebar playlists synchronized immediately after edits (adding or removing albums, songs, and playlists, creating/editing/deleting playlists, adding/removing/reordering playlist tracks, and toggling favorites or library membership), eliminating stale UI state during Apple Music's eventual-consistency window.
+- Fixed removing a freshly added catalog album or playlist before Apple Music finishes propagating its library record, and avoided re-showing recently deleted library items across subsequent refreshes.
+- Kept newly created playlists selectable from the sidebar and track action menus right away, updated open library/detail pages reactively without losing scroll or playback context, and cleared stale prefetched pages on library mutations.
+
 ## [0.3.9]
 
 ### Changed
