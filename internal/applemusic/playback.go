@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/AMDL-Web/amcore-go/ampapi"
-	amplayback "github.com/AMDL-Web/amcore-go/playback"
+	"github.com/SyngUp/amcore-hiro-go/ampapi"
+	amplayback "github.com/SyngUp/amcore-hiro-go/playback"
 	"ringo/internal/i18n"
 	"ringo/internal/music"
 )

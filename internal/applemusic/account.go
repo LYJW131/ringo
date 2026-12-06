@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	amcore "github.com/AMDL-Web/amcore-go"
+	amcore "github.com/SyngUp/amcore-hiro-go"
 	"ringo/internal/i18n"
 	"ringo/internal/music"
 )

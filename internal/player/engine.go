@@ -3,7 +3,7 @@ package player
 import (
 	"context"
 
-	engine "github.com/AMDL-Web/amcore-go/player"
+	engine "github.com/SyngUp/amcore-hiro-go/player"
 
 	"ringo/internal/music"
 )

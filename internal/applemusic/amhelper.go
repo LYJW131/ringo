@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	amcore "github.com/AMDL-Web/amcore-go"
-	"github.com/AMDL-Web/amcore-go/amhelper"
+	amcore "github.com/SyngUp/amcore-hiro-go"
+	"github.com/SyngUp/amcore-hiro-go/amhelper"
 
 	"ringo/internal/i18n"
 )

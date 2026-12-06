@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/AMDL-Web/amcore-go/activity"
+	"github.com/SyngUp/amcore-hiro-go/activity"
 	"ringo/internal/music"
 )
 

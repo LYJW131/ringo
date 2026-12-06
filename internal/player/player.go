@@ -7,8 +7,8 @@ import (
 	"slices"
 	"time"
 
-	engine "github.com/AMDL-Web/amcore-go/player"
-	"github.com/AMDL-Web/amcore-go/player/audio"
+	engine "github.com/SyngUp/amcore-hiro-go/player"
+	"github.com/SyngUp/amcore-hiro-go/player/audio"
 	"github.com/egoist/mygo"
 
 	"ringo/internal/i18n"

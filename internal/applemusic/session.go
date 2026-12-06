@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/AMDL-Web/amcore-go/ampapi"
+	"github.com/SyngUp/amcore-hiro-go/ampapi"
 	"ringo/internal/i18n"
 )
 

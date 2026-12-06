@@ -22,11 +22,11 @@ import (
 	"sync"
 	"time"
 
-	amcore "github.com/AMDL-Web/amcore-go"
-	"github.com/AMDL-Web/amcore-go/activity"
-	"github.com/AMDL-Web/amcore-go/amhelper"
-	"github.com/AMDL-Web/amcore-go/ampapi"
-	amplayback "github.com/AMDL-Web/amcore-go/playback"
+	amcore "github.com/SyngUp/amcore-hiro-go"
+	"github.com/SyngUp/amcore-hiro-go/activity"
+	"github.com/SyngUp/amcore-hiro-go/amhelper"
+	"github.com/SyngUp/amcore-hiro-go/ampapi"
+	amplayback "github.com/SyngUp/amcore-hiro-go/playback"
 	"ringo/internal/music"
 )
 

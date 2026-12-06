@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AMDL-Web/amcore-go/amhelper"
-	"github.com/AMDL-Web/amcore-go/ampapi"
+	"github.com/SyngUp/amcore-hiro-go/amhelper"
+	"github.com/SyngUp/amcore-hiro-go/ampapi"
 )
 
 // The tests' stand-ins for what the source reaches: Apple and amhelper

@@ -3,7 +3,7 @@ package applemusic
 import (
 	"strings"
 
-	amlyrics "github.com/AMDL-Web/amcore-go/lyrics"
+	amlyrics "github.com/SyngUp/amcore-hiro-go/lyrics"
 
 	"ringo/internal/i18n"
 	"ringo/internal/music"

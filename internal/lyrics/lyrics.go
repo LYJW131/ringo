@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	amlyrics "github.com/AMDL-Web/amcore-go/lyrics"
+	amlyrics "github.com/SyngUp/amcore-hiro-go/lyrics"
 
 	"ringo/internal/music"
 )
