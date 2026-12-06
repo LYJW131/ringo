@@ -22,11 +22,11 @@ import (
 	"sync"
 	"time"
 
+	amcore "github.com/AMDL-Web/amcore-go"
 	"github.com/AMDL-Web/amcore-go/activity"
 	"github.com/AMDL-Web/amcore-go/amhelper"
 	"github.com/AMDL-Web/amcore-go/ampapi"
 	amplayback "github.com/AMDL-Web/amcore-go/playback"
-	"github.com/AMDL-Web/amcore-go/wrapperhost"
 	"ringo/internal/music"
 )
 
@@ -50,9 +50,6 @@ type Options struct {
 	// so the UI can fill in newly available local cover URLs without waiting
 	// for a window focus cycle or re-querying Apple.
 	OnCoversReady func()
-	// OnNativeRuntimeProgress is called from a background goroutine while the
-	// built-in wrapper runtime is being downloaded, verified or unpacked.
-	OnNativeRuntimeProgress func(NativeRuntimeProgress)
 }
 
 // WebSignIn is a sign-in page to show: URL, until a cookie of each name in
@@ -68,12 +65,11 @@ type WebSignIn struct {
 // Source is Apple Music. Its methods may be called from several goroutines
 // at once.
 type Source struct {
-	dataDir                 string
-	webSignIn               func(WebSignIn) (string, error)
-	openURL                 func(string)
-	onCoversReady           func()
-	onNativeRuntimeProgress func(NativeRuntimeProgress)
-	region                  string
+	dataDir       string
+	webSignIn     func(WebSignIn) (string, error)
+	openURL       func(string)
+	onCoversReady func()
+	region        string
 
 	// Where Apple is, and how it's reached; tests put stand-ins here.
 	client                                     *http.Client
@@ -105,25 +101,12 @@ type Source struct {
 
 	renewMu  sync.Mutex
 	renewing *renewCall
-	watchMu  sync.Mutex
-	watch    *wrapperhost.AccountToken
-	watchOf  string
 
-	// While a built-in wrapper 2FA sign-in is waiting for the verification
-	// code, the local VM must stay alive with its in-memory login session.
-	builtinLoginMu      sync.Mutex
-	pendingBuiltinLogin bool
-	builtinLoginRelease func()
-	builtinLoginTimer   *time.Timer
+	engineMu sync.Mutex
+	engine   *amcore.Manager
 
-	// nativeMirror caches the update-safe copy of native-runtime in dataDir
-	// on Windows so repeated Configure calls never re-hash or flap paths.
-	nativeMirrorOnce sync.Once
-	nativeMirrorRoot []string
-
-	nativeInstall    nativeRuntimeInstaller
-	nativeProgressMu sync.Mutex
-	nativeProgress   NativeRuntimeProgress
+	helperMu sync.Mutex
+	helper   helperServer
 
 	askMu     sync.Mutex
 	asking    int
@@ -157,9 +140,6 @@ type Source struct {
 	warmRunning bool
 	lastWarm    time.Time
 	warmGen     int
-
-	wrapperHostMu sync.Mutex
-	wrapperHostV  *wrapperhost.Host
 
 	coverMu          sync.Mutex
 	coverURLs        map[string]string
@@ -212,12 +192,11 @@ var (
 func New(o Options) *Source {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Source{
-		dataDir:                 o.DataDir,
-		webSignIn:               o.WebSignIn,
-		openURL:                 o.OpenURL,
-		onCoversReady:           o.OnCoversReady,
-		onNativeRuntimeProgress: o.OnNativeRuntimeProgress,
-		region:                  o.Region,
+		dataDir:       o.DataDir,
+		webSignIn:     o.WebSignIn,
+		openURL:       o.OpenURL,
+		onCoversReady: o.OnCoversReady,
+		region:        o.Region,
 		sfInfo:                  map[string]*storefrontInfo{},
 		gate:                    ampapi.NewRequestGate(8, 20, 40),
 		retryDelay:              ampapi.DefaultRetryDelay,
@@ -270,7 +249,6 @@ func (s *Source) Close() {
 	case <-done:
 	case <-time.After(5 * time.Second):
 	}
-	s.releaseBuiltinLogin()
 	s.stopHelper()
 }
 
@@ -335,17 +313,6 @@ func (s *Source) RemoveAccount(id string) error {
 		s.stopWarming()
 	}
 	return s.removeAccount(id)
-}
-
-func (s *Source) ProbeRemoteWrapper(wrapperURL, wrapperKey string) (*music.RemoteWrapperInfo, error) {
-	defer s.asked(false)()
-	return s.probeRemoteWrapper(wrapperURL, wrapperKey)
-}
-
-func (s *Source) SignInRemoteWeb(wrapperURL, wrapperKey string) (*music.Account, error) {
-	defer s.asked(true)()
-	s.stopWarming()
-	return s.signInRemoteWeb(wrapperURL, wrapperKey)
 }
 
 func (s *Source) Account() (*music.Account, error) {

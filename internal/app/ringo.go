@@ -61,10 +61,6 @@ func accountMethodName(method string) string {
 		return T("Web sign-in")
 	case music.SignInMethodToken:
 		return T("Manual token")
-	case music.SignInMethodRemote:
-		return T("Remote wrapper")
-	case music.SignInMethodRemoteToken:
-		return T("Remote wrapper + token")
 	case music.SignInMethodBuiltin:
 		return T("Apple ID")
 	}

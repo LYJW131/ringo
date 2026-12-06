@@ -25,21 +25,14 @@ func (a *app) newSource() music.Source {
 		music.CoverCacheDir = filepath.Join(dir, "covers")
 	}
 	src := applemusic.New(applemusic.Options{
-		DataDir:                 userDataDir("apple-music"),
-		WebSignIn:               a.webSignIn,
-		OpenURL:                 a.openURL,
-		OnCoversReady:           a.onCoversReady,
-		OnNativeRuntimeProgress: a.onNativeRuntimeProgress,
-		Region:                  systemRegion(),
+		DataDir:       userDataDir("apple-music"),
+		WebSignIn:     a.webSignIn,
+		OpenURL:       a.openURL,
+		OnCoversReady: a.onCoversReady,
+		Region:        systemRegion(),
 	})
 	music.CoverResolver = src.ResolveCover
 	return src
-}
-
-func (a *app) onNativeRuntimeProgress(p applemusic.NativeRuntimeProgress) {
-	a.post(func() {
-		a.nativeRuntime = p
-	})
 }
 
 // systemRegion is the country or region of the first of the system's

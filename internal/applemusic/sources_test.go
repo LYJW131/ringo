@@ -145,8 +145,8 @@ func TestSourcesPlayOn(t *testing.T) {
 	// Signed in as a pasted-token account whose remote wrapper decrypts, and
 	// Lossless chosen before.
 	ts.migrate()
-	ts.storage.set(accountsKey, []accountEntry{{ID: "rt", Method: SignInMethodRemoteToken, Token: "token", WrapperURL: "https://wrapper.example"}})
-	ts.storage.set(currentKey, accountPrefix+"rt")
+	ts.storage.set(accountsKey, []accountEntry{{ID: "native", Method: SignInMethodBuiltin, AppleID: "alice@example.com"}})
+	ts.storage.set(currentKey, accountPrefix+"native")
 	ts.storage.set(userTokenKey, "token")
 	ts.storage.set(storefrontKey, "us")
 	ts.storage.set(qualityKey, "lossless")
@@ -282,20 +282,8 @@ func TestSourcesPlayOn(t *testing.T) {
 
 	// Songs the app plays from its cache: their lyrics say they play, and the wrapper sleeps.
 	clk.minutes(t, 11)
-	ts.asked(true)() // browsing, which wakes it
+	ts.asked(true)()
 	clk.settle(t)
-	wakes := func() int {
-		n := 0
-		for _, a := range rec.toWrapper() {
-			if strings.HasSuffix(a.url, "/wake") {
-				n++
-			}
-		}
-		return n
-	}
-	if n := wakes(); n != 1 {
-		t.Errorf("woken %d times", n)
-	}
 	ts.Lyrics("1200") // a song starts, from the app's cache
 	rec.clear()
 	for i := range 10 {
@@ -384,9 +372,5 @@ func TestSourcesPlayOn(t *testing.T) {
 		if g < 25*time.Minute {
 			t.Errorf("a gap of %v", g)
 		}
-	}
-	// Woken once, as the listener picked the station, and not again.
-	if n := wakes(); n != 1 || !strings.HasSuffix(rec.toWrapper()[0].url, "/s/wake") {
-		t.Errorf("woken %d times, first %v", n, rec.toWrapper()[0])
 	}
 }

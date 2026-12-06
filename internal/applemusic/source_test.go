@@ -2,9 +2,7 @@ package applemusic
 
 import (
 	"errors"
-	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,12 +81,6 @@ func TestAddingWhatIsntAToken(t *testing.T) {
 
 // The real amhelper starts as the settings say, again when they change, and stops with the source.
 func TestHelperFollowsSettings(t *testing.T) {
-	wrapper := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"code":0,"msg":"SUCCESS","data":{"ready":true,"regions":[],"instances":[]}}`)
-	}))
-	defer wrapper.Close()
-
 	s := New(Options{DataDir: t.TempDir()})
 	defer s.Close()
 	base, err := s.helperBase()
@@ -101,15 +93,18 @@ func TestHelperFollowsSettings(t *testing.T) {
 	}
 	res.Body.Close()
 	if res.StatusCode != http.StatusBadGateway {
-		t.Errorf("status without a wrapper: %d", res.StatusCode)
+		t.Errorf("status without a native account: %d", res.StatusCode)
 	}
 	if again, _ := s.helperBase(); again != base {
 		t.Error("started again with the same settings")
 	}
-	s.storage.set(accountsKey, []accountEntry{{ID: "remote", Method: SignInMethodRemote, WrapperURL: wrapper.URL}})
-	s.storage.set(currentKey, accountPrefix+"remote")
+	s.storage.set(accountsKey, []accountEntry{{ID: "native", Method: SignInMethodBuiltin, AppleID: "alice@example.com"}})
+	s.storage.set(currentKey, accountPrefix+"native")
+	if err := s.configureCurrentEngine(); err != nil {
+		t.Fatal(err)
+	}
 	if again, _ := s.helperBase(); again != base {
-		t.Error("started again for a new wrapper instead of following it")
+		t.Error("started again instead of reusing helper")
 	}
 	res, err = http.Get(base + "/status")
 	if err != nil {
@@ -117,7 +112,7 @@ func TestHelperFollowsSettings(t *testing.T) {
 	}
 	res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		t.Errorf("status with the new wrapper: %d", res.StatusCode)
+		t.Errorf("status with native engine: %d", res.StatusCode)
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/AMDL-Web/amcore-go/ampapi"
@@ -65,22 +64,11 @@ func (s *Source) playbackResolver() *amplayback.Resolver {
 		Storefront: func(ctx context.Context) (string, error) {
 			return s.storefront()
 		},
-		WrapperEndpoint: func(ctx context.Context) (amplayback.Endpoint, error) {
+		FairPlayReady: func(ctx context.Context) error {
 			if !s.hasWrapper() {
-				return amplayback.Endpoint{}, amplayback.ErrNoWrapper
+				return amplayback.ErrNoFairPlay
 			}
-			if err := s.ensureWrapper(ctx); err != nil {
-				return amplayback.Endpoint{}, err
-			}
-			h, err := s.configuredWrapperHost()
-			if err != nil {
-				return amplayback.Endpoint{}, err
-			}
-			ep, err := h.Endpoint(ctx)
-			if err != nil {
-				return amplayback.Endpoint{}, err
-			}
-			return amplayback.Endpoint{URL: ep.URL, Key: ep.Key, Mode: ep.Mode}, nil
+			return nil
 		},
 		HelperBase: func(ctx context.Context) (string, error) {
 			return s.helperBase()
@@ -167,14 +155,6 @@ func (s *Source) stream(id, quality string) (*music.Stream, error) {
 	st, err := s.playbackResolver().Resolve(s.ctx, playbackRequest(id, quality, false))
 	if err != nil {
 		return nil, streamFailure(err)
-	}
-	// A cached FairPlay plan returns the helper /song/ URL without invoking
-	// WrapperEndpoint again. Ensure the local wrapper is awake in case it shut
-	// down after idling.
-	if s.hasWrapper() && strings.Contains(st.URL, "/song/") {
-		if err := s.ensureWrapper(s.ctx); err != nil {
-			return nil, streamFailure(err)
-		}
 	}
 	return musicStream(st), nil
 }

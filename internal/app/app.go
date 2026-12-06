@@ -12,7 +12,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/AMDL-Web/amcore-go/player/audio"
-	"ringo/internal/applemusic"
 	"ringo/internal/i18n"
 	"ringo/internal/music"
 	"ringo/internal/player"
@@ -80,7 +79,6 @@ type app struct {
 	deleting      deleteDialog       // whether to delete a playlist, asked
 	toast         string             // a message to show once
 	settingText   map[string]*string // the text settings, as being typed
-	nativeRuntime applemusic.NativeRuntimeProgress
 
 	trackList ui.ListState
 	// Where the page and the sidebar are scrolled, kept while Now Playing

@@ -140,20 +140,6 @@ func (a *app) startWebSignIn(inSettings bool) {
 	a.startSignIn()
 }
 
-// startRemoteWebSignIn opens Apple's web sign-in page and binds the resulting
-// account to a remote wrapper for decrypt-only lossless playback.
-func (a *app) startRemoteWebSignIn(inSettings bool, wrapperURL, wrapperKey string) {
-	conn := a.library.remoteConnector()
-	if conn == nil {
-		a.adding.err = T("This source doesn't support web sign-in with a remote wrapper.")
-		return
-	}
-	a.signIn = signInDialog{open: !inSettings && a.signIn.open, lib: a.library, here: inSettings, gen: a.signIn.gen + 1}
-	a.startSignInWith(func() (*music.Account, error) {
-		return conn.SignInRemoteWeb(wrapperURL, wrapperKey)
-	})
-}
-
 // cancelSignIn aborts an in-flight web sign-in and closes its window.
 func (a *app) cancelSignIn() {
 	a.signIn.gen++
@@ -239,12 +225,6 @@ func (a *app) signOut() {
 func (l *library) switcher() music.Switcher {
 	sw, _ := l.src.(music.Switcher)
 	return sw
-}
-
-// remoteConnector is the source as a music.RemoteWrapperConnector, if supported.
-func (l *library) remoteConnector() music.RemoteWrapperConnector {
-	c, _ := l.src.(music.RemoteWrapperConnector)
-	return c
 }
 
 // choicesKept is how long the accounts listed are shown before they're
@@ -413,106 +393,6 @@ func (a *app) removeAccount(id string) {
 	}()
 }
 
-// probeRemoteWrapper connects to the remote wrapper in step 1 without altering
-// the currently active wrapper, then advances the form to step 2 with its
-// ready accounts (or the decrypt-only sign-in options when it provides none).
-func (a *app) probeRemoteWrapper() {
-	conn := a.library.remoteConnector()
-	add := &a.adding
-	if conn == nil || add.remoteProbing || add.busy {
-		return
-	}
-	wrapperURL := strings.TrimSpace(add.wrapper)
-	wrapperKey := strings.TrimSpace(add.key)
-	add.probeGen++
-	gen := add.probeGen
-	add.remoteProbing, add.err = true, ""
-	go func() {
-		info, err := conn.ProbeRemoteWrapper(wrapperURL, wrapperKey)
-		a.post(func() {
-			if add.probeGen != gen {
-				return
-			}
-			add.remoteProbing = false
-			if err != nil {
-				add.err = errText(err)
-				return
-			}
-			add.remoteConnected = true
-			add.remoteURL = info.URL
-			if add.remoteURL == "" {
-				add.remoteURL = strings.TrimRight(wrapperURL, "/")
-			}
-			add.wrapper = add.remoteURL
-			add.remoteAccounts = info.Accounts
-			add.remoteSelected = map[int]bool{}
-			for i, acct := range info.Accounts {
-				if acct.Ready {
-					add.remoteSelected[i] = true
-				}
-			}
-			add.remoteOwnAccount = false
-			add.showToken = false
-			add.token = ""
-			add.err = ""
-		})
-	}()
-}
-
-// addRemoteWrapperAccounts adds one or more accounts selected from a connected
-// remote wrapper. Accounts are added in reverse order so the first selected
-// account becomes the active one.
-func (a *app) addRemoteWrapperAccounts(wrapperURL, wrapperKey string, selectors []string) {
-	lib := a.library
-	sw := lib.switcher()
-	add := &a.adding
-	if sw == nil || add.busy || len(selectors) == 0 {
-		return
-	}
-	add.busy, add.err = true, ""
-	go func() {
-		var (
-			lastAcc *music.Account
-			added   int
-			firstEr error
-		)
-		for i := len(selectors) - 1; i >= 0; i-- {
-			acc, err := sw.AddAccount(music.SignInMethodRemote, music.AccountFields{
-				WrapperURL: wrapperURL,
-				WrapperKey: wrapperKey,
-				Selector:   selectors[i],
-			})
-			if err != nil {
-				firstEr = err
-				break
-			}
-			lastAcc = acc
-			added++
-		}
-		a.post(func() {
-			add.busy = false
-			if firstEr != nil {
-				if added > 0 {
-					lib.choicesAt = time.Time{}
-					a.loadAccounts(false)
-					if lastAcc != nil {
-						lib.account = lastAcc
-						a.afterAccount()
-					}
-				}
-				add.err = errText(firstEr)
-				return
-			}
-			*add = addingAccount{}
-			a.settingsPage = "account"
-			a.signIn.open = false
-			lib.account = lastAcc
-			lib.needsSetup, lib.setupReason = false, ""
-			a.afterAccount()
-		})
-	}()
-}
-
 // addingAccount is the Add Account… of the settings, opened: the ways to
 // add one, and the token being pasted.
 type addingAccount struct {
@@ -520,8 +400,6 @@ type addingAccount struct {
 	editing   string
 	showToken bool
 	token     string
-	wrapper   string
-	key       string
 	selector  string
 	appleID   string
 	password  string
@@ -529,26 +407,15 @@ type addingAccount struct {
 	needsCode bool
 	busy      bool
 	err       string
-
-	// Two-step remote wrapper flow.
-	probeGen         int
-	remoteProbing    bool
-	remoteConnected  bool
-	remoteURL        string
-	remoteAccounts   []music.RemoteWrapperAccount
-	remoteSelected   map[int]bool
-	remoteOwnAccount bool
 }
 
 func (a addingAccount) fields() music.AccountFields {
 	return music.AccountFields{
-		Token:      a.token,
-		WrapperURL: a.wrapper,
-		WrapperKey: a.key,
-		Selector:   a.selector,
-		AppleID:    a.appleID,
-		Password:   a.password,
-		Code:       a.code,
+		Token:    a.token,
+		Selector: a.selector,
+		AppleID:  a.appleID,
+		Password: a.password,
+		Code:     a.code,
 	}
 }
 

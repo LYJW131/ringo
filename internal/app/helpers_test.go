@@ -102,10 +102,6 @@ type fakeSource struct {
 	fieldsOfAccount func(id string) (music.AccountFields, error)
 	updateAccount   func(id string, fields music.AccountFields) error
 	removeAccount   func(id string) error
-
-	// music.RemoteWrapperConnector.
-	probeRemoteWrapper func(wrapperURL, wrapperKey string) (*music.RemoteWrapperInfo, error)
-	signInRemoteWeb    func(wrapperURL, wrapperKey string) (*music.Account, error)
 }
 
 func newFakeSource() *fakeSource { return &fakeSource{vals: map[string]string{}} }
@@ -345,23 +341,10 @@ func (s *fakeSource) RemoveAccount(id string) error {
 	}
 	return s.removeAccount(id)
 }
-func (s *fakeSource) ProbeRemoteWrapper(wrapperURL, wrapperKey string) (*music.RemoteWrapperInfo, error) {
-	if s.probeRemoteWrapper == nil {
-		return &music.RemoteWrapperInfo{URL: wrapperURL, StatusSupported: true}, nil
-	}
-	return s.probeRemoteWrapper(wrapperURL, wrapperKey)
-}
-func (s *fakeSource) SignInRemoteWeb(wrapperURL, wrapperKey string) (*music.Account, error) {
-	if s.signInRemoteWeb == nil {
-		return nil, music.ErrUnsupported
-	}
-	return s.signInRemoteWeb(wrapperURL, wrapperKey)
-}
 
 var (
-	_ music.Switcher               = (*fakeSource)(nil)
-	_ music.RemoteWrapperConnector = (*fakeSource)(nil)
-	_ music.Source                 = (*fakeSource)(nil)
+	_ music.Switcher = (*fakeSource)(nil)
+	_ music.Source   = (*fakeSource)(nil)
 )
 
 // newTestApp is an app whose source is a fakeSource (fake), started as if

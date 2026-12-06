@@ -225,24 +225,20 @@ type Account struct {
 
 // The sign-in methods an account carries.
 const (
-	SignInMethodWeb         = "web"
-	SignInMethodToken       = "token"
-	SignInMethodRemote      = "remote"
-	SignInMethodRemoteToken = "remote-token"
-	SignInMethodBuiltin     = "builtin"
+	SignInMethodWeb     = "web"
+	SignInMethodToken   = "token"
+	SignInMethodBuiltin = "builtin"
 )
 
 // AccountFields are what adding or editing an account takes. A source uses
 // the fields of the sign-in method chosen and ignores the rest. Secrets are
 // kept only as the source already keeps its accounts, and never logged.
 type AccountFields struct {
-	Token      string `json:"token,omitempty"`
-	WrapperURL string `json:"wrapperUrl,omitempty"`
-	WrapperKey string `json:"wrapperKey,omitempty"`
-	Selector   string `json:"selector,omitempty"`
-	AppleID    string `json:"appleId,omitempty"`
-	Password   string `json:"-"`
-	Code       string `json:"-"`
+	Token    string `json:"token,omitempty"`
+	Selector string `json:"selector,omitempty"`
+	AppleID  string `json:"appleId,omitempty"`
+	Password string `json:"-"`
+	Code     string `json:"-"`
 }
 
 // NeedsCodeError says a sign-in needs Apple's two-factor code before it can
@@ -277,29 +273,6 @@ type Switcher interface {
 	// RemoveAccount forgets an account signed in to here. Removing the
 	// current one switches to the one used last, or signs out when none is left.
 	RemoveAccount(id string) error
-}
-
-// RemoteWrapperAccount is one account reported by a remote wrapper's /status.
-type RemoteWrapperAccount struct {
-	ID     string `json:"id"`
-	Name   string `json:"name,omitempty"`
-	Region string `json:"region,omitempty"`
-	Ready  bool   `json:"ready"`
-}
-
-// RemoteWrapperInfo describes a remote wrapper after connecting to it.
-type RemoteWrapperInfo struct {
-	URL             string                 `json:"url"`
-	StatusSupported bool                   `json:"statusSupported"`
-	Accounts        []RemoteWrapperAccount `json:"accounts,omitempty"`
-}
-
-// RemoteWrapperConnector is an optional interface for sources that can inspect
-// a remote wrapper for its available accounts and sign in via Apple's web page
-// using that wrapper solely for decryption.
-type RemoteWrapperConnector interface {
-	ProbeRemoteWrapper(wrapperURL, wrapperKey string) (*RemoteWrapperInfo, error)
-	SignInRemoteWeb(wrapperURL, wrapperKey string) (*Account, error)
 }
 
 // AccountChoice is an account a Switcher can switch to.
