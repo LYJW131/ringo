@@ -117,6 +117,7 @@ func (s *Source) wrapperHost() (*wrapperhost.Host, error) {
 	client := *s.client
 	h, err := wrapperhost.New(wrapperhost.Options{
 		HTTPClient: &client,
+		EnableHiro: true,
 		StartAmhelper: func(cfg amhelper.Config) (wrapperhost.AmhelperServer, error) {
 			helper, err := s.startHelper(cfg)
 			if err != nil {
@@ -287,10 +288,17 @@ func wrapperHostError(err error) error {
 	return fail(he.Code, localizeWrapperMessage(he.Message))
 }
 
+// usesLocalHiro reports whether the built-in local wrapper uses the pure-Go
+// in-process Hiro hub, which needs no external native-lite runtime download.
+func (s *Source) usesLocalHiro() bool {
+	h, err := s.wrapperHost()
+	return err == nil && h.LocalBackend() == "hiro"
+}
+
 // ensureWrapper starts the local wrapper when it's the active one; a remote
 // one is only named, not woken, here.
 func (s *Source) ensureWrapper(ctx context.Context) error {
-	if a, ok := s.currentAccount(); ok && a.Method == SignInMethodBuiltin {
+	if a, ok := s.currentAccount(); ok && a.Method == SignInMethodBuiltin && !s.usesLocalHiro() {
 		if err := s.ensureNativeRuntime(ctx); err != nil {
 			return fail("setup", i18n.Tf("Couldn't download the built-in wrapper component: %s", err.Error()))
 		}

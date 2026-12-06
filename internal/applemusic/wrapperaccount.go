@@ -116,7 +116,7 @@ func appleIDOfWrapperName(name string) string {
 // applying wrapperhost's exact selection: instance ID or Apple ID, and empty
 // for the only or first ready account.
 func (s *Source) probeWrapperAccount(a accountEntry) (selector, appleID, region string, err error) {
-	if a.Method == SignInMethodBuiltin {
+	if a.Method == SignInMethodBuiltin && !s.usesLocalHiro() {
 		if err := s.ensureNativeRuntime(s.ctx); err != nil {
 			return "", "", "", fail("setup", i18n.Tf("Couldn't download the built-in wrapper component: %s", err.Error()))
 		}
@@ -253,7 +253,7 @@ func (s *Source) doRenew() (string, error) {
 	if !ok || !wrapperSuppliesToken(a.Method) || was.Of != wrapperOfAccount(a) {
 		return "", nil
 	}
-	if a.Method == SignInMethodBuiltin {
+	if a.Method == SignInMethodBuiltin && !s.usesLocalHiro() {
 		if err := s.ensureNativeRuntime(s.ctx); err != nil {
 			return "", fail("setup", i18n.Tf("Couldn't download the built-in wrapper component: %s", err.Error()))
 		}

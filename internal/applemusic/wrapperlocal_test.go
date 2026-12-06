@@ -52,7 +52,38 @@ func TestWrapperModeSelection(t *testing.T) {
 	if got := ts.wrapperMode(); got != "none" {
 		t.Fatalf("a manual-token account uses no wrapper: %s", got)
 	}
+}
 
+func TestLocalHiroZeroRuntimeBoot(t *testing.T) {
+	ts := New(Options{DataDir: t.TempDir()})
+	defer ts.Close()
+	a := accountEntry{ID: "local", Method: SignInMethodBuiltin}
+	ts.storage.set(accountsKey, []accountEntry{a})
+	ts.storage.set(currentKey, a.choiceID())
+
+	if !ts.usesLocalHiro() {
+		t.Fatal("expected local Hiro backend enabled")
+	}
+	if !ts.HasWrapper() {
+		t.Fatal("HasWrapper = false, want true without external runtime")
+	}
+	if err := ts.ensureWrapper(ts.ctx); err != nil {
+		t.Fatalf("ensureWrapper: %v", err)
+	}
+	h, err := ts.configuredWrapperHost()
+	if err != nil {
+		t.Fatalf("configuredWrapperHost: %v", err)
+	}
+	if got := h.LocalBackend(); got != "hiro" {
+		t.Fatalf("LocalBackend = %q, want hiro", got)
+	}
+	st, err := h.Status(ts.ctx)
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+	if st.Mode != "local" || !st.Ready {
+		t.Fatalf("Status = %+v, want local/ready", st)
+	}
 }
 
 // TestLocalWrapperSmoke exercises Ringo's own source path against the real
