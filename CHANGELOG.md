@@ -2,6 +2,18 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.3.11]
+
+### Changed
+
+- Upgraded `amcore-go/wrapperhost` to `v0.3.1`.
+- Updated the on-demand `AMDL-Web/native-lite` runtime pin to `runtime-328e072ab371` across macOS (arm64), Windows (x64), and Linux (x64).
+
+### Fixed
+
+- Fixed Windows DRM `adamId` 64-bit handling and SysV LP64 guest ABI in the built-in `native-lite` runtime (`runtime-328e072ab371`).
+- Fixed TLS fallback when host libcurl on macOS/Linux returns `CURLE_NOT_BUILT_IN` and added periodic Linux RSS/thread stats reporting for supervisor recycle in the built-in `native-lite` runtime.
+
 ## [0.3.10]
 
 ### Fixed
