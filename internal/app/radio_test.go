@@ -132,3 +132,19 @@ func TestRadioName(t *testing.T) {
 		t.Errorf("station %q of something else", id)
 	}
 }
+
+// A live radio station (st.Live == true) plays directly via its ra.* stream ID
+// without calling StationNext.
+func TestLiveStationPlaysStreamDirectly(t *testing.T) {
+	a, _ := radioApp()
+	fake(a).stationNext = func(string) ([]music.Track, error) {
+		t.Error("live radio must not call StationNext")
+		return nil, nil
+	}
+	live := music.Station{ID: "ra.978194965", Name: "Apple Music 1", Subtitle: "The Zane Lowe Show", Live: true}
+	a.playStation(&live)
+	cur := a.pl.Current()
+	if cur == nil || cur.ID != "ra.978194965" || cur.Name != "Apple Music 1" {
+		t.Fatalf("live station current track = %+v", cur)
+	}
+}

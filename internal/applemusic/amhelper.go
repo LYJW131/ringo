@@ -16,9 +16,9 @@ import (
 	"ringo/internal/i18n"
 )
 
-// amhelper decrypts Apple Music streams in-process (FairPlay directly via
-// *amcore.Manager and Widevine AAC-LC via widevine) and serves them locally
-// on 127.0.0.1 for the player. It also caches private playlist covers.
+// amhelper decrypts Apple Music streams in-process (FairPlay & Live Radio
+// directly via *amcore.Manager) and serves them locally on 127.0.0.1 for the
+// player. It also caches private playlist covers and iCloud uploads.
 
 // helperServer is a running amhelper; tests may stand one in.
 type helperServer interface {

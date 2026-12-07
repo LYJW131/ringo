@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/i18n"
@@ -449,7 +448,10 @@ func TestSignInAndOut(t *testing.T) {
 	a := newTestApp()
 	ch := posts(a)
 	f := fake(a)
-	f.signIn = func() (*music.Account, error) {
+	f.addAccount = func(method string, fields music.AccountFields) (*music.Account, error) {
+		if method != music.SignInMethodBuiltin || fields.AppleID != "xiaoming@example.com" || fields.Password != "secret" {
+			t.Errorf("addAccount(%q, %+v)", method, fields)
+		}
 		asked <- struct{}{}
 		return &music.Account{ID: "1", Name: "小明"}, nil
 	}
@@ -464,11 +466,10 @@ func TestSignInAndOut(t *testing.T) {
 	if !a.signIn.open {
 		t.Fatal("onboarding didn't open")
 	}
-	if err := tt.Click("Web"); err != nil {
-		t.Fatal(err)
-	}
+	a.adding.appleID = "xiaoming@example.com"
+	a.adding.password = "secret"
 	settled(tt)
-	if err := tt.Click("Sign In on Apple's Page"); err != nil {
+	if err := tt.Click("Sign In"); err != nil {
 		t.Fatal(err)
 	}
 	wait(t, asked, "signing in")
@@ -526,41 +527,9 @@ func TestSignInFromSettingsAsksThere(t *testing.T) {
 	}
 }
 
-// Sign In from Add Account in settings anchors the web sign-in window to the
-// settings window so it opens above Settings instead of behind it.
-func TestSignInFromSettingsTargetsSettingsWindow(t *testing.T) {
-	a := newTestApp()
-	mainWin := &mygo.Window{}
-	settingsWin := &mygo.Window{}
-	a.win = mainWin
-	a.settingsWin = settingsWin
-	asked := make(chan struct{}, 1)
-	fake(a).signIn = func() (*music.Account, error) {
-		asked <- struct{}{}
-		return nil, errors.New("cancelled")
-	}
-	a.openAddAccount()
-	tt := ui.NewTester(a.settingsView, 780, 640)
-	settled(tt)
-	if err := tt.Click("Web"); err != nil {
-		t.Fatal(err)
-	}
-	settled(tt)
-	if err := tt.Click("Sign In on Apple's Page"); err != nil {
-		t.Fatal(err)
-	}
-	wait(t, asked, "web sign-in")
-	if got := a.signInOver.Load(); got != settingsWin {
-		t.Fatalf("signInOver = %p, want settingsWin %p (mainWin %p)", got, settingsWin, mainWin)
-	}
-}
-
-// Add Account defaults to Apple ID and switches cleanly between Apple ID, Web
-// (with collapsible manual token), and the two-step Remote Wrapper flow:
-//  1. Connect -> lists ready accounts from the wrapper for multi-select batch add.
-//  2. Connect to a wrapper without accounts -> offers Apple Web sign-in and
-//     Media User Token (decrypt-only) sign-in.
-func TestAddAccountTabsNativeAndWeb(t *testing.T) {
+// Add Account defaults to native Apple ID and does not expose removed Web or
+// Remote Wrapper tabs.
+func TestAddAccountNativeOnly(t *testing.T) {
 	a := newTestApp()
 	withAccounts(a, "own:1")
 	a.openAddAccount()
@@ -569,97 +538,14 @@ func TestAddAccountTabsNativeAndWeb(t *testing.T) {
 	if a.adding.method != music.SignInMethodBuiltin {
 		t.Fatalf("default method = %q, want builtin", a.adding.method)
 	}
-	if err := tt.Click("Web"); err != nil {
-		t.Fatal(err)
+	if _, ok := tt.Find("Apple ID"); !ok {
+		t.Fatal("Apple ID field should be visible")
 	}
-	settled(tt)
-	if _, ok := tt.Find("Media User Token"); ok {
-		t.Fatal("manual token field should start collapsed")
-	}
-	if err := tt.Click("Use a Media User Token"); err != nil {
-		t.Fatal(err)
-	}
-	settled(tt)
-	if !a.adding.showToken {
-		t.Fatal("toggle did not expand manual token")
+	if _, ok := tt.Find("Web"); ok {
+		t.Fatal("Web tab should be removed in native-only mode")
 	}
 	if _, ok := tt.Find("Remote Wrapper"); ok {
-		t.Fatal("Remote Wrapper tab should be removed in native mode")
-	}
-}
-
-// A sign-in that fails says why in its dialog, ready to try again.
-func TestSignInFails(t *testing.T) {
-	a := newTestApp()
-	ch := posts(a)
-	fake(a).signIn = func() (*music.Account, error) { return nil, errors.New("the code expired") }
-	a.promptSignIn()
-	a.startSignIn()
-	if !a.signIn.waiting {
-		t.Fatal("not waiting")
-	}
-	runPost(t, ch)
-	if !a.signIn.open || a.signIn.waiting || a.signIn.err != "the code expired" || a.account != nil {
-		t.Errorf("the dialog is %+v, account %+v", a.signIn, a.account)
-	}
-}
-
-// Web sign-in on the onboarding page shows its error inline when it fails and
-// shows waiting + Cancel while an active sign-in is in flight.
-func TestSignInFailingAtOnceStaysPut(t *testing.T) {
-	a := newTestApp()
-	ch := posts(a)
-	msg := "Paste your session's cookie in Settings > Plugins > Example, which says how to find it"
-	slow := make(chan struct{})
-	var hold chan struct{}
-	fake(a).signIn = func() (*music.Account, error) {
-		if hold != nil {
-			<-hold
-		}
-		return nil, errors.New(msg)
-	}
-	tt := ui.NewTester(a.view, 900, 700)
-	a.promptSignIn()
-	settled(tt)
-	if err := tt.Click(T("Web")); err != nil {
-		t.Fatal(err)
-	}
-	settled(tt)
-	if err := tt.Click(T("Sign In on Apple's Page")); err != nil {
-		t.Fatal(err)
-	}
-	runPost(t, ch)
-	settled(tt)
-	if _, ok := tt.Find(msg); !ok {
-		t.Fatalf("doesn't say why: %q", tt.Texts())
-	}
-
-	hold = slow
-	if err := tt.Click(T("Sign In on Apple's Page")); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if _, ok := tt.Find(T("Waiting for you to finish signing in…")); !ok {
-		t.Errorf("doesn't say it's waiting: %q", tt.Texts())
-	}
-	close(slow)
-	runPost(t, ch)
-}
-
-// A sign-in that ends after the dialog was put away still counts, with what's the
-// listener's loaded anew.
-func TestSignInEndsAfterDialog(t *testing.T) {
-	a := newTestApp()
-	ch := posts(a)
-	f := fake(a)
-	f.signIn = func() (*music.Account, error) { return &music.Account{ID: "1", Name: "小明"}, nil }
-	f.playlists = func() ([]music.Playlist, error) { return []music.Playlist{{ID: "10", Name: "通勤", Mine: true}}, nil }
-	a.promptSignIn()
-	a.startSignIn()
-	a.signIn.open = false
-	until(t, ch, func() bool { return a.account != nil && len(a.mine) > 0 })
-	if a.signIn.open {
-		t.Error("the dialog came back")
+		t.Fatal("Remote Wrapper tab should be removed in native-only mode")
 	}
 }
 

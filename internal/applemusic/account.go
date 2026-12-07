@@ -3,7 +3,6 @@ package applemusic
 import (
 	"cmp"
 	"errors"
-	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -74,64 +73,14 @@ type accountEntry struct {
 func (a accountEntry) choiceID() string { return accountPrefix + a.ID }
 
 func validSignInMethod(method string) bool {
-	switch method {
-	case SignInMethodWeb, SignInMethodToken, SignInMethodBuiltin:
-		return true
-	}
-	return false
+	return method == SignInMethodBuiltin
 }
 
 func wrapperSuppliesToken(method string) bool {
 	return method == SignInMethodBuiltin
 }
 
-func methodHasManualToken(method string) bool {
-	return method == SignInMethodToken
-}
-
-func cookieValue(cookie, name string) string {
-	for _, part := range strings.Split(cookie, ";") {
-		at := strings.Index(part, "=")
-		if at > 0 && strings.TrimSpace(part[:at]) == name {
-			v := strings.TrimSpace(part[at+1:])
-			if d, err := url.PathUnescape(v); err == nil {
-				return d
-			}
-			return v
-		}
-	}
-	return ""
-}
-
-var (
-	cookiePrefix = regexp.MustCompile(`(?i)^cookie:\s*`)
-	tokenCookie  = regexp.MustCompile(`(^|[\s;])media-user-token=`)
-	quoted       = regexp.MustCompile(`^"(.*)"$`)
-	notAToken    = regexp.MustCompile(`[\s;,]`)
-	instanceID   = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-)
-
-// tokenIn is the token in what the listener pasted. The window can't sign
-// in to an account that signs in with a passkey or a security key, as it has
-// no WebAuthn: such a listener copies the media-user-token out of their own
-// browser's cookies for music.apple.com, as the token alone or the cookies
-// as copied.
-func tokenIn(given string) string {
-	given = strings.TrimSpace(given)
-	cookie := cookiePrefix.ReplaceAllString(given, "")
-	if tokenCookie.MatchString(cookie) {
-		given = cookieValue(cookie, "media-user-token")
-	}
-	return strings.TrimSpace(quoted.ReplaceAllString(given, "$1"))
-}
-
-func cleanToken(token string) (string, error) {
-	token = tokenIn(token)
-	if token == "" || notAToken.MatchString(token) {
-		return "", fail("setup", i18n.T("That isn't a media-user-token: paste the value of the media-user-token cookie"))
-	}
-	return token, nil
-}
+var instanceID = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 func (s *Source) accountList() []accountEntry {
 	var list []accountEntry
@@ -274,10 +223,6 @@ func (s *Source) upsertAccount(entry accountEntry) accountEntry {
 			continue
 		}
 		switch entry.Method {
-		case SignInMethodWeb, SignInMethodToken:
-			if entry.Social != "" && a.Social == entry.Social || entry.Token != "" && a.Token == entry.Token {
-				at = i
-			}
 		case SignInMethodBuiltin:
 			if entry.Selector != "" && a.Selector == entry.Selector {
 				at = i
@@ -315,39 +260,11 @@ func (s *Source) upsertAccount(entry accountEntry) accountEntry {
 func (s *Source) addAccount(method string, fields music.AccountFields) (*music.Account, error) {
 	s.migrate()
 	if !validSignInMethod(method) {
-		return nil, fail("unsupported", i18n.T("This sign-in method isn't known"))
+		return nil, fail("unsupported", i18n.T("Sign in with your Apple ID in the app"))
 	}
 	s.acctOpMu.Lock()
 	defer s.acctOpMu.Unlock()
-	switch method {
-	case SignInMethodWeb, SignInMethodToken:
-		return s.addTokenAccountLocked(method, fields)
-	case SignInMethodBuiltin:
-		return s.addBuiltinAccountLocked(fields)
-	}
-	panic("unreachable")
-}
-
-func (s *Source) addTokenAccountLocked(method string, fields music.AccountFields) (*music.Account, error) {
-	token, err := cleanToken(fields.Token)
-	if err != nil {
-		return nil, err
-	}
-	entry := accountEntry{Method: method, Token: token}
-	w, err := s.whoIs(token)
-	if errors.Is(err, music.ErrSignIn) {
-		return nil, fail("setup", i18n.T("Apple Music didn't accept this Media User Token. Copy a new one and try again."))
-	}
-	if err != nil {
-		return nil, err
-	}
-	rememberWho(&entry, token, w)
-	entry = s.upsertAccount(entry)
-	if err := s.activateAccount(entry, entry.Token, w.storefront); err != nil {
-		return nil, err
-	}
-	s.storage.set(profileKey, w.profile)
-	return s.account()
+	return s.addBuiltinAccountLocked(fields)
 }
 
 func (s *Source) addBuiltinAccountLocked(fields music.AccountFields) (*music.Account, error) {
@@ -430,37 +347,17 @@ func (s *Source) useAccountLocked(id string) (*music.Account, error) {
 			return s.account()
 		}
 	}
-	if wrapperSuppliesToken(a.Method) {
-		got, w, err := s.prepareNativeAccount(a)
-		if err != nil {
-			_ = s.configureCurrentEngine()
-			return nil, err
-		}
-		if err := s.usePreparedNativeAccount(a, got, w); err != nil {
-			return nil, err
-		}
-		return s.account()
+	if !wrapperSuppliesToken(a.Method) {
+		return nil, fail("signIn", i18n.T("Sign in with your Apple ID in the app"))
 	}
-	w, err := s.whoIs(a.Token)
-	if errors.Is(err, music.ErrSignIn) {
-		if methodHasManualToken(a.Method) {
-			s.markTokenRejected(a.ID)
-			return nil, fail("signIn", i18n.T("This token was rejected. Paste a new one."))
-		}
-		return nil, fail("signIn", i18n.T("Apple Music didn't accept this account's sign-in. Sign in again."))
-	}
+	got, w, err := s.prepareNativeAccount(a)
 	if err != nil {
+		_ = s.configureCurrentEngine()
 		return nil, err
 	}
-	s.acctMu.Lock()
-	s.updateAccountLocked(a.ID, func(stored *accountEntry) { rememberWho(stored, a.Token, w) })
-	a.Social, a.Storefront, a.Name, a.ImageURL = w.social, w.storefront, w.Name, w.ImageURL
-	a.TokenRejected = false
-	s.acctMu.Unlock()
-	if err := s.activateAccount(a, a.Token, w.storefront); err != nil {
+	if err := s.usePreparedNativeAccount(a, got, w); err != nil {
 		return nil, err
 	}
-	s.storage.set(profileKey, w.profile)
 	return s.account()
 }
 
@@ -498,41 +395,14 @@ func (s *Source) fieldsOfAccount(id string) (music.AccountFields, error) {
 // updateAccount replaces the editable fields of an account. The method itself
 // doesn't change. Editing the current account applies it at once; a token or
 // wrapper that fails leaves everything as it was.
-func (s *Source) updateAccount(id string, fields music.AccountFields) error {
+func (s *Source) updateAccount(id string, _ music.AccountFields) error {
 	s.migrate()
 	s.acctOpMu.Lock()
 	defer s.acctOpMu.Unlock()
-	a, ok := s.accountByChoiceID(id)
-	if !ok {
+	if _, ok := s.accountByChoiceID(id); !ok {
 		return fail("unavailable", i18n.T("This account isn't here anymore"))
 	}
-	next := a
-	switch a.Method {
-	case SignInMethodWeb:
-		return fail("unsupported", i18n.T("Sign in on Apple's page again to renew this account"))
-	case SignInMethodToken:
-		token, err := cleanToken(fields.Token)
-		if err != nil {
-			return err
-		}
-		w, err := s.whoIs(token)
-		if errors.Is(err, music.ErrSignIn) {
-			return fail("setup", i18n.T("Apple Music didn't accept this Media User Token. Copy a new one and try again."))
-		}
-		if err != nil {
-			return err
-		}
-		rememberWho(&next, token, w)
-	case SignInMethodBuiltin:
-		return fail("unsupported", i18n.T("An Apple ID account has nothing to edit"))
-	}
-	s.acctMu.Lock()
-	s.updateAccountLocked(next.ID, func(stored *accountEntry) { *stored = next })
-	s.acctMu.Unlock()
-	if s.current() == id {
-		return s.activateAccount(next, next.Token, next.Storefront)
-	}
-	return nil
+	return fail("unsupported", i18n.T("An Apple ID account has nothing to edit"))
 }
 
 // removeAccount forgets an account. Removing the current one goes on as the
@@ -600,33 +470,8 @@ func (s *Source) leave() error {
 	return s.removeAccount(a.choiceID())
 }
 
-func (s *Source) webSignInToken() (string, error) {
-	if s.webSignIn == nil {
-		return "", fail("unsupported", i18n.T("This computer can't show the page to sign in on"))
-	}
-	cookie, err := s.webSignIn(WebSignIn{
-		Name:      "Apple Music",
-		URL:       s.web + "/us/browse",
-		CookiesOf: s.web,
-		Until:     []string{"media-user-token"},
-		UserAgent: userAgent,
-	})
-	if err != nil {
-		return "", err
-	}
-	token := cookieValue(cookie, "media-user-token")
-	if token == "" {
-		return "", errors.New(i18n.T("Apple Music didn't sign you in"))
-	}
-	return token, nil
-}
-
 func (s *Source) signIn() (*music.Account, error) {
-	token, err := s.webSignInToken()
-	if err != nil {
-		return nil, err
-	}
-	return s.addAccount(SignInMethodWeb, music.AccountFields{Token: token})
+	return nil, fail("unsupported", i18n.T("Sign in with your Apple ID in the app"))
 }
 
 // accounts lists the accounts signed in to here, in the order they were added.
@@ -713,35 +558,28 @@ func (s *Source) migrate() {
 		}
 		var list []accountEntry
 		s.storage.get(accountsKey, &list)
-		given := tokenIn(s.Setting("mediaUserToken"))
-		if given != "" && notAToken.MatchString(given) {
-			given = ""
-		}
 		var p profile
 		s.storage.get(profileKey, &p)
 		inUse := s.userToken()
 		kept := legacyFromWrapper{}
 		haveKept := s.storage.get(wrapperAcctKey, &kept)
 		named := strings.TrimSpace(s.Setting("wrapperAccount"))
-		for i := range list {
-			if list[i].ID == "" {
-				list[i].ID = uuid()
+		var filtered []accountEntry
+		for _, a := range list {
+			if a.Method != SignInMethodBuiltin {
+				continue
 			}
-			if list[i].Method == "" || !validSignInMethod(list[i].Method) {
-				list[i].Method = SignInMethodWeb
-				if given != "" && list[i].Token == given {
-					list[i].Method = SignInMethodToken
-				}
+			if a.ID == "" {
+				a.ID = uuid()
 			}
+			filtered = append(filtered, a)
 		}
+		list = filtered
 		oldCurrent := s.current()
 		current := ""
 		upsert := func(entry accountEntry) accountEntry {
 			for i := range list {
 				if list[i].Method == entry.Method && entry.Selector != "" && list[i].Selector == entry.Selector {
-					return list[i]
-				}
-				if list[i].Method == entry.Method && entry.Token != "" && list[i].Token == entry.Token {
 					return list[i]
 				}
 			}
@@ -771,39 +609,9 @@ func (s *Source) migrate() {
 				Token:     inUse,
 				Next:      kept.Next,
 			})
-		} else if inUse != "" {
-			var entry *accountEntry
-			for i := range list {
-				if list[i].Token == inUse {
-					entry = &list[i]
-					break
-				}
-			}
-			if entry == nil {
-				e := accountEntry{ID: uuid(), Token: inUse, Method: SignInMethodWeb}
-				if given == inUse {
-					e.Method = SignInMethodToken
-				}
-				list = append(list, e)
-				entry = &list[len(list)-1]
-			}
-			entry.Name, entry.ImageURL = firstNonEmptyString(entry.Name, p.Name), firstNonEmptyString(entry.ImageURL, p.ImageURL)
-			entry.Storefront = firstNonEmptyString(entry.Storefront, s.storage.getString(storefrontKey))
-			entry.Used = s.now()
-			current = entry.choiceID()
-		}
-
-		if given != "" && given != inUse {
-			upsert(accountEntry{Method: SignInMethodToken, Token: given})
 		}
 		if current == "" {
-			if own, ok := strings.CutPrefix(oldCurrent, "own:"); ok {
-				for _, a := range list {
-					if a.ID == own {
-						current = a.choiceID()
-					}
-				}
-			} else if strings.HasPrefix(oldCurrent, accountPrefix) {
+			if strings.HasPrefix(oldCurrent, accountPrefix) {
 				for _, a := range list {
 					if a.choiceID() == oldCurrent {
 						current = oldCurrent

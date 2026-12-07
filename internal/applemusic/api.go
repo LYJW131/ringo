@@ -31,7 +31,7 @@ func (s *Source) allowedAPIHosts() map[string]struct{} {
 		hosts[strings.ToLower(h)] = struct{}{}
 	}
 	hosts["universal-activity-service.itunes.apple.com"] = struct{}{}
-	for _, raw := range []string{s.amp, s.playURL, s.licenseURL, s.activityURL} {
+	for _, raw := range []string{s.amp, s.playURL, s.activityURL} {
 		if u, err := url.Parse(raw); err == nil {
 			if h := strings.ToLower(u.Hostname()); h != "" {
 				hosts[h] = struct{}{}
@@ -154,10 +154,6 @@ type reqOpts struct {
 func (s *Source) signInAgain() error {
 	if s.wrapperInUse() != nil {
 		return fail("setup", i18n.T("Apple Music didn't accept the token of the wrapper's account. Log it in to the wrapper again."))
-	}
-	if a, ok := s.currentAccount(); ok && methodHasManualToken(a.Method) {
-		s.markTokenRejected(a.ID)
-		return fail("signIn", i18n.T("This token was rejected. Paste a new one."))
 	}
 	return fail("signIn", i18n.T("Apple Music didn't accept the sign-in. Sign in again."))
 }

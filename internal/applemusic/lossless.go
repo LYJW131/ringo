@@ -43,17 +43,13 @@ func (s *Source) warmLossless() {
 	}
 }
 
-func viaWrapper(quality string) bool {
-	return quality == "efficient" || quality == "lossless" || quality == "hires" || quality == "atmos-binaural" || quality == "atmos-downmix"
+func viaWrapper(_ string) bool {
+	return true
 }
 
 func (s *Source) noteAudio(id string, a *attributes) {
 	if s.playbackR == nil || a == nil {
 		return
 	}
-	master := ""
-	if a.ExtendedAssetUrls != nil {
-		master = a.ExtendedAssetUrls.EnhancedHls
-	}
-	s.playbackR.NoteAudio(id, a.AudioTraits, master)
+	s.playbackR.NoteAudio(id, a.AudioTraits)
 }

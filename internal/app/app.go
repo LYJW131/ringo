@@ -67,14 +67,7 @@ type app struct {
 	accountOpen bool          // the dropdown of the account row shows
 	signIn      signInDialog  // signing in to a source
 	adding      addingAccount // adding an account, in the settings
-	// signInWin is the window of Apple's sign-in page, while it shows. Main
-	// thread only.
-	signInWin *mygo.Window
-	// signInOver is the window the sign-in dialog is in, for the sign-in page
-	// to open over: the settings window's, if asked there. Set on the main
-	// thread, read on the source's.
-	signInOver    *atomic.Pointer[mygo.Window]
-	uiServices    atomic.Value       // ui.Services of a window, for opening the wrapper's sign-in page
+	uiServices  atomic.Value  // ui.Services of a window
 	naming        nameDialog         // the name of a playlist asked for
 	deleting      deleteDialog       // whether to delete a playlist, asked
 	toast         string             // a message to show once
@@ -305,7 +298,6 @@ func Run() error {
 		return nil
 	}
 	a := &app{
-		signInOver:  new(atomic.Pointer[mygo.Window]),
 		settingText: map[string]*string{},
 		queueAt:     -1,
 		cacheUsed:   -1,

@@ -1,7 +1,6 @@
 package applemusic
 
 import (
-	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -204,91 +203,12 @@ func TestAccountsMigrate(t *testing.T) {
 		t.Error("global wrapper settings are still there")
 	}
 
+	// Legacy token-only accounts are not carried forward in native-only mode.
 	old := newTestSource(t, f.serve(t))
 	old.setSettings(map[string]string{"mediaUserToken": "tokCN"})
 	old.storage.set(userTokenKey, "tokCN")
 	old.storage.set(storefrontKey, "cn")
-	if _, err := old.Account(); err != nil {
-		t.Fatal(err)
-	}
-	manual := choiceByMethod(t, old, SignInMethodToken)
-	if !manual.Current || old.userToken() != "tokCN" {
-		t.Errorf("manual migration %+v", manual)
-	}
-}
-
-func TestAccountMethodsAndSwitching(t *testing.T) {
-	f := &fakeAccounts{
-		accepted: map[string]fakeWho{
-			"tokA": {sf: "us", social: "pA", name: "Alex"},
-			"tokM": {sf: "hk", social: "pM", name: "Manual"},
-		},
-	}
-	ts := newTestSource(t, f.serve(t))
-
-	if got := accountName(ts.AddAccount(SignInMethodWeb, music.AccountFields{Token: "tokA"})); got != "Alex" {
-		t.Fatalf("web: %s", got)
-	}
-	web := choiceByMethod(t, ts, SignInMethodWeb)
-	if web.Lossless || web.Name != "Alex" || !web.Current {
-		t.Errorf("web choice %+v", web)
-	}
-	if got := accountName(ts.AddAccount(SignInMethodToken, music.AccountFields{Token: "media-user-token=tokM"})); got != "Manual" {
-		t.Fatalf("manual: %s", got)
-	}
-	manual := choiceByMethod(t, ts, SignInMethodToken)
-	if manual.Lossless || ts.userToken() != "tokM" {
-		t.Errorf("manual choice %+v token %q", manual, ts.userToken())
-	}
-
-	if _, err := ts.UseAccount(web.ID); err != nil {
-		t.Fatal(err)
-	}
-	if ts.hasWrapper() || ts.userToken() != "tokA" {
-		t.Errorf("web current: hasWrapper=%v token=%q", ts.hasWrapper(), ts.userToken())
-	}
-}
-
-// Manually pasted tokens are never refreshed: Apple rejecting one marks the
-// account until a new one is pasted.
-func TestManualTokenRejected(t *testing.T) {
-	f := &fakeAccounts{accepted: map[string]fakeWho{"tok": {sf: "us"}}}
-	ts := newTestSource(t, f.serve(t))
-	_, err := ts.AddAccount(SignInMethodToken, music.AccountFields{Token: "tok"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.mu.Lock()
-	delete(f.accepted, "tok")
-	f.mu.Unlock()
-	if _, err := ts.me("/library/songs", nil, reqOpts{}); !errors.Is(err, music.ErrSignIn) {
-		t.Fatalf("asking Apple: %v", err)
-	}
-	ch := choiceByMethod(t, ts, SignInMethodToken)
-	if !ch.TokenRejected {
-		t.Errorf("choice %+v", ch)
-	}
-}
-
-// Two tokens of one Apple Music profile are one account; the newer token
-// replaces the older.
-func TestSameProfileIsOneAccount(t *testing.T) {
-	f := &fakeAccounts{accepted: map[string]fakeWho{
-		"one": {sf: "us", social: "same", name: "Alex"}, "two": {sf: "us", social: "same", name: "Alex"},
-	}}
-	ts := newTestSource(t, f.serve(t))
-	first, err := ts.AddAccount(SignInMethodToken, music.AccountFields{Token: "one"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := ts.AddAccount(SignInMethodToken, music.AccountFields{Token: "two"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first.ID != second.ID || ts.userToken() != "two" {
-		t.Errorf("ids %q %q token %q", first.ID, second.ID, ts.userToken())
-	}
-	if _, n := currentChoice(t, ts); n != 1 {
-		t.Errorf("%d accounts", n)
+	if list, err := old.Accounts(false); err != nil || len(list) != 0 {
+		t.Errorf("legacy token migration listed = %+v, err = %v; want empty", list, err)
 	}
 }

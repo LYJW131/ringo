@@ -47,33 +47,17 @@ func TestSignedOut(t *testing.T) {
 	}
 }
 
-// A token is taken as pasted: alone, quoted, or among the cookies copied
-// from a browser, with or without the header's name.
-func TestTokenIn(t *testing.T) {
-	for pasted, want := range map[string]string{
-		"Cookie: geo=US; media-user-token=AbC+/12=; itspod=55": "AbC+/12=",
-		"cookie:media-user-token=Spaceless":                    "Spaceless",
-		` "XyZ" `:                                              "XyZ",
-		"geo=US; itspod=55":                                    "geo=US; itspod=55",
-	} {
-		if got := tokenIn(pasted); got != want {
-			t.Errorf("%q: %q", pasted, got)
-		}
-	}
-}
-
-// What isn't a token is said before Apple is asked, and whoever is signed in stays.
-func TestAddingWhatIsntAToken(t *testing.T) {
+// Non-native sign-in methods (web/token) are rejected in native-only mode.
+func TestUnsupportedWebAndTokenSignIn(t *testing.T) {
 	ts := newTestSource(t, nowhere(t))
-	ts.storage.set(accountsKey, []accountEntry{{ID: "a", Method: SignInMethodToken, Token: "Kept"}})
-	ts.storage.set(currentKey, accountPrefix+"a")
-	ts.storage.set(userTokenKey, "Kept")
-	for _, pasted := range []string{"geo=US; itspod=55", ""} {
-		if _, err := ts.AddAccount(SignInMethodToken, music.AccountFields{Token: pasted}); !errors.Is(err, music.ErrSetup) || ts.userToken() != "Kept" {
-			t.Errorf("%q: %v, %q", pasted, err, ts.userToken())
+	for _, method := range []string{SignInMethodWeb, SignInMethodToken} {
+		if _, err := ts.AddAccount(method, music.AccountFields{Token: "tok"}); !errors.Is(err, music.ErrUnsupported) {
+			t.Errorf("AddAccount(%q) = %v, want ErrUnsupported", method, err)
 		}
 	}
-	// What's kept is the source's own: 0600.
+	if _, err := ts.SignIn(); !errors.Is(err, music.ErrUnsupported) {
+		t.Errorf("SignIn() = %v, want ErrUnsupported", err)
+	}
 	if fi, err := os.Stat(filepath.Join(ts.dataDir, "storage.json")); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("storage.json: %v %v", fi.Mode(), err)
 	}

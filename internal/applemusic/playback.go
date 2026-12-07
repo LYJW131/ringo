@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/SyngUp/amcore-hiro-go/ampapi"
@@ -41,7 +42,6 @@ func (s *Source) playbackResolver() *amplayback.Resolver {
 		RetryDelay:        s.retryDelay,
 		APIBase:           s.amp,
 		WebPlaybackURL:    s.playURL,
-		WebLicenseURL:     s.licenseURL,
 		WebPlayerBase:     s.web,
 		AllowInsecureHTTP: s.allowInsecureHTTP,
 		Language:          "en-US",
@@ -63,12 +63,6 @@ func (s *Source) playbackResolver() *amplayback.Resolver {
 		},
 		Storefront: func(ctx context.Context) (string, error) {
 			return s.storefront()
-		},
-		FairPlayReady: func(ctx context.Context) error {
-			if !s.hasWrapper() {
-				return amplayback.ErrNoFairPlay
-			}
-			return nil
 		},
 		HelperBase: func(ctx context.Context) (string, error) {
 			return s.helperBase()
@@ -116,7 +110,14 @@ func streamFailure(err error) error {
 	}
 }
 
+func isRadioID(id string) bool {
+	return strings.HasPrefix(id, "ra.") && len(id) > 3
+}
+
 func playbackKind(id string) amplayback.Kind {
+	if isRadioID(id) {
+		return amplayback.KindRadio
+	}
 	if isLibrarySong(id) {
 		return amplayback.KindUpload
 	}
@@ -143,10 +144,13 @@ func musicStream(st *amplayback.Stream) *music.Stream {
 }
 
 func (s *Source) stream(id, quality string) (*music.Stream, error) {
-	if !isCatalogID(id) && !isLibrarySong(id) {
+	if !isCatalogID(id) && !isLibrarySong(id) && !isRadioID(id) {
 		return nil, fail("unavailable", i18n.T("Apple Music won't play this song"))
 	}
-	if quality != s.wantedQuality() {
+	if !s.signedIn() {
+		return nil, fail("signIn", "")
+	}
+	if !isRadioID(id) && quality != s.wantedQuality() {
 		s.qualityMu.Lock()
 		s.quality = &quality
 		s.qualityMu.Unlock()
@@ -157,25 +161,4 @@ func (s *Source) stream(id, quality string) (*music.Stream, error) {
 		return nil, streamFailure(err)
 	}
 	return musicStream(st), nil
-}
-
-// webPlayback remains a narrow test/live-test hook around ampapi. Production
-// stream resolution uses playbackResolver, which has the same endpoint and
-// credential-protection configuration.
-func (s *Source) webPlayback(id string) (string, error) {
-	cli := ampapi.NewClient(ampapi.Config{
-		HTTPClient:        s.client,
-		Gate:              s.gate,
-		RetryDelay:        s.retryDelay,
-		APIBase:           s.amp,
-		WebPlaybackURL:    s.playURL,
-		WebLicenseURL:     s.licenseURL,
-		WebPlayerBase:     s.web,
-		AllowInsecureHTTP: s.allowInsecureHTTP,
-		DeveloperTokenProvider: func(ctx context.Context, force bool) (string, time.Time, error) {
-			tok, err := s.developerToken(force)
-			return tok, time.Time{}, err
-		},
-	})
-	return cli.WebPlayback(s.ctx, s.userToken(), id)
 }

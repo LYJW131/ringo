@@ -17,9 +17,7 @@ const (
 	webBase        = "https://music.apple.com"
 	ampBase        = "https://amp-api.music.apple.com"
 	playbackURL    = "https://play.music.apple.com/WebObjects/MZPlay.woa/wa/webPlayback"
-	licenseURL     = "https://play.itunes.apple.com/WebObjects/MZPlay.woa/wa/acquireWebPlaybackLicense"
 	activityURL    = "https://universal-activity-service.itunes.apple.com/play"
-	widevineSystem = "edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"
 	devTokenLeeway = time.Hour
 )
 

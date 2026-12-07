@@ -1037,14 +1037,17 @@ func (p *Player) open(src music.Source, t music.Track, quality string) (*music.S
 	}
 
 	// A cache probe has no URL: kept songs play without resolving them again,
-	// which is what lets them start at once and play offline.
-	probe := trackRequest(t, quality, nil, key)
-	h, err := p.engine().OpenTrack(ctx, probe)
-	if err == nil {
-		return musicInfo(h.Info), h, nil
-	}
-	if !errors.Is(err, engine.ErrCacheMiss) {
-		return nil, nil, err
+	// which is what lets them start at once and play offline. Live radio
+	// streams are never cached.
+	if !isLiveStream(t, nil) {
+		probe := trackRequest(t, quality, nil, key)
+		h, err := p.engine().OpenTrack(ctx, probe)
+		if err == nil {
+			return musicInfo(h.Info), h, nil
+		}
+		if !errors.Is(err, engine.ErrCacheMiss) {
+			return nil, nil, err
+		}
 	}
 
 	info, err := src.Stream(t.ID, quality)
@@ -1054,7 +1057,7 @@ func (p *Player) open(src music.Source, t music.Track, quality string) (*music.S
 	if info == nil {
 		return nil, nil, music.ErrUnavailable
 	}
-	h, err = p.openResolved(ctx, t, quality, info)
+	h, err := p.openResolved(ctx, t, quality, info)
 	if err != nil {
 		return nil, nil, err
 	}

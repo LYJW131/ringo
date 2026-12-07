@@ -38,6 +38,7 @@ var appleMusicChinese = map[string]string{
 	"Couldn't download the built-in wrapper component: %s":                                   "无法下载内置 Wrapper 组件：%s",
 	"Invalid verification code. Try again.":                                                  "验证码无效，请重试。",
 	"Sign in with your Apple ID again.":                                                      "请重新使用 Apple ID 登录。",
+	"Sign in with your Apple ID in the app":                                                  "请在 App 内使用 Apple ID 登录",
 	"This account isn't signed in with Apple ID":                                             "该账户未使用 Apple ID 登录",
 }
 

@@ -82,6 +82,27 @@ func (a *app) playStation(st *music.Station) {
 		a.promptSignIn()
 		return
 	}
+	if st.Live {
+		if cur := a.pl.Current(); cur != nil && cur.ID == st.ID {
+			if !a.pl.Playing() {
+				a.pl.TogglePlay()
+			}
+			return
+		}
+		sub := st.Subtitle
+		if sub == "" {
+			sub = T("Live Radio")
+		}
+		track := music.Track{
+			ID:      st.ID,
+			Name:    st.Name,
+			Artists: []music.Artist{{Name: sub}},
+			Album:   music.Album{Name: T("Live Radio"), ImageURL: st.ImageURL},
+			Origin:  music.Origin{Kind: music.FromStation, ID: st.ID},
+		}
+		a.pl.PlayTrack([]music.Track{track}, 0, track.Origin)
+		return
+	}
 	name := radioName(st)
 	if a.pl.Radio() == name {
 		if !a.pl.Playing() {

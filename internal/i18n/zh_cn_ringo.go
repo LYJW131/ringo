@@ -7,6 +7,7 @@ package i18n
 var ringoChinese = map[string]string{
 	"Enter the verification code sent to your device.": "请输入发送到你设备上的验证码。",
 	"Apple ID":          "Apple ID",
+	"Live Radio":        "直播广播",
 	"Password":          "密码",
 	"Verification Code": "验证码",
 	"Sign in with your Apple ID and password. Apple may ask for a verification code.": "用你的 Apple ID 和密码登录。Apple 可能会要求输入验证码。",

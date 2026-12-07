@@ -16,12 +16,9 @@ import (
 const warmEvery = 40 * time.Second
 
 // wrapperTier is what the app last asked for (music.Ask), and whether songs
-// may play through the wrapper at that: at a level other than High Quality,
-// or with Dolby Atmos on, and with a wrapper to ask.
+// play through the native FairPlay engine.
 func (s *Source) wrapperTier() (string, bool) {
-	ask := s.wantedQuality()
-	level, atmos := music.SplitAsk(ask)
-	return ask, (viaWrapper(level) || atmos != music.AtmosOff) && s.hasWrapper()
+	return s.wantedQuality(), s.hasWrapper()
 }
 
 // throughWrapper says whether songs may play through the wrapper (wrapperTier).

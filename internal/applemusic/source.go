@@ -35,11 +35,7 @@ type Options struct {
 	// DataDir is the source's own folder: storage.json, settings.json, the
 	// lossless/ cache and playlist covers.
 	DataDir string
-	// WebSignIn shows Apple's sign-in page and answers the Cookie header of
-	// CookiesOf's address once it's done.
-	WebSignIn func(WebSignIn) (cookie string, err error)
-	// OpenURL opens the local wrapper's one-time sign-in page in the
-	// listener's browser.
+	// OpenURL opens a URL in the listener's browser.
 	OpenURL func(string)
 	// Region is the listener's country or region, as two letters, such as
 	// jp: signed out, the catalog is the storefront there, if Apple has one,
@@ -52,33 +48,22 @@ type Options struct {
 	OnCoversReady func()
 }
 
-// WebSignIn is a sign-in page to show: URL, until a cookie of each name in
-// Until is set for CookiesOf's address, as UserAgent.
-type WebSignIn struct {
-	Name      string
-	URL       string
-	CookiesOf string
-	Until     []string
-	UserAgent string
-}
-
 // Source is Apple Music. Its methods may be called from several goroutines
 // at once.
 type Source struct {
 	dataDir       string
-	webSignIn     func(WebSignIn) (string, error)
 	openURL       func(string)
 	onCoversReady func()
 	region        string
 
 	// Where Apple is, and how it's reached; tests put stand-ins here.
-	client                                     *http.Client
-	gate                                       *ampapi.RequestGate
-	retryDelay                                 func(http.Header) time.Duration
-	allowInsecureHTTP                          bool
-	web, amp, playURL, licenseURL, activityURL string
-	clk                                        clock
-	startHelper                                func(amhelper.Config) (helperServer, error)
+	client                         *http.Client
+	gate                           *ampapi.RequestGate
+	retryDelay                     func(http.Header) time.Duration
+	allowInsecureHTTP              bool
+	web, amp, playURL, activityURL string
+	clk                            clock
+	startHelper                    func(amhelper.Config) (helperServer, error)
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -193,18 +178,16 @@ func New(o Options) *Source {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Source{
 		dataDir:       o.DataDir,
-		webSignIn:     o.WebSignIn,
 		openURL:       o.OpenURL,
 		onCoversReady: o.OnCoversReady,
 		region:        o.Region,
-		sfInfo:                  map[string]*storefrontInfo{},
-		gate:                    ampapi.NewRequestGate(8, 20, 40),
-		retryDelay:              ampapi.DefaultRetryDelay,
-		web:                     webBase,
-		amp:                     ampBase,
-		playURL:                 playbackURL,
-		licenseURL:              licenseURL,
-		activityURL:             activityURL,
+		sfInfo:        map[string]*storefrontInfo{},
+		gate:          ampapi.NewRequestGate(8, 20, 40),
+		retryDelay:    ampapi.DefaultRetryDelay,
+		web:           webBase,
+		amp:           ampBase,
+		playURL:       playbackURL,
+		activityURL:   activityURL,
 		clk:                     realClock{},
 		startHelper:             startHelper,
 		ctx:                     ctx,

@@ -14,10 +14,6 @@ import (
 // The app's one source is Apple Music, in Go like the rest of it: see
 // package applemusic.
 
-// signInPage is what the source asks for when the listener signs in on a
-// page of Apple's (webSignIn).
-type signInPage = applemusic.WebSignIn
-
 // newSource makes the source, which starts nothing until it's first asked.
 func (a *app) newSource() music.Source {
 	music.ImageHeaders = applemusic.ImageHeaders
@@ -26,7 +22,6 @@ func (a *app) newSource() music.Source {
 	}
 	src := applemusic.New(applemusic.Options{
 		DataDir:       userDataDir("apple-music"),
-		WebSignIn:     a.webSignIn,
 		OpenURL:       a.openURL,
 		OnCoversReady: a.onCoversReady,
 		Region:        systemRegion(),
