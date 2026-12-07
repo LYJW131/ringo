@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	mygostyle "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/lyrics"
@@ -292,7 +293,8 @@ func stageFrames(t *testing.T, style, path string) {
 		}},
 		{Start: 30560, End: 37140, Text: "曾经的那些发生过的开心和难过", Translation: "The joy and sorrow that once happened"},
 	}}))
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.SetDark(true)
 	tt.Advance(time.Second)
@@ -321,7 +323,7 @@ func stageFrames(t *testing.T, style, path string) {
 func coveredSong(a *app) music.Track {
 	tr := song("7", "Northern Lights", "Solveig")
 	tr.Album = music.Album{ID: "8", Name: "Polar Night", ImageURL: "cover:polar"}
-	giveCover(a, tr.Album.ImageURL, coverImage(ui.RGB(40, 90, 170), ui.RGB(220, 120, 160)))
+	giveCover(a, tr.Album.ImageURL, coverImage(mygostyle.RGB(40, 90, 170), mygostyle.RGB(220, 120, 160)))
 	return tr
 }
 
@@ -341,7 +343,7 @@ func TestBackdropFrame(t *testing.T) {
 		{Start: 30000, Text: "Nobody needs to", Translation: "也不需要说话"},
 	}}))
 	a.pl.Seek(2500 * time.Millisecond)
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1000, 680)
 	tt.SetDark(true)
 	tt.Advance(2 * time.Second)
@@ -385,9 +387,9 @@ func TestSmokeFrames(t *testing.T) {
 		}
 		saveFrame(t, dir, name+".png", strip)
 	}
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	shots("smoke-np", true)
-	a.nowPlaying = false
+	a.nowPlaying.Set(false)
 	shots("smoke-bar", false)
 }
 
@@ -406,7 +408,7 @@ func TestPlayerBarWidths(t *testing.T) {
 	var strip *image.RGBA
 	y := 0
 	for i, w := range widths {
-		tt := ui.NewTester(a.view, w, 600)
+		tt := ui.NewTester(a.view, float32(w), 600)
 		tt.Frame()
 		img := tt.Image()
 		s := float32(img.Bounds().Dx()) / float32(w)
@@ -430,7 +432,7 @@ func TestVolumePopoverFrames(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		a := newTestApp()
 		a.pl.Cue([]music.Track{song("7", "迷星叫", "MyGO!!!!!")})
-		a.volume = 0.63
+		a.volume.Set(0.63)
 		tt := ui.NewTester(a.view, 1000, 600)
 		tt.SetDark(dark)
 		tt.Frame()
@@ -441,8 +443,8 @@ func TestVolumePopoverFrames(t *testing.T) {
 		tt.Click("Volume")
 		tt.Advance(time.Second)
 		tt.Frame()
-		if !a.volumeOpen || !tt.HasText("63%") {
-			t.Fatalf("popover not open: %v %q", a.volumeOpen, tt.Texts())
+		if !a.volumeOpen.Peek() || !tt.HasText("63%") {
+			t.Fatalf("popover not open: %v %q", a.volumeOpen.Peek(), tt.Texts())
 		}
 		img := tt.Image()
 		s := float32(img.Bounds().Dx()) / 1000

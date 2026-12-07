@@ -55,6 +55,9 @@ type Player struct {
 	// Changed, if set, hears that what plays, where it is or whether it
 	// plays changed.
 	Changed func()
+	// OnUI, if set, hears any change to player state that views display
+	// (playback, queue, lyrics, shuffle, repeat, stream, errors).
+	OnUI func()
 	// More, if set, is asked for what to play after the queue, once it
 	// nears its end, with no radio playing and repeat off: AutoPlay. It
 	// answers false at once if it has nothing to give, or true and then
@@ -148,8 +151,15 @@ func New(post func(func())) *Player {
 	return p
 }
 
+func (p *Player) notifyUI() {
+	if p.OnUI != nil {
+		p.OnUI()
+	}
+}
+
 // sync shows the system, and Changed, where playback is.
 func (p *Player) sync() {
+	defer p.notifyUI()
 	if p.Changed != nil {
 		defer p.Changed()
 	}
@@ -298,6 +308,8 @@ func (p *Player) EndRadio() {
 		// At its end, waiting for more: nothing plays on.
 		p.playing = false
 		p.sync()
+	} else {
+		p.notifyUI()
 	}
 }
 
@@ -542,6 +554,7 @@ func (p *Player) shuffleOrder(first int) {
 func (p *Player) ToggleShuffle() {
 	p.shuffle = !p.shuffle
 	if len(p.order) == 0 {
+		p.notifyUI()
 		return
 	}
 	cur := p.order[max(p.at, 0)]
@@ -554,9 +567,13 @@ func (p *Player) ToggleShuffle() {
 		}
 		p.at = cur
 	}
+	p.notifyUI()
 }
 
-func (p *Player) CycleRepeat() { p.repeat = (p.repeat + 1) % 3 }
+func (p *Player) CycleRepeat() {
+	p.repeat = (p.repeat + 1) % 3
+	p.notifyUI()
+}
 
 // Current returns the track playing or loading, or nil.
 func (p *Player) Current() *music.Track { return p.track }
@@ -719,6 +736,7 @@ func (p *Player) TogglePlay() {
 func (p *Player) Seek(t time.Duration) {
 	if p.out == nil {
 		p.pending = t
+		p.notifyUI()
 		return
 	}
 	if p.told {
@@ -890,6 +908,7 @@ func (p *Player) loadSkipping(at, skipped, dir int, play bool, from time.Duratio
 	p.awaiting = false
 	p.lyrics, p.lyricsLoaded = nil, false
 	p.pending = from
+	p.notifyUI()
 	p.announce(&t, nil)
 	p.refill()
 
@@ -969,6 +988,7 @@ func (p *Player) loadLyrics(gen int, src music.Source, t music.Track) {
 			if gen == p.gen {
 				p.lyrics = lines
 				p.lyricsLoaded = true
+				p.notifyUI()
 			}
 		})
 	}()

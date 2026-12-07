@@ -15,7 +15,7 @@ func coverApp(t *testing.T) (*app, *ui.Tester, ui.Rect) {
 	a.pl.Cue([]music.Track{{ID: "1", Name: "一"}, {ID: "2", Name: "二"}, {ID: "3", Name: "三"}})
 	a.pl.Next()
 	a.pl.SetLyrics(nil)
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 860, 560)
 	// Without the tilt and the swing, which the CPU draws slowly in depth:
 	// the gestures do as they would.
@@ -33,15 +33,15 @@ func coverApp(t *testing.T) (*app, *ui.Tester, ui.Rect) {
 // after hold, still.
 func drag(tt *ui.Tester, r ui.Rect, dx float32, hold time.Duration) {
 	x, y := r.X+r.W/2, r.Y+r.H/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	for i := 1; i <= 6; i++ {
 		tt.Advance(16 * time.Millisecond)
-		tt.Move(x+dx*float32(i)/6, y)
+		tt.MoveTo(ui.Point{X: x + dx*float32(i)/6, Y: y})
 	}
 	if hold > 0 {
 		tt.Advance(hold)
 	}
-	tt.Release(x+dx, y)
+	tt.Release(ui.Point{X: x + dx, Y: y})
 	tt.Advance(time.Second)
 	tt.Frame()
 }
@@ -83,7 +83,7 @@ func TestSwipeCover(t *testing.T) {
 	a, tt, r := coverApp(t)
 	x, y := r.X+r.W/2, r.Y+r.H/2
 	for range 10 {
-		tt.Scroll(x, y, r.W*0.06, 0)
+		tt.Scroll(ui.Point{X: x, Y: y}, r.W*0.06, 0)
 		tt.Advance(16 * time.Millisecond)
 	}
 	tt.Advance(time.Second)

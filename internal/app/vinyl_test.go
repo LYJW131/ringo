@@ -147,8 +147,10 @@ func TestVinylAccentsTheChorus(t *testing.T) {
 // goes on turning in frames that only paint.
 func TestVinylBuildBudget(t *testing.T) {
 	a, tt, builds := playingApp()
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	a.settings.StageStyle = "vinyl"
+	a.bumpSettings()
 	a.pl.Seek(13 * time.Second) // into the second line, sung from 10 s to 15 s
 	tt.Frame()
 	tt.Advance(2 * time.Second)
@@ -157,7 +159,7 @@ func TestVinylBuildBudget(t *testing.T) {
 	if got := *builds - n; got > 6 {
 		t.Errorf("Vinyl, a line being sung: %d builds a second", got)
 	}
-	if !tt.FramePending() {
+	if !tt.FrameRequested() {
 		t.Error("the record asks for no frames to turn in")
 	}
 }
@@ -170,6 +172,7 @@ func vinylChange(t *testing.T, next []music.LyricLine) (a *app, tt *ui.Tester, c
 	a = newTestApp()
 	ch = posts(a)
 	a.pl = player.New(a.post)
+	a.pl.OnUI = a.bumpPlay
 	a.pl.Source = a.src
 	a.pl.More = a.autoplay
 	release = make(chan struct{})
@@ -192,7 +195,8 @@ func vinylChange(t *testing.T, next []music.LyricLine) (a *app, tt *ui.Tester, c
 		a.pl.Hold(0)
 	}
 	a.pl.Hold(2 * time.Second)
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	a.settings.StageStyle = "vinyl"
 	tt = ui.NewTester(a.view, 1180, 780)
 	tt.SetDark(true)
@@ -217,7 +221,7 @@ func TestVinylDeckStaysThroughASongChange(t *testing.T) {
 			t.Helper()
 			for i := range 30 {
 				before := a.deck.levels.last
-				tt.Advance(time.Second / 60)
+				tt.Frame()
 				if !a.deck.levels.last.After(before) {
 					t.Fatalf("lyrics %s: %s, the deck isn't painted in frame %d", name, when, i)
 				}
@@ -232,6 +236,7 @@ func TestVinylDeckStaysThroughASongChange(t *testing.T) {
 		painted("as the next song's lyrics are on their way")
 		close(release)
 		until(t, ch, func() bool { _, loaded := a.pl.Lyrics(); return loaded })
+		a.pl.Hold(0)
 		tt.Frame()
 		painted("once the next song's lyrics have come")
 		if next != nil && len(next[0].Text) > 0 && next[1].Start > 0 && (a.vinyl == nil || len(a.vinyl.lines) != 2) {
@@ -250,7 +255,7 @@ func TestVinylRecordTurnsOnThroughASongChange(t *testing.T) {
 	a, tt, ch, change, release := vinylChange(t, []music.LyricLine{{Start: 1000, End: 3000, Text: "another line"}, {Start: 4000, End: 6000, Text: "and one more"}})
 	turned := func() float64 {
 		before := a.deck.spin
-		tt.Advance(time.Second / 60)
+		tt.Frame()
 		return math.Mod(a.deck.spin-before+360, 360)
 	}
 	frame := turned()
@@ -291,8 +296,9 @@ func TestVinylFrames(t *testing.T) {
 	dir := framesDir(t)
 	step := time.Second / 30
 	open := func(a *app, tt *ui.Tester) {
-		a.npPane = paneStage
+		a.npPane.Set(paneStage)
 		a.settings.StageStyle = "vinyl"
+		a.bumpSettings()
 		tt.Frame()
 	}
 	for _, lang := range []string{"ja", "zh"} {
@@ -342,6 +348,7 @@ func TestVinylFrames(t *testing.T) {
 		frames(24)
 		close(release)
 		until(t, ch, func() bool { _, loaded := a.pl.Lyrics(); return loaded })
+		a.pl.Hold(0)
 		tt.Frame()
 		frames(6)
 		vinylPressed = -1
@@ -368,7 +375,7 @@ func TestVinylFrames(t *testing.T) {
 	a.pl.Cue([]music.Track{coveredSong(a)})
 	a.pl.SetLyrics(lines)
 	a.pl.Hold(lines[3].At - 500*time.Millisecond)
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	a.settings.StageSparks = true
 	tt = ui.NewTester(a.view, 1180, 780)
 	tt.SetDark(true)

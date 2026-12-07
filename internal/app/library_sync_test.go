@@ -28,7 +28,7 @@ func TestAddAndDeleteAlbumSyncsLibraryPages(t *testing.T) {
 	tr := music.Track{ID: "s1", Name: "First Track", Album: music.Album{ID: "100", Name: "New Album"}}
 	al := music.Album{ID: "100", Name: "New Album", Artists: []music.Artist{{ID: "ar1", Name: "Band"}}}
 	a.albums["100"] = &albumData{album: &music.AlbumPage{Album: al, Tracks: []music.Track{tr}}}
-	a.route = route{page: pageAlbum, id: "100"}
+	a.route.Set(route{page: pageAlbum, id: "100"})
 
 	var failNext bool
 	fake(a).addToLibrary = func(kind, id string, on bool) error {
@@ -117,7 +117,10 @@ func TestCreatePlaylistSyncsAllPlaylistsAndDropsStaleLoadMine(t *testing.T) {
 	a.loadMine()
 
 	tr := song("99", "New Song", "Artist")
-	a.naming = nameDialog{open: true, name: "Roadtrip", add: &tr}
+	a.naming.open.Set(true)
+	a.naming.name.Set("Roadtrip")
+	a.naming.rename = ""
+	a.naming.add = &tr
 	a.submitName()
 	// Run the CreatePlaylist callback.
 	until(t, ch, func() bool { return a.playlists["p.new"] != nil })
@@ -188,14 +191,19 @@ func TestRenameAndDeletePinnedPlaylistSyncsPins(t *testing.T) {
 	fake(a).rename = func(id, name string) error { return nil }
 	fake(a).remove = func(id string) error { return errors.New("offline") }
 
-	a.naming = nameDialog{open: true, name: "助眠", rename: "11"}
+	a.naming.open.Set(true)
+	a.naming.name.Set("助眠")
+	a.naming.rename = "11"
+	a.naming.add = nil
 	a.submitName()
 	if a.pins[0].Title != "助眠" || a.pins[0].Playlist.Name != "助眠" {
 		t.Errorf("pinned playlist was not renamed immediately: %+v", a.pins[0])
 	}
 
 	// Deleting removes the pin immediately, and a refused delete restores it.
-	a.deleting = deleteDialog{open: true, id: "11", name: "助眠"}
+	a.deleting.id = "11"
+	a.deleting.name = "助眠"
+	a.deleting.open.Set(true)
 	a.deleteChosen()
 	if len(a.pins) != 0 {
 		t.Fatalf("deleted playlist stayed pinned: %+v", a.pins)

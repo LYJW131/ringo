@@ -79,7 +79,7 @@ func (a *app) warmPages() {
 		}
 	}
 	// The page the listener is on first.
-	if key := warmKey(a.route); key != "" {
+	if key := warmKey(a.route.Peek()); key != "" {
 		if i := slices.IndexFunc(w.jobs, func(j warmJob) bool { return j.key == key }); i > 0 {
 			j := w.jobs[i]
 			w.jobs = slices.Insert(slices.Delete(w.jobs, i, i+1), 0, j)
@@ -161,7 +161,7 @@ func (a *app) pumpWarm() {
 // show yet, as it loads.
 func (a *app) listenerWaits() bool {
 	lib := a.library
-	r := a.route
+	r := a.route.Peek()
 	switch r.page {
 	case pageHome:
 		return lib.homeLoading && lib.home == nil
@@ -254,6 +254,7 @@ func (a *app) warmBrowse(page string) warmJob {
 					d.page, d.at, d.err, d.dirty = b, time.Now(), "", false
 					d.next, d.paged = paged{loaded: true, more: b.Next != ""}, false
 					a.keepPages()
+					a.bumpBrowse()
 				})
 			}()
 		},
@@ -290,6 +291,7 @@ func (a *app) warmPlaylist(id string) warmJob {
 					}
 					lib.playlists[id], lib.plAt[id] = pl, at
 					a.keepPages()
+					a.bumpDetail()
 				})
 			}()
 		},

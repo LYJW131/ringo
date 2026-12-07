@@ -5,6 +5,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/plugins/glass"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/music"
@@ -39,7 +40,7 @@ var pressSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Mil
 // and how far it reaches past the icon at each side.
 type buttonLook struct {
 	pad  float32
-	icon func(c *ui.Context, icon *ui.SVG, size float32, color ui.Color, label string) ui.Element
+	icon func(icon *ui.SVG, size float32, color style.Color, label string) ui.Element
 }
 
 // glassPad is how far a disc of glass reaches past its icon.
@@ -57,37 +58,51 @@ var (
 
 // glassButton is an icon button on a disc of glass, which lights under the
 // pointer and grows a little as it is pressed.
-func glassButton(c *ui.Context, icon *ui.SVG, size float32, color ui.Color, label string) ui.Element {
-	b := glassDisc(c, size+2*glassPad, false, label).TextColor(color)
-	b.Children(func() { ui.Icon(c, icon).Size(size, size) })
+func glassButton(icon *ui.SVG, size float32, color style.Color, label string) ui.Element {
+	b := glassDisc(size+2*glassPad, nil, label).Style(style.TextColor(color))
+	b.Children(func() { ui.Icon(icon).Style(style.Width(size), style.Height(size)) })
 	return b
 }
 
 // glassToggle is a glassButton that is on or off: on, its disc is lit,
 // and its icon is cut out of it in ink, the dark of what is under it.
-func glassToggle(c *ui.Context, icon *ui.SVG, size float32, on bool, color, ink ui.Color, label string) ui.Element {
-	b := glassDisc(c, size+2*glassPad, on, label)
-	if on {
-		color = ink
-	}
-	b.TextColor(b.AnimateColor("ink", color, ui.Animation{Duration: hoverFade}))
-	b.Children(func() { ui.Icon(c, icon).Size(size, size) })
+func glassToggle(icon func() *ui.SVG, size float32, on func() bool, color style.Color, ink func() style.Color, label string) ui.Element {
+	b := glassDisc(size+2*glassPad, on, label)
+	fg := ui.AnimateColorTo(func() style.Color {
+		if on() {
+			return ink()
+		}
+		return color
+	}, ui.Animation{Duration: hoverFade})
+	b.Style(style.TextColor(fg.Get))
+	b.Children(func() {
+		ui.Dynamic(func() {
+			ui.Icon(icon()).Style(style.Width(size), style.Height(size))
+		})
+	})
 	return b
 }
 
 // glassDisc is the disc of a glass button, across wide.
-func glassDisc(c *ui.Context, across float32, lit bool, label string) ui.Element {
-	b := ui.ButtonBase(c).Size(across, across).Shrink(0).Center().Radius(999).Label(label)
-	tint := ui.Transparent
-	switch {
-	case lit:
-		tint = glassLit
-	case b.Pressed():
-		tint = glassPress
-	case b.Hovered():
-		tint = glassHover
-	}
-	return glassOn(c, b, tint, true)
+func glassDisc(across float32, lit func() bool, label string) ui.Element {
+	hovered := ui.NewSignal(false)
+	pressed := ui.NewSignal(false)
+	b := ui.ButtonBase().Style(
+		style.Width(across), style.Height(across), style.NoShrink(true),
+		style.Align(style.Center), style.Justify(style.Center), style.Radius(999),
+	).Label(label).OnHover(hovered.Set).OnPress(pressed.Set)
+	return glassOn(b, func() style.Color {
+		switch {
+		case lit != nil && lit():
+			return glassLit
+		case pressed.Get():
+			return glassPress
+		case hovered.Get():
+			return glassHover
+		default:
+			return style.Transparent
+		}
+	}, true)
 }
 
 // glassOn makes e a pane of glass, tinted with tint, which it goes to
@@ -95,34 +110,53 @@ func glassDisc(c *ui.Context, across float32, lit bool, label string) ui.Element
 // the theme, as Now Playing is dark in both. Pressed, a pane that is a
 // button grows a little, as AppKit's do. Where the desktop asks for less
 // transparency, it is a flat tint.
-func glassOn(c *ui.Context, e ui.Element, tint ui.Color, button bool) ui.Element {
-	tint = e.AnimateColor("glass", tint, ui.Animation{Duration: hoverFade})
+func glassOn(e ui.Element, tintFn func() style.Color, button bool) ui.Element {
+	c := ui.Current()
+	tint := ui.AnimateColorTo(tintFn, ui.Animation{Duration: hoverFade})
 	if c.Preferences().ReduceTransparency {
 		// The tints are white, as the flat glass is: one over the other.
-		return e.Background(white.Alpha(1 - (1-glassFlat)*(1-float32(tint.A)/255)))
+		return e.Style(style.Background(func() style.Color {
+			t := tint.Get()
+			return white.Alpha(1 - (1-glassFlat)*(1-float32(t.A)/255))
+		}))
 	}
-	return e.Material(glass.Glass{Style: glass.Clear, Tint: tint, Interactive: button})
+	return e.MaterialFunc(func() ui.Material {
+		return glass.Glass{Style: glass.Clear, Tint: tint.Get(), Interactive: button}
+	})
 }
 
 // glassPill is a button of words on a slip of glass, after an icon if it
 // has one: lit, as a glassToggle that is on, its words are in ink.
-func glassPill(c *ui.Context, icon *ui.SVG, text string, lit bool, ink ui.Color) ui.Element {
-	b := ui.ButtonBase(c).Height(30).PaddingX(13).Gap(6).Radius(999).AlignItems(ui.Center).Shrink(0).Label(text)
-	tint, fg := ui.Transparent, white.Alpha(0.9)
-	switch {
-	case lit:
-		tint, fg = glassLit, ink
-	case b.Pressed():
-		tint = glassPress
-	case b.Hovered():
-		tint = glassHover
-	}
-	glassOn(c, b, tint, true).TextColor(b.AnimateColor("ink", fg, ui.Animation{Duration: hoverFade}))
+func glassPill(icon *ui.SVG, text string, lit func() bool, ink func() style.Color) ui.Element {
+	hovered := ui.NewSignal(false)
+	pressed := ui.NewSignal(false)
+	b := ui.ButtonBase().Style(
+		style.Height(30), style.Padding(0, 13, 0, 13), style.Gap(6),
+		style.Radius(999), style.Align(style.Center), style.NoShrink(true),
+	).Label(text).OnHover(hovered.Set).OnPress(pressed.Set)
+	fg := ui.AnimateColorTo(func() style.Color {
+		if lit != nil && lit() {
+			return ink()
+		}
+		return white.Alpha(0.9)
+	}, ui.Animation{Duration: hoverFade})
+	glassOn(b, func() style.Color {
+		switch {
+		case lit != nil && lit():
+			return glassLit
+		case pressed.Get():
+			return glassPress
+		case hovered.Get():
+			return glassHover
+		default:
+			return style.Transparent
+		}
+	}, true).Style(style.TextColor(fg.Get))
 	b.Children(func() {
 		if icon != nil {
-			ui.Icon(c, icon).Size(15, 15)
+			ui.Icon(icon).Style(style.Width(15), style.Height(15))
 		}
-		ui.Text(c, text).FontSize(13).FontWeight(600).SingleLine()
+		ui.Text(text).Style(style.FontSize(13), style.FontWeight(600), style.SingleLine(true))
 	})
 	return b
 }
@@ -130,25 +164,33 @@ func glassPill(c *ui.Context, icon *ui.SVG, text string, lit bool, ink ui.Color)
 // glyphButton is a bare icon button over a cover's colors: a disc of
 // light shows under the pointer, pad past the icon at each side, and it
 // gives as it is pressed.
-func glyphButton(c *ui.Context, icon *ui.SVG, size, pad float32, color ui.Color, label string) ui.Element {
-	b := glyphDisc(c, size, pad, color, label)
-	b.Children(func() { ui.Icon(c, icon).Size(size, size) })
+func glyphButton(icon *ui.SVG, size, pad float32, color style.Color, label string) ui.Element {
+	b := glyphDisc(size, pad, color, label)
+	b.Children(func() { ui.Icon(icon).Style(style.Width(size), style.Height(size)) })
+	return b
+}
+
+// glyphButtonDynamic is glyphButton whose icon follows icon().
+func glyphButtonDynamic(icon func() *ui.SVG, size, pad float32, color style.Color, label string) ui.Element {
+	b := glyphDisc(size, pad, color, label)
+	b.Children(func() {
+		ui.Dynamic(func() {
+			ui.Icon(icon()).Style(style.Width(size), style.Height(size))
+		})
+	})
 	return b
 }
 
 // glyphDisc is the button of glyphButton, without its icon.
-func glyphDisc(c *ui.Context, size, pad float32, color ui.Color, label string) ui.Element {
-	b := ui.ButtonBase(c).Size(size+2*pad, size+2*pad).Shrink(0).Center().Radius(999).Label(label).TextColor(color)
-	bg, scale := ui.Transparent, float32(1)
-	switch {
-	case b.Pressed():
-		bg, scale = white.Alpha(0.16), 0.88
-	case b.Hovered():
-		bg = white.Alpha(0.09)
-	}
-	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: hoverFade}))
-	b.AnimatePose(ui.Pose{Scale: scale}, pressSpring)
-	return b
+func glyphDisc(size, pad float32, color style.Color, label string) ui.Element {
+	return ui.ButtonBase().Style(
+		style.Width(size+2*pad), style.Height(size+2*pad), style.NoShrink(true),
+		style.Align(style.Center), style.Justify(style.Center), style.Radius(999),
+		style.TextColor(color), style.Background(style.Transparent),
+		style.Hover(style.Background(white.Alpha(0.09))),
+		style.Pressed(style.Background(white.Alpha(0.16)), style.Scale(0.88)),
+		ui.Animate(&ui.Transition{Colors: true, Pose: true, Animation: pressSpring}),
+	).Label(label)
 }
 
 // transportLook is how a row of the controls looks: its icons' color, that
@@ -157,7 +199,8 @@ func glyphDisc(c *ui.Context, size, pad float32, color ui.Color, label string) u
 // lit while they are on, their icons in on; spread, the row takes its
 // place's width, shuffle at its start and repeat at its end.
 type transportLook struct {
-	color, dim, on ui.Color
+	color, dim, on style.Color
+	onFn           func() style.Color
 	size           float32
 	glass, spread  bool
 	// bare leaves the buttons without tips (bareIconButton).
@@ -165,66 +208,85 @@ type transportLook struct {
 }
 
 // transport is the row of controls: shuffle, previous, play, next, repeat.
-func (a *app) transport(c *ui.Context, l transportLook) {
+func (a *app) transport(l transportLook) {
 	pl := a.pl
-	row := ui.Row(c).AlignItems(ui.Center).Justify(ui.Center)
+	rowAttrs := []style.Attr{style.Align(style.Center), style.Justify(style.Center)}
 	switch {
 	case l.spread:
-		row.Justify(ui.SpaceBetween).AlignSelf(ui.Stretch)
+		rowAttrs = append(rowAttrs, style.Justify(style.SpaceBetween), style.AlignSelf(style.Stretch))
 	case l.glass:
-		row.Gap(l.size * 0.55)
+		rowAttrs = append(rowAttrs, style.Gap(l.size*0.55))
 	default:
-		row.Gap(l.size * 0.5)
+		rowAttrs = append(rowAttrs, style.Gap(l.size*0.5))
 	}
-	toggle := func(c *ui.Context, icon *ui.SVG, on bool, label string) ui.Element {
+	onColor := l.onFn
+	if onColor == nil {
+		onColor = func() style.Color { return l.on }
+	}
+	toggle := func(key string, icon func() *ui.SVG, on func() bool, label string, click func()) {
 		if l.glass {
-			return glassToggle(c, icon, l.size*0.57, on, l.color.Alpha(0.85), l.on, label)
+			glassToggle(icon, l.size*0.57, on, l.color.Alpha(0.85), onColor, label).Key(key).OnClick(click)
+			return
 		}
-		color := l.dim
-		if on {
-			color = l.on
+		b := roundButton(l.size*0.62, l.dim, label).Key(key).Style(
+			style.TextColor(func() style.Color {
+				if on() {
+					return onColor()
+				}
+				return l.dim
+			}),
+		)
+		if !l.bare {
+			b.Tooltip(label)
 		}
-		if l.bare {
-			return bareIconButton(c, icon, l.size*0.62, color, label)
-		}
-		return iconButton(c, icon, l.size*0.62, color, label)
+		b.Children(func() {
+			ui.Dynamic(func() {
+				ui.Icon(icon()).Style(style.Width(l.size*0.62), style.Height(l.size*0.62))
+			})
+		})
+		b.OnClick(click)
 	}
-	step := func(c *ui.Context, icon *ui.SVG, label string) ui.Element {
-		if l.glass {
-			return glyphButton(c, icon, l.size*1.05, l.size*0.4, l.color, label)
+	step := func(key string, icon *ui.SVG, label string, click func()) {
+		var b ui.Element
+		switch {
+		case l.glass:
+			b = glyphButton(icon, l.size*1.05, l.size*0.4, l.color, label)
+		case l.bare:
+			b = bareIconButton(icon, l.size*0.85, l.color, label)
+		default:
+			b = iconButton(icon, l.size*0.85, l.color, label)
 		}
-		if l.bare {
-			return bareIconButton(c, icon, l.size*0.85, l.color, label)
-		}
-		return iconButton(c, icon, l.size*0.85, l.color, label)
+		b.Key(key).OnClick(click)
 	}
-	row.Children(func() {
-		if toggle(c.Key("shuffle"), iconShuffle, pl.Shuffle(), T("Shuffle")).Clicked() {
-			pl.ToggleShuffle()
-		}
-		if step(c.Key("prev"), iconPrev, T("Previous")).Clicked() {
-			pl.Prev()
+	ui.Row().Style(rowAttrs...).Children(func() {
+		toggle("shuffle", func() *ui.SVG { return iconShuffle }, func() bool {
+			a.playRev.Get()
+			return pl.Shuffle()
+		}, T("Shuffle"), pl.ToggleShuffle)
+		step("prev", iconPrev, T("Previous"), pl.Prev)
+		playing := func() bool {
+			a.playRev.Get()
+			return pl.Playing()
 		}
 		var play ui.Element
 		if l.glass {
-			play = glyphDisc(c.Key("play"), l.size*1.3, l.size*0.42, l.color, T("Play/Pause"))
-			play.Children(func() { playPause(c, play, pl.Playing(), l.size*1.3) })
+			play = glyphDisc(l.size*1.3, l.size*0.42, l.color, T("Play/Pause")).Key("play")
+			play.Children(func() { playPause(playing, l.size*1.3) })
 		} else {
-			play = playButton(c.Key("play"), pl.Playing(), l.size*1.25, l.color)
+			play = playButton(playing, l.size*1.25, l.color).Key("play")
 		}
-		if play.Clicked() {
-			pl.TogglePlay()
-		}
-		if step(c.Key("next"), iconNext, T("Next")).Clicked() {
-			pl.Next()
-		}
-		ricon := iconRepeat
-		if pl.Repeat() == player.RepeatOne {
-			ricon = iconRepeat1
-		}
-		if toggle(c.Key("repeat"), ricon, pl.Repeat() != player.RepeatOff, T("Repeat")).Clicked() {
-			pl.CycleRepeat()
-		}
+		play.OnClick(pl.TogglePlay)
+		step("next", iconNext, T("Next"), pl.Next)
+		toggle("repeat", func() *ui.SVG {
+			a.playRev.Get()
+			if pl.Repeat() == player.RepeatOne {
+				return iconRepeat1
+			}
+			return iconRepeat
+		}, func() bool {
+			a.playRev.Get()
+			return pl.Repeat() != player.RepeatOff
+		}, T("Repeat"), pl.CycleRepeat)
 	})
 }
 
@@ -232,21 +294,20 @@ func (a *app) transport(c *ui.Context, l transportLook) {
 // track and what fills it, and how thick it is at rest and under the
 // pointer or dragged, where what fills it brightens to bright.
 type barLook struct {
-	track, fill, bright ui.Color
+	track, fill, bright style.Color
 	thin, thick         float32
 }
 
-// grown returns how thick a bar of the look is on s, a slider hot or not,
-// and how far along it is from thin to thick. It is quick out of the
+// grownAnim returns an animated 0..1 value following hot, quick out of the
 // blocks: a spring starts still, and the bar grew only a few frames after
 // the pointer came.
-func (l barLook) grown(s ui.Element, hot bool) (thick, k float32) {
-	to := float32(0)
-	if hot {
-		to = 1
-	}
-	k = s.AnimateTo("grown", to, ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut})
-	return lerp(l.thin, l.thick, k), k
+func (l barLook) grownAnim(hot func() bool) *ui.Animated {
+	return ui.AnimateTo(func() float32 {
+		if hot() {
+			return 1
+		}
+		return 0
+	}, ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut})
 }
 
 // draw fills the bar along the middle of r, thick, to frac of the way, k
@@ -255,8 +316,10 @@ func (l barLook) grown(s ui.Element, hot bool) (thick, k float32) {
 func (l barLook) draw(p *ui.Painter, r ui.Rect, thick, frac, k float32) {
 	bar := ui.Rect{X: r.X, Y: r.Y + (r.H-thick)/2, W: r.W, H: thick}
 	p.Fill(bar, l.track, thick/2)
+	fill := p.Theme().Resolve(l.fill)
+	bright := p.Theme().Resolve(l.bright)
 	p.Clip(bar, thick/2, func() {
-		p.Fill(ui.Rect{X: bar.X, Y: bar.Y, W: bar.W * frac, H: thick}, l.fill.Mix(l.bright, k), 0)
+		p.Fill(ui.Rect{X: bar.X, Y: bar.Y, W: bar.W * frac, H: thick}, fill.Mix(bright, k), 0)
 	})
 }
 
@@ -275,13 +338,13 @@ func (l barLook) dimmed() barLook {
 
 // glassInk is the color of an icon cut out of a lit disc of glass, over
 // the colors of a cover whose accent is accent: their dark.
-func glassInk(accent ui.Color) ui.Color {
-	return accent.Mix(ui.RGB(0, 0, 0), 0.78)
+func glassInk(accent style.Color) style.Color {
+	return accent.Mix(style.RGB(0, 0, 0), 0.78)
 }
 
 // npInk is glassInk over the colors of the cover Now Playing shows.
-func (a *app) npInk() ui.Color {
-	tint := ui.RGB(120, 120, 130)
+func (a *app) npInk() style.Color {
+	tint := style.RGB(120, 120, 130)
 	if a.npArt != nil && !a.npArt.failed {
 		tint = a.npArt.tint
 	}
@@ -291,46 +354,70 @@ func (a *app) npInk() ui.Color {
 // badgeGold is the color of the badge of how a stream sounds, on glass:
 // white with a little of the gold its outline had on an album's page, to
 // say it is the better sound without standing out of the column.
-var badgeGold = white.Mix(ui.Hex("#f5d58a"), 0.5).Alpha(0.94)
+var badgeGold = white.Mix(style.Hex("#f5d58a"), 0.5).Alpha(0.94)
 
 // glassBadge marks how a stream sounds, as qualityBadge does, on a slip
 // of glass, in letters faintly gold.
-func glassBadge(c *ui.Context, st *music.Stream) {
+func glassBadge(st *music.Stream) {
 	if label := qualityLabel(st); label != "" {
-		badge := ui.Text(c.Key(label), T(label)).FontSize(9.5).FontWeight(700).LetterSpacing(0.3).TextColor(badgeGold).SingleLine().
-			Padding(2.5, 7).Radius(999).Shrink(0).Tooltip(streamSpec(st))
-		glassOn(c, badge, ui.Transparent, false)
+		badge := ui.Text(T(label)).Key(label).Style(
+			style.FontSize(9.5), style.FontWeight(700), style.LetterSpacing(0.3),
+			style.TextColor(badgeGold), style.SingleLine(true), style.Padding(2.5, 7),
+			style.Radius(999), style.NoShrink(true),
+		).Tooltip(streamSpec(st))
+		glassOn(badge, func() style.Color { return style.Transparent }, false)
 	}
 }
 
 // scrubTime is a time beside a progress bar, which brightens while the
 // bar is dragged: it says where to, then.
-func scrubTime(c *ui.Context, text string, dragged bool) ui.Element {
-	color := white.Alpha(0.55)
-	if dragged {
-		color = white
-	}
-	t := ui.Text(c, text).FontWeight(500).FontFeatures("tnum").SingleLine()
-	return t.TextColor(t.AnimateColor("lit", color, ui.Animation{Duration: hoverFade}))
+func scrubTime(text func() string, dragged func() bool) ui.Element {
+	color := ui.AnimateColorTo(func() style.Color {
+		if dragged() {
+			return white
+		}
+		return white.Alpha(0.55)
+	}, ui.Animation{Duration: hoverFade})
+	return ui.Text(text).Style(style.FontWeight(500), style.FontFeatures("tnum"), style.SingleLine(true), style.TextColor(color.Get))
 }
 
 // fadingTitle is a name on one line, size tall and of weight, in a place
 // room wide: one too long for it fades out at its end, rather than ending
 // in dots, and says the rest under the pointer.
-func fadingTitle(c *ui.Context, name string, size float32, weight int, room float32) ui.Element {
+func fadingTitle(name string, size float32, weight int, room ui.Reader[ui.Size]) ui.Element {
 	const spacing = -0.015 // of its size, between letters
-	t := ui.Text(c, name).FontSize(size).FontWeight(weight).LetterSpacing(spacing * size)
-	if room <= 0 {
-		// Not laid out yet: the next frame knows its room.
-		c.AnimationFrame()
-		return t.SingleLine()
+	measured := ui.ShapeText(name, style.Of(style.FontSize(size), style.FontWeight(style.Weight(weight))), 0).Width +
+		spacing*size*float32(utf8.RuneCountInString(name))
+	fits := func() bool {
+		w := room.Get().Width
+		return w <= 0 || measured <= w
 	}
-	w, _ := c.MeasureText(0, ui.Span{Text: name, Size: size, Weight: weight})
-	if w += spacing * size * float32(utf8.RuneCountInString(name)); w <= room {
-		return t.SingleLine()
-	}
-	// Whole on its line, past its place, where the mask takes it away.
-	black := ui.RGB(0, 0, 0)
-	return t.NoWrap().MinWidth(0).Tooltip(name).MaskLinearGradient(ui.LinearGradient{Angle: 90,
-		Stops: []ui.GradientStop{{Color: black, At: 0}, {Color: black, At: 1 - 2*size/room}, {Color: ui.Transparent, At: 1}}})
+	t := ui.Text(name).Style(
+		style.FontSize(size), style.FontWeight(style.Weight(weight)),
+		style.LetterSpacing(spacing*size),
+		style.Dynamic(func() style.Attr {
+			if fits() {
+				return style.SingleLine(true)
+			}
+			return style.Of(style.NoWrap(true), style.MinWidth(0))
+		}),
+	)
+	ui.Effect(func() {
+		w := room.Get().Width
+		if w <= 0 || measured <= w {
+			t.Mask()
+			t.Tooltip("")
+			return
+		}
+		black := style.RGB(0, 0, 0)
+		t.Tooltip(name).Mask(ui.Mask{Image: ui.LinearGradient{
+			Angle: 90,
+			Stops: []ui.GradientStop{
+				{Color: black, At: 0},
+				{Color: black, At: max(0, 1-2*size/w)},
+				{Color: style.Transparent, At: 1},
+			},
+		}})
+	})
+	return t
 }

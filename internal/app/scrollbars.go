@@ -11,8 +11,7 @@ import (
 // over it, which here is nearly always: the sidebar's bar stood there for as
 // long as the pointer was on the sidebar, scrolled or not. So each container
 // is told to hide its bars (Scrollbars) or to keep them (KeepScrollbars) by
-// whether the listener has just scrolled it, which the app sees as its place
-// changing between two frames.
+// whether the listener has just scrolled it.
 
 const (
 	// barLinger is how long a bar stays after the last scroll.
@@ -25,12 +24,7 @@ const (
 )
 
 // barPlace is where a container is scrolled to, as far as the app can tell.
-// A Scroll says its offset (x, y). A List doesn't: it says the rows it shows
-// (first, last, none while last is below first), and the page's start mark,
-// in its first row, says where that is while it's built (mark, marked).
 type barPlace struct {
-	// of is what the container shows. Another's place isn't this one
-	// scrolled: a page opened, rows that came in, a window resized.
 	of          any
 	x, y        float32
 	first, last int
@@ -54,33 +48,32 @@ func (from barPlace) scrolled(now barPlace) bool {
 	return from.first <= from.last && now.first <= now.last && (from.first != now.first || from.last != now.last)
 }
 
-// barCalm is how many frames after a container shows something else its
+// barCalm is how many updates after a container shows something else its
 // place says nothing: the app puts it where it was, or where the song
-// playing is, and that lands a frame after it's asked for.
+// playing is.
 const barCalm = 2
 
-// bar is one container's: where it was in the last frame, and till when
-// its bars show.
+// bar is one container's: where it was, and till when its bars show.
 type bar struct {
-	place barPlace
-	seen  bool
-	calm  int
-	until time.Time
+	place     barPlace
+	seen      bool
+	calm      int
+	settling  bool
+	until     time.Time
+	overEdge  bool
+	el        ui.Element
+	cancelTmr func()
 }
 
 // barSet are the bars of a window. They fade together, by the theme's
-// color for scroll bars, which is the window's: alpha is how much of it the
-// frame being built shows, and next what its containers ask of the next.
+// color for scroll bars, which is the window's.
 type barSet struct {
-	each        map[string]*bar
-	alpha, next float32
-}
-
-// frame starts a frame of the window: its theme's scroll bars as faint as
-// the containers of the last asked.
-func (s *barSet) frame(t *ui.Theme) {
-	s.alpha, s.next = s.next, 0
-	t.Scrollbar = t.Scrollbar.Alpha(s.alpha)
+	each      map[string]*bar
+	alpha     float32
+	ctx       *ui.Context
+	fadeLoop  *ui.FrameLoop
+	calmLoop  *ui.FrameLoop
+	cancelTmr func()
 }
 
 func (s *barSet) bar(name string) *bar {
@@ -95,19 +88,79 @@ func (s *barSet) bar(name string) *bar {
 	return b
 }
 
+// bindWindow associates s with the current window context and applies its
+// initial hidden-scrollbar theme.
+func (s *barSet) bindWindow() {
+	c := ui.Current()
+	s.ctx = c
+	s.alpha = 0
+	lt, dt := ringoThemes(0)
+	c.SetThemes(lt, dt)
+	s.fadeLoop = ui.OnFrame(func(_ ui.Frame) bool {
+		return s.stepFade()
+	})
+	s.fadeLoop.Stop()
+	s.calmLoop = ui.OnFrame(func(_ ui.Frame) bool {
+		more := false
+		for _, b := range s.each {
+			if b.calm > 0 {
+				b.calm--
+				if b.calm > 0 {
+					more = true
+				}
+			}
+		}
+		return more
+	})
+	s.calmLoop.Stop()
+	ui.OnCleanup(func() {
+		if s.fadeLoop != nil {
+			s.fadeLoop.Stop()
+			s.fadeLoop = nil
+		}
+		if s.calmLoop != nil {
+			s.calmLoop.Stop()
+			s.calmLoop = nil
+		}
+		if s.cancelTmr != nil {
+			s.cancelTmr()
+			s.cancelTmr = nil
+		}
+	})
+}
+
 // note takes where the container name is, and has its bars show if the
-// listener scrolled it there since the last frame.
-func (s *barSet) note(c *ui.Context, name string, place barPlace) {
+// listener scrolled it there since last seen.
+func (s *barSet) note(name string, place barPlace) {
+	c := s.ctx
+	if c == nil {
+		return
+	}
 	b := s.bar(name)
 	switch {
 	case b.place.of != place.of:
 		b.calm = barCalm
+		if s.calmLoop != nil {
+			s.calmLoop.Start()
+		}
+	case b.settling:
+		// Programmatic scroll: update place without treating it as listener scrolling.
 	case b.calm > 0:
-		b.calm--
+		// Wait for calmLoop to clear the initial layout/restore frames.
 	case b.seen && b.place.scrolled(place):
 		b.until = c.Now().Add(barLinger)
+		s.refresh()
 	}
 	b.place, b.seen = place, true
+}
+
+// without runs fn while programmatic scrolls of name are ignored by note.
+func (s *barSet) without(name string, fn func()) {
+	b := s.bar(name)
+	prev := b.settling
+	b.settling = true
+	defer func() { b.settling = prev }()
+	fn()
 }
 
 // settle takes where the app itself put the container, as lyrics that
@@ -117,40 +170,160 @@ func (s *barSet) settle(name string, place barPlace) {
 	b.place, b.seen = place, true
 }
 
-// show has el, the container name, show its bars or not, and asks for the
-// frames in which they go.
-func (s *barSet) show(c *ui.Context, el ui.Element, name string) {
+// attach wires el (tracked by st) into barSet s so scrolling shows its bars
+// for barLinger and then fades them out over barFade without idle frames.
+func (s *barSet) attach(el ui.Element, name string, st *ui.ScrollState, of func() any) {
 	b := s.bar(name)
-	now := c.Now()
-	left := b.until.Sub(now) + barFade
-	if left <= 0 {
-		el.Scrollbars(false)
+	b.el = el
+	b.overEdge = false
+	el.Scrollbars(false)
+	el.OnPointerMove(func(x, _ float32) {
+		over := x >= el.Bounds().W-barEdge
+		b.overEdge = over
+		if over && s.ctx != nil && b.until.Add(barFade).After(s.ctx.Now()) {
+			b.until = s.ctx.Now().Add(barLinger)
+			s.refresh()
+		}
+	})
+	el.OnHover(func(in bool) {
+		if !in {
+			b.overEdge = false
+		}
+	})
+	ui.Watch(func() barPlace {
+		var key any
+		if of != nil {
+			key = of()
+		}
+		return barPlace{of: key, x: st.X(), y: st.Y(), last: -1}
+	}, func(place, _ barPlace) {
+		s.note(name, place)
+	})
+	ui.OnCleanup(func() {
+		if b.el == el {
+			b.el = ui.Element{}
+			b.overEdge = false
+		}
+	})
+}
+
+func (s *barSet) refresh() {
+	c := s.ctx
+	if c == nil {
 		return
 	}
-	// The pointer on a bar keeps it, and so a thumb can be dragged, and held.
-	if x, _, over := el.PointerPosition(); over && x >= el.Bounds().W-barEdge {
-		b.until = now.Add(barLinger)
-		left = barLinger + barFade
+	now := c.Now()
+	maxK := float32(0)
+	fading := false
+	nextWake := time.Duration(0)
+	for _, b := range s.each {
+		if !b.el.Valid() {
+			continue
+		}
+		left := b.until.Sub(now) + barFade
+		if left <= 0 {
+			b.el.Scrollbars(false)
+			continue
+		}
+		if b.overEdge {
+			b.until = now.Add(barLinger)
+			left = barLinger + barFade
+		}
+		b.el.Scrollbars(true)
+		b.el.KeepScrollbars(true)
+		k := float32(1)
+		if left < barFade {
+			k = float32(left) / float32(barFade)
+			fading = true
+		} else {
+			wait := left - barFade
+			if nextWake == 0 || wait < nextWake {
+				nextWake = wait
+			}
+		}
+		if k > maxK {
+			maxK = k
+		}
 	}
-	el.KeepScrollbars(true)
-	k := float32(1)
-	if left < barFade {
-		k = float32(left) / float32(barFade)
-		c.AnimationFrame()
+	if maxK != s.alpha {
+		s.alpha = maxK
+		lt, dt := ringoThemes(maxK)
+		c.SetThemes(lt, dt)
+	}
+	if s.cancelTmr != nil {
+		s.cancelTmr()
+		s.cancelTmr = nil
+	}
+	if fading {
+		if s.fadeLoop != nil {
+			s.fadeLoop.Start()
+		}
 	} else {
-		c.After(left - barFade)
-	}
-	s.next = max(s.next, k)
-	if s.alpha != k {
-		// The theme is this frame's: the next has what was asked.
-		c.AnimationFrame()
+		if s.fadeLoop != nil {
+			s.fadeLoop.Stop()
+		}
+		if nextWake > 0 {
+			s.cancelTmr = c.After(nextWake, func() {
+				s.cancelTmr = nil
+				s.refresh()
+			})
+		}
 	}
 }
 
-// quiet is note and show, for a container the app doesn't scroll itself.
-func (s *barSet) quiet(c *ui.Context, el ui.Element, name string, place barPlace) {
-	s.note(c, name, place)
-	s.show(c, el, name)
+func (s *barSet) stepFade() bool {
+	c := s.ctx
+	if c == nil {
+		return false
+	}
+	now := c.Now()
+	maxK := float32(0)
+	fading := false
+	nextWake := time.Duration(0)
+	for _, b := range s.each {
+		if !b.el.Valid() {
+			continue
+		}
+		left := b.until.Sub(now) + barFade
+		if left <= 0 {
+			b.el.Scrollbars(false)
+			continue
+		}
+		if b.overEdge {
+			b.until = now.Add(barLinger)
+			left = barLinger + barFade
+		}
+		b.el.Scrollbars(true)
+		b.el.KeepScrollbars(true)
+		k := float32(1)
+		if left < barFade {
+			k = float32(left) / float32(barFade)
+			fading = true
+		} else {
+			wait := left - barFade
+			if nextWake == 0 || wait < nextWake {
+				nextWake = wait
+			}
+		}
+		if k > maxK {
+			maxK = k
+		}
+	}
+	if maxK != s.alpha {
+		s.alpha = maxK
+		lt, dt := ringoThemes(maxK)
+		c.SetThemes(lt, dt)
+	}
+	if !fading && nextWake > 0 {
+		if s.cancelTmr != nil {
+			s.cancelTmr()
+		}
+		s.cancelTmr = c.After(nextWake, func() {
+			s.cancelTmr = nil
+			s.refresh()
+		})
+	}
+	return fading
 }
 
 // pageOf is what a page's container shows: the page, how many rows of it
@@ -161,17 +334,16 @@ type pageOf struct {
 	w, h float32
 }
 
-// pageBars are the bars of the page's container: a Scroll that keeps its
-// place in pageScroll (rows below 0), or a List of rows in trackList.
-func (a *app) pageBars(c *ui.Context, el ui.Element, rows int) {
-	w, h := c.Size()
-	place := barPlace{of: pageOf{a.route, rows, w, h}, x: a.pageScroll.X, y: a.pageScroll.Y, last: -1}
-	if rows >= 0 {
-		place.first, place.last = a.trackList.Visible()
-		// The mark is built with the first row, after this in a frame:
-		// what's here is the last frame's, as the rows shown are.
-		place.mark, place.marked = a.markY, a.markBuilt
-		a.markBuilt = false
-	}
-	a.bars.quiet(c, el, "page", place)
+// pageBars attaches a page's scroll container to a.bars.
+func (a *app) pageBars(el ui.Element, st *ui.ScrollState, rows func() int) {
+	c := ui.Current()
+	sz := c.Size()
+	a.bars.attach(el, "page", st, func() any {
+		s := sz.Get()
+		n := -1
+		if rows != nil {
+			n = rows()
+		}
+		return pageOf{a.route.Get(), n, s.Width, s.Height}
+	})
 }

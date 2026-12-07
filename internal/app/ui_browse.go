@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/music"
@@ -66,6 +67,7 @@ func (a *app) loadBrowse(page string, again bool) {
 		return
 	}
 	d.loading, d.err = true, ""
+	a.bumpBrowse()
 	gen := d.gen
 	go func() {
 		b, err := answered(lib.src.Browse(page))
@@ -76,10 +78,12 @@ func (a *app) loadBrowse(page string, again bool) {
 			}
 			if err != nil {
 				d.err = a.problem(err, T("Couldn't load this page"))
+				a.bumpBrowse()
 				return
 			}
 			d.page, d.at, d.next, d.paged, d.dirty = b, time.Now(), paged{loaded: true, more: b.Next != ""}, false, false
 			a.keepPages()
+			a.bumpBrowse()
 		})
 	}()
 }
@@ -93,6 +97,7 @@ func (a *app) loadNext(d *browseData) {
 	was := d.page
 	gen := d.gen
 	d.next.loading, d.next.err = true, ""
+	a.bumpBrowse()
 	go func() {
 		b, err := answered(a.library.src.Browse(was.Next))
 		a.post(func() {
@@ -103,10 +108,12 @@ func (a *app) loadNext(d *browseData) {
 			}
 			if err != nil {
 				d.next.err = a.problem(err, T("Couldn't load this page"))
+				a.bumpBrowse()
 				return
 			}
 			d.page, d.paged = joinPages(was, b), true
 			d.next.more = d.page.Next != ""
+			a.bumpBrowse()
 		})
 	}()
 }
@@ -137,31 +144,61 @@ func joinPages(page, next *music.Browse) *music.Browse {
 	return &joined
 }
 
-func (a *app) browsePage(c *ui.Context) {
-	a.browseView(c, a.route.id)
+func (a *app) browsePage() {
+	a.browseView(a.route.Peek().id)
 }
 
 // browseView shows the page id of the source's, as it loads.
-func (a *app) browseView(c *ui.Context, id string) {
-	lib := a.library
-	d := lib.browses[id]
-	if d == nil || d.page == nil {
-		failed := d != nil && !d.loading
-		a.scrollPage(c, func() {
-			// Under the page's title, which says what didn't load.
-			ui.Box(c).PaddingX(12).Children(func() { a.browseHeader(c, &music.Browse{}, id) })
-			switch {
-			case failed:
-				a.failure(ui.Column(c).Padding(a.vacantUnder(c, browseHead), 12, 40, 12), c, d.err, func() { a.loadBrowse(id, true) })
-			case strings.HasPrefix(id, "library:"):
-				a.librarySkeleton(c, a.pageShimmer(c), id)
-			default:
-				a.shelfSkeleton(c, a.pageShimmer(c))
-			}
-		})
-		return
+func (a *app) browseView(id string) {
+	sz := ui.Current().Size()
+	type browseViewState struct {
+		loaded bool
+		failed bool
+		err    string
+		gen    int
 	}
-	a.browseRows(c, d.page, id, func(c *ui.Context) { a.browseHeader(c, d.page, id) }, d)
+	ui.DynamicOn(func() browseViewState {
+		a.browseRev.Get()
+		d := a.library.browses[id]
+		if d == nil {
+			return browseViewState{}
+		}
+		return browseViewState{
+			loaded: d.page != nil,
+			failed: d.page == nil && !d.loading,
+			err:    d.err,
+			gen:    d.gen,
+		}
+	}, func(st browseViewState) {
+		d := a.library.browses[id]
+		if !st.loaded {
+			a.scrollPage(func() {
+				// Under the page's title, which says what didn't load.
+				ui.Box().Style(style.Padding(0, 12, 0, 12)).Children(func() { a.browseHeader(&music.Browse{}, id) })
+				switch {
+				case st.failed:
+					a.failure(ui.Column().Style(
+						style.Dynamic(func() style.Attr {
+							a.playRev.Get()
+							return style.Padding(a.vacantUnder(browseHead, sz.Get().Height), 12, 40, 12)
+						}),
+					), st.err, func() { a.loadBrowse(id, true) })
+				case strings.HasPrefix(id, "library:"):
+					a.librarySkeleton(a.pageShimmer(), id)
+				default:
+					a.shelfSkeleton(a.pageShimmer())
+				}
+			})
+			return
+		}
+		a.browseRows(func() *music.Browse {
+			a.browseRev.Get()
+			if cur := a.library.browses[id]; cur != nil {
+				return cur.page
+			}
+			return nil
+		}, id, func(p *music.Browse) { a.browseHeader(p, id) }, d)
+	})
 }
 
 // browseHead is about how high the title heading a page of the source's is,
@@ -184,9 +221,9 @@ var pageTitles = map[string]string{
 // browseHeader heads a page the source made up: its title, and what it says
 // of it, a line to each line. With a picture, it's of someone, and headed as
 // an artist's page is.
-func (a *app) browseHeader(c *ui.Context, page *music.Browse, id string) {
-	p := a.pal
-	if a.libraryHeader(c, page, id) {
+func (a *app) browseHeader(page *music.Browse, id string) {
+	p := appPalette
+	if a.libraryHeader(page, id) {
 		return
 	}
 	if page.Title == "" && pageTitles[id] != "" {
@@ -195,7 +232,7 @@ func (a *app) browseHeader(c *ui.Context, page *music.Browse, id string) {
 		page = &titled
 	}
 	if page.WideURL != "" {
-		a.wideHeader(c, page)
+		a.wideHeader(page)
 		return
 	}
 	var lines []string
@@ -206,42 +243,47 @@ func (a *app) browseHeader(c *ui.Context, page *music.Browse, id string) {
 	}
 	about := func() {
 		for i, line := range lines {
-			t := ui.Text(c.Key(i), line).FontSize(13).TextColor(p.muted).MaxLines(2).LineHeight(1.45)
+			attrs := []style.Attr{style.FontSize(13), style.TextColor(p.muted), style.MaxLines(2), style.LineHeight(1.45)}
 			if i == 0 {
-				t.Margin(2, 0, 0, 0)
+				attrs = append(attrs, style.Margin(2, 0, 0, 0))
 			}
+			ui.Text(line).Key(i).Style(attrs...)
 		}
 	}
 	if page.ImageURL == "" {
 		if len(lines) == 0 {
 			if page.Title != "" {
-				a.heading(c, page.Title, page.Subtitle)
+				a.heading(page.Title, page.Subtitle)
 			}
 			return
 		}
-		ui.Column(c).Gap(4).Margin(0, 0, 18, 0).Children(func() {
+		ui.Column().Style(style.Gap(4), style.Margin(0, 0, 18, 0)).Children(func() {
 			if page.Subtitle != "" {
-				ui.Text(c, page.Subtitle).FontSize(12).FontWeight(600).TextColor(p.muted).LetterSpacing(0.4)
+				ui.Text(page.Subtitle).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.muted), style.LetterSpacing(0.4))
 			}
-			ui.Text(c, page.Title).FontSize(30).FontWeight(700).LetterSpacing(-0.6)
+			ui.Text(page.Title).Style(style.FontSize(30), style.FontWeight(700), style.LetterSpacing(-0.6))
 			about()
 		})
 		return
 	}
 	// As far below as an artist's sections are, as its first title keeps
 	// none of its own.
-	ui.Row(c).Gap(28).AlignItems(ui.End).Margin(0, 0, 34, 0).Children(func() {
-		ui.Box(c).Size(artistPhotoSize, artistPhotoSize).Radius(artistPhotoSize/2).Shadow(0, 18, 40, -10, p.cardShade).Children(func() {
-			a.coverFillWith(c, page.ImageURL, moving{}, 600, artistPhotoSize/2, iconUser)
+	ui.Row().Style(style.Gap(28), style.Align(style.End), style.Margin(0, 0, 34, 0)).Children(func() {
+		ui.Box().Style(
+			style.Width(artistPhotoSize), style.Height(artistPhotoSize),
+			style.Radius(artistPhotoSize/2),
+			style.Shadow(style.BoxShadow{X: 0, Y: 18, Blur: 40, Spread: -10, Color: p.cardShade}),
+		).Children(func() {
+			a.coverFillWith(page.ImageURL, moving{}, 600, artistPhotoSize/2, iconUser)
 		})
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(8).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
 			if page.Subtitle != "" {
-				ui.Text(c, page.Subtitle).FontSize(12).FontWeight(600).TextColor(p.accent)
+				ui.Text(page.Subtitle).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.accent))
 			}
-			ui.Text(c, page.Title).FontSize(30).FontWeight(800).LetterSpacing(-0.6).MaxLines(2).LineHeight(1.2)
+			ui.Text(page.Title).Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.6), style.MaxLines(2), style.LineHeight(1.2))
 			about()
 			if page.Artist != "" {
-				a.artistPageButton(c, page.Artist)
+				a.artistPageButton(page.Artist)
 			}
 		})
 	})
@@ -250,44 +292,68 @@ func (a *app) browseHeader(c *ui.Context, page *music.Browse, id string) {
 // artistPageButton opens the page of the artist whom a page of the library
 // is about: the library has only their albums there, and Apple Music has
 // their songs, releases, videos and biography. In the accent, to be found.
-func (a *app) artistPageButton(c *ui.Context, id string) {
-	p := a.pal
+func (a *app) artistPageButton(id string) {
+	p := appPalette
 	label := T("Go to Artist Page")
-	b := ui.ButtonBase(c.Key("artist-page")).Row().AlignSelf(ui.Start).AlignItems(ui.Center).Gap(6).Height(34).Padding(0, 14, 0, 16).
-		Radius(999).Background(p.accent).TextColor(p.onAccent).Label(label).FocusRing(false).Margin(6, 0, 0, 0)
-	if b.Hovered() {
-		b.Background(p.accent.Mix(ui.RGB(255, 255, 255), 0.12))
-	}
+	b := ui.ButtonBase().Key("artist-page").Style(
+		style.Direction(style.Horizontal), style.AlignSelf(style.Start), style.Align(style.Center),
+		style.Gap(6), style.Height(34), style.Padding(0, 14, 0, 16), style.Radius(999),
+		style.Background(p.accent), style.Hover(style.Background(pillHoverColor(p.accent))),
+		style.TextColor(p.onAccent), style.Margin(6, 0, 0, 0),
+	).Label(label).FocusRing(false)
 	b.Children(func() {
-		ui.Text(c, label).FontSize(13).FontWeight(600)
-		ui.Icon(c, iconForward).Size(14, 14)
+		ui.Text(label).Style(style.FontSize(13), style.FontWeight(600))
+		ui.Icon(iconForward).Style(style.Width(14), style.Height(14))
 	})
-	if b.Clicked() {
+	b.OnClick(func() {
 		a.openArtist(id)
-	}
+	})
 }
 
 // wideHeader heads a page with a picture across it, its title over it in
 // the picture's colors.
-func (a *app) wideHeader(c *ui.Context, page *music.Browse) {
-	p := a.pal
-	w := a.shelfMetrics(c).inner
-	h := min(w*0.36, 320)
-	ui.Box(c).Height(h).Radius(artRadius+3).Margin(0, 0, 26, 0).Background(hexColor(page.Colors.BG, p.hover)).Children(func() {
-		bmp := bitmap(a.art.get(sized(music.Wide(page.WideURL, wideArt, wideArt*9/16), wideArt), false))
-		box := ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Radius(artRadius + 3)
-		in := artIn(box, bmp)
-		box.Children(func() { artImage(c, bmp, artRadius+3, in) })
-		ui.Box(c).Absolute().Left(0).Right(0).Bottom(0).Height(h * 0.55).Radius(artRadius + 3).
-			LinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-				{Color: ui.RGBA(0, 0, 0, 0), At: 0},
-				{Color: ui.RGBA(0, 0, 0, 0.45), At: 1},
-			}})
-		ui.Column(c).Absolute().Left(24).Right(24).Bottom(20).Gap(4).Children(func() {
+func (a *app) wideHeader(page *music.Browse) {
+	p := appPalette
+	sz := ui.Current().Size()
+	hFn := func() float32 {
+		return min(shelfMetricsFor(sz.Get().Width).inner*0.36, 320)
+	}
+	wideKey := sized(music.Wide(page.WideURL, wideArt, wideArt*9/16), wideArt)
+	sig := a.art.signal(wideKey)
+	getBmp := func() *ui.Bitmap {
+		if sig != nil {
+			sig.Get()
+		}
+		return bitmap(a.art.get(wideKey, false))
+	}
+	in := artIn(getBmp)
+	ui.Box().Style(
+		style.Height(hFn), style.Radius(artRadius+3), style.Margin(0, 0, 26, 0),
+		style.Background(hexColor(page.Colors.BG, p.hover)),
+	).Children(func() {
+		ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Radius(artRadius+3)).Children(func() {
+			ui.Show(func() bool { return getBmp() != nil }, func() {
+				ui.Image(func() ui.ImageSource { return getBmp() }).Fit(ui.Cover).Style(
+					style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
+					style.Radius(artRadius+3),
+					ui.LiveOpacity(in),
+				)
+			})
+		})
+		ui.Box().Style(
+			style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0),
+			style.Height(func() float32 { return hFn() * 0.55 }),
+			style.Radius(artRadius+3),
+			ui.GradientFill(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+				{Color: style.RGBA(0, 0, 0, 0), At: 0},
+				{Color: style.RGBA(0, 0, 0, 0.45), At: 1},
+			}}),
+		)
+		ui.Column().Style(style.Position(style.Absolute), style.Left(24), style.Right(24), style.Bottom(20), style.Gap(4)).Children(func() {
 			if page.Subtitle != "" {
-				ui.Text(c, page.Subtitle).FontSize(12).FontWeight(600).TextColor(hexColor(page.Colors.Text2, white.Alpha(0.8))).SingleLine()
+				ui.Text(page.Subtitle).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(hexColor(page.Colors.Text2, white.Alpha(0.8))), style.SingleLine(true))
 			}
-			ui.Text(c, page.Title).FontSize(30).FontWeight(800).LetterSpacing(-0.6).TextColor(hexColor(page.Colors.Text1, white)).MaxLines(2)
+			ui.Text(page.Title).Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.6), style.TextColor(hexColor(page.Colors.Text1, white)), style.MaxLines(2))
 		})
 	})
 }
@@ -342,7 +408,7 @@ const (
 // nearEnd reports whether the list showed in the last frame is within
 // aheadScreens of the end of its rows loaded, or didn't show one yet.
 func (a *app) nearEnd(rows int) bool {
-	first, last := a.trackList.Visible()
+	first, last := a.trackListVisible()
 	if last < first {
 		return true
 	}
@@ -373,7 +439,11 @@ func (a *app) wantsMoreOf(total, loaded, rows int) bool {
 // pendingRows is how many rows stand in for the items of a page that are yet
 // to come: as many as it says it has in all, but pendingItems at most. A
 // page that doesn't say has none, and a foot instead.
-func (a *app) pendingRows(c *ui.Context, page *music.Browse) int {
+func (a *app) pendingRows(page *music.Browse) int {
+	return a.pendingRowsFor(page, ui.Current().Size().Get().Width)
+}
+
+func (a *app) pendingRowsFor(page *music.Browse, w float32) int {
 	if page.Total <= 0 || len(page.Sections) == 0 {
 		return 0
 	}
@@ -382,7 +452,7 @@ func (a *app) pendingRows(c *ui.Context, page *music.Browse) int {
 	switch last.Style {
 	case music.ShelfList:
 	case music.ShelfGrid:
-		m := a.shelfMetrics(c)
+		m := shelfMetricsFor(w)
 		per, _ = m.fit(squareMin)
 		if allOf(last.Items, music.ItemArtist) {
 			per, _ = m.fit(circleMin)
@@ -400,70 +470,186 @@ func (a *app) pendingRows(c *ui.Context, page *music.Browse) int {
 // pendingRow is row i of those that stand in for what is yet to come, as
 // high as the row of the real thing, so that nothing moves as it takes their
 // place.
-func (a *app) pendingRow(c *ui.Context, page *music.Browse, i int) {
+func (a *app) pendingRow(page *music.Browse, i int) {
 	last := &page.Sections[len(page.Sections)-1]
-	s := a.rowShimmer(c)
+	s := a.rowShimmer()
 	if last.Style == music.ShelfList {
-		a.trackRowSkeleton(c, s, i, true)
+		a.trackRowSkeleton(s, i, true)
 		return
 	}
-	a.cardsSkeletonRow(c, s, allOf(last.Items, music.ItemArtist), i)
+	a.cardsSkeletonRow(s, allOf(last.Items, music.ItemArtist), i)
+}
+
+type browseListKey struct {
+	kind  int // 0=header, 1=row, 2=pending, 3=foot
+	index int
+	width int
+	end   bool
+	empty bool
+}
+
+type browseListItem struct {
+	key        browseListKey
+	page       *music.Browse
+	secs       []music.Section
+	row        browseRow
+	pendingIdx int
+	end        bool
 }
 
 // browseRows shows a page under a header, which scrolls with it, and asks
 // for its next part ahead of the listener's scrolling, if d says it has one.
 // Where the page says how many items it has, blocks stand in for those to
 // come; else its foot says it is loading.
-func (a *app) browseRows(c *ui.Context, page *music.Browse, pageID string, header func(c *ui.Context), d *browseData) {
-	secs := page.Sections
-	if pageID == music.PageRecentlyAdded {
-		secs = addedSections(secs, c.Now())
+func (a *app) browseRows(pageFn func() *music.Browse, pageID string, header func(*music.Browse), d *browseData) {
+	c := ui.Current()
+	sz := c.Size()
+	var curPage *music.Browse
+	var curLoaded int
+	var curRows int
+
+	itemsFn := func() []browseListItem {
+		page := pageFn()
+		if page == nil {
+			curPage, curLoaded, curRows = nil, 0, 0
+			return nil
+		}
+		w := sz.Get().Width
+		wi := int(w)
+		secs := page.Sections
+		if pageID == music.PageRecentlyAdded {
+			secs = addedSections(secs, c.Now())
+		}
+		layout := a.shelfLayoutFor(secs, pageID == music.PageSearchLanding, w)
+		pending := 0
+		if d != nil && d.next.more && d.next.err == "" {
+			pending = a.pendingRowsFor(page, w)
+		}
+		foot := d != nil && (d.next.more || d.next.err != "") && pending == 0
+		rows := len(layout) + 1 + pending
+		if foot {
+			rows++
+		}
+		curPage, curLoaded, curRows = page, len(layout)+1, rows
+
+		items := make([]browseListItem, rows)
+		items[0] = browseListItem{
+			key:  browseListKey{kind: 0, index: 0, width: wi, empty: page.Next == "" && len(layout) == 0},
+			page: page,
+		}
+		for i := 1; i < rows; i++ {
+			end := i == rows-1
+			switch {
+			case i > len(layout)+pending:
+				items[i] = browseListItem{
+					key:  browseListKey{kind: 3, index: i, width: wi, end: end},
+					page: page,
+					end:  end,
+				}
+			case i > len(layout):
+				items[i] = browseListItem{
+					key:        browseListKey{kind: 2, index: i, width: wi, end: end},
+					page:       page,
+					pendingIdx: i - len(layout) - 1,
+					end:        end,
+				}
+			default:
+				items[i] = browseListItem{
+					key:  browseListKey{kind: 1, index: i, width: wi, end: end},
+					page: page,
+					secs: secs,
+					row:  layout[i-1],
+					end:  end,
+				}
+			}
+		}
+		return items
 	}
-	layout := a.shelfLayout(c, secs, pageID == music.PageSearchLanding)
-	top, bottom := a.insets(c)
-	a.underTop, a.underBottom = true, true
-	pending := 0
-	if d != nil && d.next.more && d.next.err == "" {
-		pending = a.pendingRows(c, page)
+
+	var checkMore func()
+	if d != nil {
+		checkMore = func() {
+			if curPage != nil && d.next.more && !d.next.loading && d.next.err == "" && a.wantsMore(curPage, curLoaded) {
+				a.loadNext(d)
+			}
+		}
 	}
-	foot := d != nil && (d.next.more || d.next.err != "") && pending == 0
-	rows := len(layout) + 1 + pending
-	if foot {
-		rows++
-	}
-	list := ui.List(c.Key(a.route), &a.trackList, rows, func(i int) {
-		if i == 0 {
-			ui.Column(c).PaddingX(12).Children(func() {
-				a.startMark(c)
-				header(c)
-				if page.Next != "" || len(layout) > 0 {
+
+	list := ui.List(itemsFn, func(it browseListItem) browseListKey { return it.key }, func(it browseListItem, _ ui.ListRow) {
+		if it.key.kind == 0 {
+			ui.Column().Style(style.Padding(0, 12, 0, 12)).Children(func() {
+				a.startMark()
+				header(it.page)
+				if !it.key.empty {
 					return
 				}
 				if strings.HasPrefix(pageID, music.PageSearch) {
 					// A search that found nothing says so, as Apple Music's.
-					a.vacant(c, glyphSearch, T("No Results"), T("Try a new search."), nil).
-						Padding(a.vacantUnder(c, 0), 0, 40, 0).AlignSelf(ui.Center)
+					a.vacant(glyphSearch, T("No Results"), T("Try a new search."), nil).Style(
+						style.Dynamic(func() style.Attr {
+							a.playRev.Get()
+							return style.Padding(a.vacantUnder(0, sz.Get().Height), 0, 40, 0)
+						}),
+						style.AlignSelf(style.Center),
+					)
 					return
 				}
-				a.empty(c, glyphNote, T("No items"), browseHead)
+				a.empty(glyphNote, T("No items"), browseHead)
 			})
 			return
 		}
-		if i == rows-1 {
-			defer a.endMark(c)
-		}
-		switch {
-		case i > len(layout)+pending:
-			a.pageFoot(c, &d.next, func() { a.loadNext(d) })
-		case i > len(layout):
-			a.pendingRow(c, page, i-len(layout)-1)
-		default:
-			a.shelfRow(c, secs, layout[i-1])
-		}
-	}).Grow(1).Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12).ScrollbarInsets(top, 0, bottom, 0)
-	a.pageBars(c, list, rows)
-	if d != nil && d.next.more && !d.next.loading && d.next.err == "" && a.wantsMore(page, len(layout)+1) {
-		a.loadNext(d)
+		ui.Column().Children(func() {
+			switch it.key.kind {
+			case 3:
+				a.pageFoot(&d.next, a.browseRev, func() { a.loadNext(d) })
+			case 2:
+				a.pendingRow(it.page, it.pendingIdx)
+			default:
+				a.shelfRow(it.secs, it.row)
+			}
+			if it.end {
+				a.endMark()
+			}
+		})
+	}).Style(
+		style.Grow(1),
+		style.Dynamic(func() style.Attr {
+			a.playRev.Get()
+			top, bottom := a.insets()
+			return style.Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12)
+		}),
+	)
+	top, bottom := a.insets()
+	list.Key(a.route.Peek()).TrackScroll(a.trackScroll).ScrollbarInsets(style.Pad(top, 0, bottom, 0))
+	a.trackListView = list
+	a.watchPageEdges(a.trackScroll)
+	a.pageBars(list.Element, a.trackScroll, func() int {
+		a.browseRev.Get()
+		return curRows
+	})
+	if checkMore != nil {
+		ui.Watch(func() [2]float32 {
+			return [2]float32{a.trackScroll.Y(), float32(a.browseRev.Get())}
+		}, func(cur, prev [2]float32) {
+			if curPage == nil || !d.next.more || d.next.loading || d.next.err != "" {
+				return
+			}
+			if a.wantsMore(curPage, curLoaded) {
+				a.loadNext(d)
+				return
+			}
+			if dy := cur[0] - prev[0]; dy > 0 {
+				first, last := a.trackListVisible()
+				if h := list.Bounds().H; h > 0 && last >= first {
+					span := last - first + 1
+					estLast := last + int(dy/(h/float32(span))) + 1
+					if curLoaded-1-estLast <= aheadScreens*span {
+						a.loadNext(d)
+					}
+				}
+			}
+		})
+		c.Post(checkMore)
 	}
 }
 
@@ -472,23 +658,24 @@ const cardRowGap = 28
 
 // cardRow is a row of a section's cards, which keep their columns whatever
 // the number in the last row.
-func (a *app) cardRow(c *ui.Context, sec *music.Section, r browseRow, cols int) {
-	ui.Grid(c).Columns(cols).GapX(20).Margin(0, 12, cardRowGap, 12).Children(func() {
+func (a *app) cardRow(sec *music.Section, r browseRow, cols int) {
+	ui.Box().Style(style.Columns(style.Repeat(cols, style.Fr(1))), style.GapX(20), style.Margin(0, 12, cardRowGap, 12)).Children(func() {
 		for i := r.from; i < r.to; i++ {
 			switch r.kind {
 			case rowAlbums:
-				a.albumCard(c.Key(sec.Albums[i].ID), &sec.Albums[i])
+				a.albumCard(&sec.Albums[i]).Key(sec.Albums[i].ID)
 			case rowArtists:
-				a.artistCard(c.Key(sec.Artists[i].ID), &sec.Artists[i])
+				a.artistCard(&sec.Artists[i]).Key(sec.Artists[i].ID)
 			case rowPlaylists:
-				a.playlistCard(c.Key(sec.Playlists[i].ID), &sec.Playlists[i])
+				a.playlistCard(&sec.Playlists[i]).Key(sec.Playlists[i].ID)
 			case rowStations:
-				a.stationCard(c.Key(sec.Stations[i].ID), &sec.Stations[i])
+				a.stationCard(&sec.Stations[i]).Key(sec.Stations[i].ID)
 			case rowLinks:
 				l := &sec.Links[i]
-				if a.coverCard(c.Key(l.Page), l.Title, l.ImageURL, moving{}, l.Subtitle, nil) {
-					a.open(route{page: pageBrowse, id: l.Page})
-				}
+				page := l.Page
+				a.coverCard(l.Title, l.ImageURL, moving{}, l.Subtitle, nil, func() {
+					a.open(route{page: pageBrowse, id: page})
+				}).Key(l.Page)
 			}
 		}
 	})

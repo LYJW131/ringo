@@ -6,22 +6,23 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/music"
 )
 
 // shelfColors are the colors the shelves' pictures go between.
-var shelfColors = []struct{ from, to ui.Color }{
-	{ui.RGB(40, 90, 170), ui.RGB(220, 120, 160)},
-	{ui.RGB(230, 150, 70), ui.RGB(120, 40, 90)},
-	{ui.RGB(30, 130, 110), ui.RGB(210, 220, 140)},
-	{ui.RGB(200, 40, 70), ui.RGB(250, 190, 90)},
-	{ui.RGB(90, 60, 200), ui.RGB(60, 200, 220)},
+var shelfColors = []struct{ from, to style.Color }{
+	{style.RGB(40, 90, 170), style.RGB(220, 120, 160)},
+	{style.RGB(230, 150, 70), style.RGB(120, 40, 90)},
+	{style.RGB(30, 130, 110), style.RGB(210, 220, 140)},
+	{style.RGB(200, 40, 70), style.RGB(250, 190, 90)},
+	{style.RGB(90, 60, 200), style.RGB(60, 200, 220)},
 }
 
 // wideImage is a picture wider than tall, from one color to another across.
-func wideImage(from, to ui.Color) *image.RGBA {
+func wideImage(from, to style.Color) *image.RGBA {
 	const w, h = 192, 108
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	for x := range w {
@@ -113,7 +114,7 @@ func shelfApp() (*app, chan string) {
 		return &music.Browse{}, nil
 	}
 	a.browses[music.PageNew] = &browseData{page: shelfPage(), at: time.Now()}
-	a.route = route{page: pageBrowse, id: music.PageNew}
+	a.route.Set(route{page: pageBrowse, id: music.PageNew})
 	return a, asked
 }
 
@@ -125,8 +126,8 @@ func TestShelfTitleOpensMorePage(t *testing.T) {
 	if err := tt.Click("New Releases"); err != nil {
 		t.Fatal(err)
 	}
-	if a.route != (route{page: pageBrowse, id: "room:albums"}) {
-		t.Fatalf("opened %+v", a.route)
+	if a.route.Peek() != (route{page: pageBrowse, id: "room:albums"}) {
+		t.Fatalf("opened %+v", a.route.Peek())
 	}
 	if page := wait(t, asked, "the page"); page != "room:albums" {
 		t.Errorf("asked for %q", page)
@@ -154,8 +155,8 @@ func TestShelfItemsOpenTheirPages(t *testing.T) {
 		if err := tt.Click(c.label); err != nil {
 			t.Fatalf("%s: %v", c.label, err)
 		}
-		if a.route != c.want {
-			t.Errorf("%s opened %+v", c.label, a.route)
+		if a.route.Peek() != c.want {
+			t.Errorf("%s opened %+v", c.label, a.route.Peek())
 		}
 	}
 	a, _ := shelfApp()
@@ -193,7 +194,7 @@ func TestShelfArrowsScroll(t *testing.T) {
 	if !ok {
 		t.Fatal("no shelf")
 	}
-	tt.Move(r.X+r.W/2, r.Y+10)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + 10})
 	tt.Frame()
 	if _, ok := tt.Find("Previous Page"); ok {
 		t.Error("an arrow back at the shelf's start")
@@ -219,7 +220,7 @@ func TestWheelOverShelfScrollsPage(t *testing.T) {
 	tt := ui.NewTester(a.view, 1180, 900)
 	tt.Frame()
 	r, _ := tt.Find("Better Over Time")
-	tt.Wheel(r.X+r.W/2, r.Y+10, 0, 300)
+	tt.Wheel(ui.Point{X: r.X + r.W/2, Y: r.Y + 10}, 0, 300, false, 0)
 	tt.Advance(time.Second)
 	tt.Frame()
 	after, _ := tt.Find("Better Over Time")
@@ -247,7 +248,7 @@ func TestBrowseLoadsNext(t *testing.T) {
 		{Kind: music.ItemAlbum, ID: "1", Title: "One"}, {Kind: music.ItemAlbum, ID: "2", Title: "Two"}, {Kind: music.ItemAlbum, ID: "3", Title: "Three"},
 	}}}}
 	a.browses[music.PageLibraryAlbums] = &browseData{page: page, at: time.Now(), next: paged{loaded: true, more: true}}
-	a.route = route{page: pageBrowse, id: music.PageLibraryAlbums}
+	a.route.Set(route{page: pageBrowse, id: music.PageLibraryAlbums})
 	tt := ui.NewTester(a.view, 1180, 900)
 	tt.Frame()
 	if got := wait(t, asked, "the next part"); got != "library:albums?2" {
@@ -284,8 +285,8 @@ func TestSearchOpensSearchPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.route != (route{page: pageSearch}) {
-		t.Fatalf("the field opened %+v", a.route)
+	if a.route.Peek() != (route{page: pageSearch}) {
+		t.Fatalf("the field opened %+v", a.route.Peek())
 	}
 	if page := wait(t, asked, "the categories"); page != music.PageSearchLanding {
 		t.Fatalf("asked for %q", page)
@@ -293,15 +294,15 @@ func TestSearchOpensSearchPages(t *testing.T) {
 	tt.Type("迷星叫")
 	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
-	if a.route != (route{page: pageSearch, query: "迷星叫"}) {
-		t.Fatalf("searching opened %+v", a.route)
+	if a.route.Peek() != (route{page: pageSearch, query: "迷星叫"}) {
+		t.Fatalf("searching opened %+v", a.route.Peek())
 	}
 	if page := wait(t, asked, "the search"); page != music.PageSearch+"迷星叫" {
 		t.Errorf("asked for %q", page)
 	}
 	tt.Key(0, ui.KeyBack)
-	if a.route != (route{page: pageSearch}) {
-		t.Errorf("back went to %+v", a.route)
+	if a.route.Peek() != (route{page: pageSearch}) {
+		t.Errorf("back went to %+v", a.route.Peek())
 	}
 }
 
@@ -319,7 +320,7 @@ var shelfScenes = []struct {
 		a.browses[music.PageSearchLanding] = &browseData{page: &music.Browse{Sections: []music.Section{
 			{Title: "Browse Categories", Style: music.ShelfBrick, Items: bricks},
 		}}, at: time.Now()}
-		a.route = route{page: pageSearch}
+		a.route.Set(route{page: pageSearch})
 	}},
 	{"library-albums", func(a *app) {
 		var albums []music.Item
@@ -329,7 +330,7 @@ var shelfScenes = []struct {
 		a.browses[music.PageLibraryAlbums] = &browseData{page: &music.Browse{Next: "library:albums?31", Sections: []music.Section{
 			{Style: music.ShelfGrid, Items: albums},
 		}}, at: time.Now(), next: paged{loaded: true, more: true, err: "Couldn't load this page: offline"}}
-		a.route = route{page: pageBrowse, id: music.PageLibraryAlbums}
+		a.route.Set(route{page: pageBrowse, id: music.PageLibraryAlbums})
 	}},
 }
 
@@ -360,7 +361,7 @@ func TestShelfFrames(t *testing.T) {
 	tt.SetDark(true)
 	settled(tt)
 	if r, ok := tt.Find("Her voice was 2026's warmest welcome."); ok {
-		tt.Move(r.X+r.W/2, r.Y-40)
+		tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y - 40})
 	}
 	settled(tt)
 	saveFrame(t, dir, "shelf-hover-dark.png", tt.Image())
@@ -376,14 +377,14 @@ func TestLibraryArtistOpensTheirLibraryPage(t *testing.T) {
 			{Kind: music.ItemArtist, ID: "r.1", Title: "The Polar Lights", Page: "library-artist:r.1", Artist: &music.Artist{ID: "r.1", Name: "The Polar Lights"}},
 		}},
 	}}}
-	a.route = route{page: pageBrowse, id: music.PageLibraryArtist}
+	a.route.Set(route{page: pageBrowse, id: music.PageLibraryArtist})
 	tt := ui.NewTester(a.view, 1180, 780)
 	tt.Frame()
 	if err := tt.Click("The Polar Lights"); err != nil {
 		t.Fatal(err)
 	}
-	if a.route != (route{page: pageBrowse, id: "library-artist:r.1"}) {
-		t.Fatalf("opened %+v", a.route)
+	if a.route.Peek() != (route{page: pageBrowse, id: "library-artist:r.1"}) {
+		t.Fatalf("opened %+v", a.route.Peek())
 	}
 }
 
@@ -394,13 +395,13 @@ func TestLibraryArtistGoesToTheirPage(t *testing.T) {
 	a, _ := shelfApp()
 	a.browses["library-artist:r.1"] = &browseData{at: time.Now(), page: &music.Browse{Title: "The Polar Lights", ImageURL: "cover:1", Artist: "7",
 		Sections: []music.Section{{Style: music.ShelfGrid, Items: []music.Item{{Kind: music.ItemAlbum, ID: "70", Title: "Polar Night", ImageURL: "cover:2"}}}}}}
-	a.route = route{page: pageBrowse, id: "library-artist:r.1"}
+	a.route.Set(route{page: pageBrowse, id: "library-artist:r.1"})
 	tt := ui.NewTester(a.view, 1180, 780)
 	tt.Frame()
 	if err := tt.Click("Go to Artist Page"); err != nil {
 		t.Fatal(err)
 	}
-	if a.route != (route{page: pageArtist, id: "7"}) {
-		t.Fatalf("opened %+v", a.route)
+	if a.route.Peek() != (route{page: pageArtist, id: "7"}) {
+		t.Fatalf("opened %+v", a.route.Peek())
 	}
 }

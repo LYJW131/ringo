@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/applemusic"
 	"ringo/internal/music"
@@ -48,8 +47,9 @@ func systemRegion() string {
 // openURL opens url in the listener's browser through whichever window has
 // drawn. The wrapper's sign-in page is loopback-only and one-time.
 func (a *app) openURL(url string) {
-	services, ok := a.uiServices.Load().(ui.Services)
-	if ok {
-		services.OpenURL(url)
+	if c := a.uiCtx.Load(); c != nil {
+		c.Post(func() { c.OpenURL(url) })
+		return
 	}
+	_ = mygo.Shell.OpenExternal(url)
 }

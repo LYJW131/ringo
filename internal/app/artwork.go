@@ -19,6 +19,7 @@ import (
 	"weak"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
@@ -31,8 +32,8 @@ import (
 type artwork struct {
 	bmp      *ui.Bitmap
 	backdrop *ui.Bitmap
-	tint     ui.Color // the cover's most vivid color
-	raw      []byte   // encoded bytes kept by bmp, reused to derive a backdrop without refetching
+	tint     style.Color // the cover's most vivid color
+	raw      []byte      // encoded bytes kept by bmp, reused to derive a backdrop without refetching
 	failed   bool
 	failedAt time.Time
 	retries  int
@@ -73,6 +74,10 @@ type artCache struct {
 	// last went back to the system, which tidy has it do once they stop.
 	decoded int
 	tidy    *time.Timer
+	// sigs wakes individual cover elements when their URL lands, and rev
+	// wakes dynamic-URL elements (player bar, Now Playing, notch).
+	sigs map[string]*ui.Signal[int]
+	rev  *ui.Signal[int]
 }
 
 // artLimit is how many bytes of covers the cache keeps. A cover keeps its
@@ -114,7 +119,43 @@ func newArtCache(post func(func())) *artCache {
 		post:    post,
 		now:     time.Now,
 		limit:   artLimit,
+		sigs:    map[string]*ui.Signal[int]{},
+		rev:     ui.NewSignal(0),
 	}
+}
+
+// signal returns a per-key signal that bumps when key (or its base URL) lands
+// in the cache. Call in a component body (not inside a binding).
+func (c *artCache) signal(key string) *ui.Signal[int] {
+	if c == nil || key == "" {
+		return nil
+	}
+	if c.sigs == nil {
+		c.sigs = map[string]*ui.Signal[int]{}
+	}
+	if sig, ok := c.sigs[key]; ok {
+		return sig
+	}
+	sig := ui.NewSignal(0)
+	c.sigs[key] = sig
+	return sig
+}
+
+// notify wakes watchers for key, its base URL, and dynamic-URL readers.
+// Only call from main-thread async callbacks or handlers, never during a read.
+func (c *artCache) notify(key string) {
+	if c == nil {
+		return
+	}
+	if sig, ok := c.sigs[key]; ok {
+		bump(sig)
+	}
+	if base := baseCoverKey(key); base != "" && base != key {
+		if sig, ok := c.sigs[base]; ok {
+			bump(sig)
+		}
+	}
+	bump(c.rev)
 }
 
 // artScheduler bounds concurrent CDN cover fetches while letting high-priority
@@ -220,10 +261,15 @@ func (c *artCache) add(key string, a *artwork) {
 // clearFailed drops cached failure markers so covers retry immediately after
 // an account switch or when private covers finish downloading.
 func (c *artCache) clearFailed() {
+	var cleared []string
 	for key, a := range c.art {
 		if a.failed {
 			delete(c.art, key)
+			cleared = append(cleared, key)
 		}
+	}
+	for _, key := range cleared {
+		c.notify(key)
 	}
 }
 
@@ -398,6 +444,7 @@ func (c *artCache) getWith(url string, backdrop, high, prefetch bool) *artwork {
 					a.size += len(blurred.Pix)
 				}
 				c.add(key, a)
+				c.notify(key)
 			})
 		}()
 		return reuseBase
@@ -423,6 +470,7 @@ func (c *artCache) getWith(url string, backdrop, high, prefetch bool) *artwork {
 			if l.err != nil {
 				t := c.now()
 				c.add(key, &artwork{failed: true, failedAt: t, retries: prevRetries + 1, used: t})
+				c.notify(key)
 				return
 			}
 			// A backdrop shares the bitmap of the cover it is of, which
@@ -433,6 +481,7 @@ func (c *artCache) getWith(url string, backdrop, high, prefetch bool) *artwork {
 				a.size += len(blurred.Pix)
 			}
 			c.add(key, a)
+			c.notify(key)
 			// Shown by the frame post draws, the cover drops its pixels,
 			// which its data decodes again if they are needed.
 			time.AfterFunc(artRelease, func() { mygo.RunOnMain(l.bmp.ReleasePixels) })
@@ -448,7 +497,7 @@ type artLoad struct {
 	bmp  *ui.Bitmap
 	img  image.Image
 	raw  []byte
-	tint ui.Color
+	tint style.Color
 	size int
 	err  error
 	n    int // those waiting for it, counted on the main thread
@@ -750,7 +799,7 @@ func shrink(img image.Image, n int) *image.RGBA {
 
 // dominantColor returns the most vivid color that covers much of img: the
 // hue that its saturated pixels share most, at their mean.
-func dominantColor(img image.Image) ui.Color {
+func dominantColor(img image.Image) style.Color {
 	small := shrink(img, 24)
 	const buckets = 18
 	var weight [buckets]float64
@@ -776,10 +825,10 @@ func dominantColor(img image.Image) ui.Color {
 	}
 	if weight[best] < 2 {
 		n := float64(len(small.Pix) / 4)
-		return ui.RGB(uint8(gray[0]/n*255), uint8(gray[1]/n*255), uint8(gray[2]/n*255))
+		return style.RGB(uint8(gray[0]/n*255), uint8(gray[1]/n*255), uint8(gray[2]/n*255))
 	}
 	w := weight[best]
-	return ui.RGB(uint8(sum[best][0]/w*255), uint8(sum[best][1]/w*255), uint8(sum[best][2]/w*255))
+	return style.RGB(uint8(sum[best][0]/w*255), uint8(sum[best][1]/w*255), uint8(sum[best][2]/w*255))
 }
 
 func hsv(r, g, b float64) (h, s, v float64) {

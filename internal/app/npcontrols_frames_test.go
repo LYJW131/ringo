@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/SyngUp/amcore-hiro-go/player/audio"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/i18n"
@@ -18,7 +19,7 @@ import (
 // to another, with a stream's badge if st is set and a station's name if
 // radio is.
 type controlsShot struct {
-	from, to ui.Color
+	from, to style.Color
 	title    string
 	st       *music.Stream
 	radio    string
@@ -50,12 +51,12 @@ func controlsApp(s controlsShot) (*app, *ui.Tester) {
 		a.pl.AttachRadio(radioName(&music.Station{ID: "st", Name: s.radio}), func(func([]music.Track)) {})
 	}
 	a.pl.SetVolume(0.72)
-	a.volume = 0.72
-	a.nowPlaying = true
+	a.volume.Set(0.72)
+	a.nowPlaying.Set(true)
 	if s.w == 0 {
 		s.w, s.h = 1440, 900
 	}
-	tt := ui.NewTester(a.view, s.w, s.h)
+	tt := ui.NewTester(a.view, float32(s.w), float32(s.h))
 	tt.SetScale(2)
 	tt.SetDark(true)
 	tt.Advance(2 * time.Second)
@@ -89,11 +90,11 @@ func TestNowPlayingControlsFrames(t *testing.T) {
 	hires := &music.Stream{Quality: "lossless", SampleRate: 96000, BitDepth: 24}
 	covers := []struct {
 		name     string
-		from, to ui.Color
+		from, to style.Color
 	}{
-		{"red", ui.RGB(150, 62, 58), ui.RGB(96, 34, 36)},
-		{"light", ui.RGB(244, 226, 170), ui.RGB(232, 200, 120)},
-		{"blue", ui.RGB(40, 90, 170), ui.RGB(30, 50, 120)},
+		{"red", style.RGB(150, 62, 58), style.RGB(96, 34, 36)},
+		{"light", style.RGB(244, 226, 170), style.RGB(232, 200, 120)},
+		{"blue", style.RGB(40, 90, 170), style.RGB(30, 50, 120)},
 	}
 	center := func(tt *ui.Tester, label string) (float32, float32) {
 		t.Helper()
@@ -122,25 +123,25 @@ func TestNowPlayingControlsFrames(t *testing.T) {
 			{"hover-volume", T("Volume")},
 		} {
 			x, y := center(tt, h.label)
-			tt.Move(x, y)
+			tt.MoveTo(ui.Point{X: x, Y: y})
 			rest(tt)
 			save(cv.name+"-"+h.name, tt)
 		}
 		// The chip of the station, under the pointer.
 		if r, ok := tt.Find(Tf("Leave %s", shot.radio)); ok {
-			tt.Move(r.X+r.W/2, r.Y+r.H/2)
+			tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2})
 			rest(tt)
 			save(cv.name+"-hover-radio", tt)
 		}
 		// Pressed: the play button, then the one before it.
 		for _, p := range []struct{ name, label string }{{"press-play", T("Play/Pause")}, {"press-next", T("Next")}} {
 			x, y := center(tt, p.label)
-			tt.Move(x, y)
+			tt.MoveTo(ui.Point{X: x, Y: y})
 			rest(tt)
-			tt.Press(x, y)
+			tt.Press(ui.Point{X: x, Y: y}, 0)
 			rest(tt)
 			save(cv.name+"-"+p.name, tt)
-			tt.Move(0, 0)
+			tt.MoveTo(ui.Point{})
 			tt.CancelPress()
 			rest(tt)
 		}
@@ -148,26 +149,26 @@ func TestNowPlayingControlsFrames(t *testing.T) {
 		// way; and the volume, dragged down.
 		bar, _ := tt.Find(T("Playback Progress"))
 		y := bar.Y + bar.H/2
-		tt.Move(bar.X+bar.W*0.24, y)
+		tt.MoveTo(ui.Point{X: bar.X + bar.W*0.24, Y: y})
 		rest(tt)
-		tt.Press(bar.X+bar.W*0.24, y)
+		tt.Press(ui.Point{X: bar.X + bar.W*0.24, Y: y}, 0)
 		tt.Frame()
-		tt.Move(bar.X+bar.W*0.7, y-6)
+		tt.MoveTo(ui.Point{X: bar.X + bar.W*0.7, Y: y - 6})
 		rest(tt)
 		save(cv.name+"-drag-scrub", tt)
 		tt.CancelPress()
-		tt.Move(0, 0)
+		tt.MoveTo(ui.Point{})
 		rest(tt)
 		vol, _ := tt.Find(T("Volume"))
 		y = vol.Y + vol.H/2
-		tt.Move(vol.X+vol.W*0.72, y)
+		tt.MoveTo(ui.Point{X: vol.X + vol.W*0.72, Y: y})
 		rest(tt)
-		tt.Press(vol.X+vol.W*0.72, y)
+		tt.Press(ui.Point{X: vol.X + vol.W*0.72, Y: y}, 0)
 		tt.Frame()
-		tt.Move(vol.X+vol.W*0.3, y+3)
+		tt.MoveTo(ui.Point{X: vol.X + vol.W*0.3, Y: y + 3})
 		rest(tt)
 		save(cv.name+"-drag-volume", tt)
-		tt.Release(vol.X+vol.W*0.3, y+3)
+		tt.Release(ui.Point{X: vol.X + vol.W*0.3, Y: y + 3})
 	}
 
 	// What comes and goes: no station and no badge, each badge, a song
@@ -213,18 +214,18 @@ func TestNowPlayingControlsFrames(t *testing.T) {
 		pane int
 	}{{"stage", paneStage}, {"wall", paneWall}} {
 		a, tt := controlsApp(controlsShot{from: red.from, to: red.to, st: hires, radio: "深夜电台", stray: true})
-		a.npPane = p.pane
+		a.npPane.Set(p.pane)
 		a.pl.ToggleShuffle()
 		tt.Frame()
 		tt.Advance(2 * time.Second)
 		bar, _ := tt.Find(T("Playback Progress"))
-		tt.Move(bar.X+bar.W*0.4, bar.Y+bar.H/2)
+		tt.MoveTo(ui.Point{X: bar.X + bar.W*0.4, Y: bar.Y + bar.H/2})
 		rest(tt)
 		saveFrame(t, dir, "npc-"+p.name+".png", tt.Image())
 	}
 	for _, dark := range []bool{false, true} {
 		a, tt := controlsApp(controlsShot{from: red.from, to: red.to, st: hires})
-		a.nowPlaying = false
+		a.nowPlaying.Set(false)
 		a.pl.ToggleShuffle()
 		tt.SetDark(dark)
 		tt.Frame()
@@ -234,7 +235,7 @@ func TestNowPlayingControlsFrames(t *testing.T) {
 			name string
 			x, y float32
 		}{{"rest", 0, 0}, {"hover", bar.X + bar.W*0.4, bar.Y + bar.H/2}} {
-			tt.Move(at.x, at.y)
+			tt.MoveTo(ui.Point{X: at.x, Y: at.y})
 			rest(tt)
 			img := tt.Image()
 			b := img.Bounds()
@@ -257,17 +258,17 @@ func TestNowPlayingControlsFrames(t *testing.T) {
 		}
 	}
 	step("scrub", 1)
-	tt.Move(bar.X+bar.W*0.24, y)
+	tt.MoveTo(ui.Point{X: bar.X + bar.W*0.24, Y: y})
 	step("scrub", 6)
-	tt.Press(bar.X+bar.W*0.24, y)
+	tt.Press(ui.Point{X: bar.X + bar.W*0.24, Y: y}, 0)
 	step("scrub", 2)
 	for i := range 5 {
-		tt.Move(bar.X+bar.W*(0.24+0.09*float32(i+1)), y-2)
+		tt.MoveTo(ui.Point{X: bar.X + bar.W*(0.24+0.09*float32(i+1)), Y: y - 2})
 		step("scrub", 1)
 	}
-	tt.Release(bar.X+bar.W*0.69, y-2)
+	tt.Release(ui.Point{X: bar.X + bar.W*0.69, Y: y - 2})
 	step("scrub", 2)
-	tt.Move(0, 0)
+	tt.MoveTo(ui.Point{})
 	step("scrub", 6)
 
 	// Another window, its song one that plays, for the button to pause.
@@ -281,11 +282,11 @@ func TestNowPlayingControlsFrames(t *testing.T) {
 	x, y := center(tt, T("Play/Pause"))
 	rest(tt)
 	step("play", 1)
-	tt.Move(x, y)
+	tt.MoveTo(ui.Point{X: x, Y: y})
 	step("play", 5)
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	step("play", 4)
-	tt.Release(x, y)
+	tt.Release(ui.Point{X: x, Y: y})
 	step("play", 10)
 }
 
@@ -307,7 +308,8 @@ func TestQueueFootFrames(t *testing.T) {
 		a.pl.Cue(framesTracks(a)[:s.songs])
 		a.pl.SetLyrics(nil)
 		a.pl.Hold(61 * time.Second)
-		a.nowPlaying, a.npPane = true, paneQueue
+		a.nowPlaying.Set(true)
+		a.npPane.Set(paneQueue)
 		tt := ui.NewTester(a.view, 1440, 900)
 		tt.SetScale(2)
 		tt.SetDark(true)

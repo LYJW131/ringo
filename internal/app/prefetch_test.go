@@ -223,7 +223,7 @@ func TestWarmQueueRules(t *testing.T) {
 	}
 
 	// The page the listener is on is being asked for.
-	a.route = route{page: pageBrowse, id: "waited"}
+	a.route.Set(route{page: pageBrowse, id: "waited"})
 	lib.browses["waited"] = &browseData{loading: true}
 	before := started
 	done[2]()

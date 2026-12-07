@@ -39,8 +39,8 @@ func libraryAppWith(ch chan func()) *app {
 // Albums that way again. Sorted by when added again, it's as it first opened.
 func TestLibrarySortOptions(t *testing.T) {
 	a := libraryApp()
-	if a.route.id != "library:albums?sort=-dateAdded" {
-		t.Fatalf("opened as %q", a.route.id)
+	if a.route.Peek().id != "library:albums?sort=-dateAdded" {
+		t.Fatalf("opened as %q", a.route.Peek().id)
 	}
 	tt := ui.NewTester(a.view, 1180, 800)
 	settled(tt)
@@ -55,14 +55,14 @@ func TestLibrarySortOptions(t *testing.T) {
 		tt.Frame()
 	}
 	choose(T("Sort Options"), T("Title"))
-	if a.route.id != music.PageLibraryAlbums || a.settings.LibraryViews[music.PageLibraryAlbums] != music.PageLibraryAlbums {
-		t.Fatalf("by title, which starts from A: %q, kept %q", a.route.id, a.settings.LibraryViews)
+	if a.route.Peek().id != music.PageLibraryAlbums || a.settings.LibraryViews[music.PageLibraryAlbums] != music.PageLibraryAlbums {
+		t.Fatalf("by title, which starts from A: %q, kept %q", a.route.Peek().id, a.settings.LibraryViews)
 	}
 	choose(T("Sort Options"), T("Descending"))
 	choose(T("Favorites Only"))
 	want := "library:albums?favorites=1&sort=-name"
-	if a.route.id != want || a.settings.LibraryViews[music.PageLibraryAlbums] != want {
-		t.Fatalf("shown %q, kept %q", a.route.id, a.settings.LibraryViews)
+	if a.route.Peek().id != want || a.settings.LibraryViews[music.PageLibraryAlbums] != want {
+		t.Fatalf("shown %q, kept %q", a.route.Peek().id, a.settings.LibraryViews)
 	}
 	a.open(route{page: pageHome})
 	tt.Frame()
@@ -70,13 +70,13 @@ func TestLibrarySortOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.route.id != want {
-		t.Fatalf("opened again as %q", a.route.id)
+	if a.route.Peek().id != want {
+		t.Fatalf("opened again as %q", a.route.Peek().id)
 	}
 	choose(T("All Albums"))
 	choose(T("Sort Options"), T("Recently Added"))
-	if _, kept := a.settings.LibraryViews[music.PageLibraryAlbums]; a.route.id != "library:albums?sort=-dateAdded" || kept {
-		t.Fatalf("back to how it opens: %q, kept %q", a.route.id, a.settings.LibraryViews)
+	if _, kept := a.settings.LibraryViews[music.PageLibraryAlbums]; a.route.Peek().id != "library:albums?sort=-dateAdded" || kept {
+		t.Fatalf("back to how it opens: %q, kept %q", a.route.Peek().id, a.settings.LibraryViews)
 	}
 }
 
@@ -93,13 +93,13 @@ func TestLibraryFind(t *testing.T) {
 	}
 	tt.Type("jay")
 	tt.Frame()
-	if a.route.id != "library:albums?sort=dateAdded" {
-		t.Fatalf("looked before the pause: %q", a.route.id)
+	if a.route.Peek().id != "library:albums?sort=dateAdded" {
+		t.Fatalf("looked before the pause: %q", a.route.Peek().id)
 	}
 	tt.Advance(time.Second)
 	tt.Frame()
-	if a.route.id != "library:albums?sort=dateAdded&term=jay" {
-		t.Fatalf("looking: %q", a.route.id)
+	if a.route.Peek().id != "library:albums?sort=dateAdded&term=jay" {
+		t.Fatalf("looking: %q", a.route.Peek().id)
 	}
 	if a.settings.LibraryViews[music.PageLibraryAlbums] != "library:albums?sort=dateAdded" {
 		t.Errorf("the word was kept: %q", a.settings.LibraryViews)
@@ -108,8 +108,8 @@ func TestLibraryFind(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.route.id != "library:albums?sort=dateAdded" {
-		t.Fatalf("cleared: %q", a.route.id)
+	if a.route.Peek().id != "library:albums?sort=dateAdded" {
+		t.Fatalf("cleared: %q", a.route.Peek().id)
 	}
 }
 
@@ -121,7 +121,7 @@ func TestLibraryFrames(t *testing.T) {
 		ch := make(chan func(), 64)
 		a := libraryAppWith(ch)
 		shelfArt(a)
-		a.libFind = libraryFind{base: music.PageLibraryAlbums, text: "jay", seen: "jay", applied: "jay"}
+		a.libFind = libraryFind{base: music.PageLibraryAlbums, text: ui.NewSignal("jay"), applied: "jay"}
 		a.show(route{page: pageBrowse, id: "library:albums?term=jay"})
 		tt := ui.NewTester(a.view, 1180, 700)
 		tt.SetDark(dark)

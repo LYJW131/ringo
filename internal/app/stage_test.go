@@ -15,10 +15,11 @@ import (
 // choosing Flow goes back to the classic.
 func TestStageStyleMenu(t *testing.T) {
 	a, tt, _ := playingApp()
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	a.pl.Seek(2 * time.Second)
-	tt.Move(600, 400)       // the pointer in the window shows the bar the menu is in
-	tt.Advance(time.Second) // Now Playing slides into place
+	tt.MoveTo(ui.Point{X: 600, Y: 400}) // the pointer in the window shows the bar the menu is in
+	tt.Advance(time.Second)             // Now Playing slides into place
 	for _, c := range []struct{ item, want string }{{"Steps", "partita"}, {"Tilt", "tilt"}, {"Vinyl", "vinyl"}, {"Flow", ""}} {
 		if err := tt.Click("Stage Style"); err != nil {
 			t.Fatal(err)
@@ -37,10 +38,12 @@ func TestStageStyleMenu(t *testing.T) {
 // the style.
 func TestStageSparksMenu(t *testing.T) {
 	a, tt, _ := playingApp()
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	a.settings.StageStyle = "tilt"
-	tt.Move(600, 400)       // the pointer in the window shows the bar the menu is in
-	tt.Advance(time.Second) // Now Playing slides into place
+	a.bumpSettings()
+	tt.MoveTo(ui.Point{X: 600, Y: 400}) // the pointer in the window shows the bar the menu is in
+	tt.Advance(time.Second)             // Now Playing slides into place
 	for _, want := range []bool{true, false} {
 		if err := tt.Click("Stage Style"); err != nil {
 			t.Fatal(err)
@@ -61,6 +64,7 @@ func TestTimedLyricsReachTheStage(t *testing.T) {
 	a := newTestApp()
 	ch := posts(a)
 	a.pl = player.New(a.post)
+	a.pl.OnUI = a.bumpPlay
 	a.pl.Source = a.src
 	a.pl.More = a.autoplay
 	fake(a).lyrics = func(string) (*music.Lyrics, error) {
@@ -76,7 +80,8 @@ func TestTimedLyricsReachTheStage(t *testing.T) {
 	}
 
 	a.pl.Hold(2500 * time.Millisecond)
-	a.nowPlaying, a.npPane = true, paneStage
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneStage)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	settled(tt)

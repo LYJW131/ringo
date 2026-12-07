@@ -1,6 +1,7 @@
 package app
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/brand"
@@ -34,26 +35,26 @@ const vacantGlyph = 44
 // vacant says a page has nothing to show: icon, then title and hint under
 // it, each where set, and what actions builds after them, buttons that may
 // put it right. It returns the column, for its caller to place.
-func (a *app) vacant(c *ui.Context, icon *ui.SVG, title, hint string, actions func()) ui.Element {
-	p := a.pal
-	col := ui.Column(c.Key("vacant")).AlignItems(ui.Center).Gap(6)
+func (a *app) vacant(icon *ui.SVG, title, hint string, actions func()) ui.Element {
+	p := appPalette
+	col := ui.Column().Key("vacant").Style(s.Align(s.Center), s.Gap(6))
 	col.Children(func() {
 		switch icon {
 		case nil:
 		case markRingo:
 			// In its own colors, not the text's as an icon is.
-			ui.Image(c, icon).Size(72, 72).Margin(0, 0, 14, 0)
+			ui.Image(icon).Style(s.Width(72), s.Height(72), s.Margin(0, 0, 14, 0))
 		default:
-			ui.Icon(c, icon).Size(vacantGlyph, vacantGlyph).TextColor(p.faint).Margin(0, 0, 8, 0)
+			ui.Icon(icon).Style(s.Width(vacantGlyph), s.Height(vacantGlyph), s.TextColor(p.faint), s.Margin(0, 0, 8, 0))
 		}
 		if title != "" {
-			ui.Text(c, title).FontSize(20).FontWeight(700).LetterSpacing(-0.3).TextAlign(ui.Center).MaxWidth(520)
+			ui.Text(title).Style(s.FontSize(20), s.FontWeight(700), s.LetterSpacing(-0.3), s.TextAlign(s.Center), s.MaxWidth(520))
 		}
 		if hint != "" {
-			ui.Text(c, hint).FontSize(13).LineHeight(1.4).TextColor(p.muted).TextAlign(ui.Center).MaxWidth(440)
+			ui.Text(hint).Style(s.FontSize(13), s.LineHeight(1.4), s.TextColor(p.muted), s.TextAlign(s.Center), s.MaxWidth(440))
 		}
 		if actions != nil {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Margin(14, 0, 0, 0).Children(actions)
+			ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Margin(14, 0, 0, 0)).Children(actions)
 		}
 	})
 	return col
@@ -64,9 +65,8 @@ func (a *app) vacant(c *ui.Context, icon *ui.SVG, title, hint string, actions fu
 // leaves of the window, a little above it, where the eye takes the middle to
 // be. From the window's size alone, so that it holds still as the page
 // scrolls.
-func (a *app) vacantUnder(c *ui.Context, header float32) float32 {
-	_, h := c.Size()
-	top, bottom := a.insets(c)
+func (a *app) vacantUnder(header, h float32) float32 {
+	top, bottom := a.insets()
 	// About what vacant takes with a glyph and two lines.
 	const block = 110
 	return max(36, (h-top-pageGap-bottom-header-block)*0.42)
@@ -74,13 +74,21 @@ func (a *app) vacantUnder(c *ui.Context, header float32) float32 {
 
 // empty says a list under a page's header, about header high, has nothing
 // in it.
-func (a *app) empty(c *ui.Context, icon *ui.SVG, msg string, header float32) {
-	a.vacant(c, icon, "", msg, nil).Padding(a.vacantUnder(c, header), 0, 40, 0).AlignSelf(ui.Center)
+func (a *app) empty(icon *ui.SVG, msg string, header float32) {
+	sz := ui.Current().Size()
+	a.vacant(icon, "", msg, nil).Style(
+		s.Dynamic(func() s.Attr {
+			a.playRev.Get()
+			return s.Padding(a.vacantUnder(header, sz.Get().Height), 0, 40, 0)
+		}),
+		s.AlignSelf(s.Center),
+	)
 }
+
+var quietPillBg = s.LightDark(lightPalette.hover.Over(lightPalette.bg), darkPalette.hover.Over(darkPalette.bg))
 
 // quietPill is a pill button that isn't the page's main one, as Shuffle
 // beside Play.
-func (a *app) quietPill(c *ui.Context, icon *ui.SVG, label string) ui.Element {
-	p := a.pal
-	return pillButton(c, icon, label, p.hover.Over(p.bg), p.text)
+func (a *app) quietPill(icon *ui.SVG, label string) ui.Element {
+	return pillButton(icon, label, quietPillBg, appPalette.text)
 }

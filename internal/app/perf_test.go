@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/lyrics"
@@ -24,7 +25,7 @@ func playingApp() (*app, *ui.Tester, *int) {
 	a.pl.SetLyrics(lines)
 	a.pl.Hold(0)
 	builds := 0
-	tt := ui.NewTester(func(c *ui.Context) { builds++; a.view(c) }, 1200, 800)
+	tt := ui.NewTester(func() { builds++; a.view() }, 1200, 800)
 	return a, tt, &builds
 }
 
@@ -38,7 +39,7 @@ func framesAt(a *app, tt *ui.Tester, pos time.Duration) int {
 	asked := 0
 	for range 60 {
 		tt.Advance(time.Second / 60)
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			asked++
 			tt.Frame()
 		}
@@ -58,17 +59,19 @@ func TestNowPlayingFrameBudget(t *testing.T) {
 	// Its rows still, the wall asks for no more than the lyrics beside it
 	// do: it moves only as it is moved.
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	a.nowPlaying, a.npPane = true, paneLyrics
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneLyrics)
 	// The lyrics between two lines, that is: a line sung asks for the
 	// frames that move the light across it.
 	lyricsFrames := framesAt(a, tt, 16*time.Second)
-	a.npPane = paneWall
+	a.npPane.Set(paneWall)
 	if n := framesAt(a, tt, 12*time.Second); n > lyricsFrames+3 {
 		t.Errorf("the wall, still: %d frames a second, the lyrics %d", n, lyricsFrames)
 	}
 	tt.SetPreferences(ui.Preferences{})
-	a.npPane = paneStage
+	a.npPane.Set(paneStage)
 	a.settings.StageSparks = true
+	a.bumpSettings()
 	for _, s := range stageStyles {
 		if s.id == "vinyl" {
 			// Its record turns all the while, in frames that only paint:
@@ -76,6 +79,7 @@ func TestNowPlayingFrameBudget(t *testing.T) {
 			continue
 		}
 		a.settings.StageStyle = s.id
+		a.bumpSettings()
 		if n := framesAt(a, tt, 18*time.Second); n > 12 {
 			t.Errorf("the stage between lines, in %s: %d frames a second", s.label, n)
 		}
@@ -90,7 +94,8 @@ func TestNowPlayingFrameBudget(t *testing.T) {
 // view, built the whole of Now Playing 25 times a second.
 func TestLyricsBuildBudget(t *testing.T) {
 	a, tt, builds := playingApp()
-	a.nowPlaying, a.npPane = true, paneLyrics
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneLyrics)
 	count := func(pos time.Duration) int {
 		a.pl.Seek(pos)
 		tt.Frame()
@@ -104,14 +109,14 @@ func TestLyricsBuildBudget(t *testing.T) {
 	if n := count(16 * time.Second); n > 3 {
 		t.Errorf("the lyrics between lines: %d builds a second", n)
 	}
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Error("the lyrics ask for frames between lines")
 	}
 	// While its words light, the line asks for the frames, as it should.
 	if n := count(11 * time.Second); n > 3 {
 		t.Errorf("the lyrics lighting a line's words: %d builds a second", n)
 	}
-	if !tt.FramePending() {
+	if !tt.FrameRequested() {
 		t.Error("the line sung asks for no frames as its words light")
 	}
 }
@@ -128,7 +133,7 @@ func TestHomeFrameBudget(t *testing.T) {
 	tt.Advance(2 * time.Second)
 	tt.Frame()
 	tt.Advance(time.Second)
-	if tt.FramePending() {
+	if tt.FrameRequested() {
 		t.Error("Home asks for frames while idle")
 	}
 }
@@ -137,8 +142,8 @@ func TestHomeFrameBudget(t *testing.T) {
 // go, so that the backdrop stops asking for frames.
 func TestBackdropFadeEnds(t *testing.T) {
 	a, tt, _ := coverApp(t)
-	a.art.art[sized("a", 600)+"#backdrop"] = &artwork{tint: ui.RGB(200, 40, 40)}
-	a.art.art[sized("b", 600)+"#backdrop"] = &artwork{tint: ui.RGB(40, 40, 200)}
+	a.art.art[sized("a", 600)+"#backdrop"] = &artwork{tint: style.RGB(200, 40, 40)}
+	a.art.art[sized("b", 600)+"#backdrop"] = &artwork{tint: style.RGB(40, 40, 200)}
 	q := a.pl.Queue()
 	q[1].Album.ImageURL, q[2].Album.ImageURL = "a", "b"
 	tt.Frame()

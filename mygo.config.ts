@@ -4,7 +4,7 @@ export default () => ({
   name: "Ringo Hiro",
   identifier: "io.github.lyjw131.ringo.hiro",
   slug: "ringo-hiro",
-  version: "0.3.11-hiro",
+  version: "0.4.0-hiro",
   out: "build",
   resources: ["LICENSE", "THIRD_PARTY_NOTICES.md", "licenses/LGPL-2.1.txt"],
   macos: {

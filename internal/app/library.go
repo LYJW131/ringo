@@ -235,9 +235,9 @@ func (a *app) actionFailed(err error, msg string) {
 		a.library.needsSetup, a.library.setupReason = true, music.Reason(err)
 		a.openAccountSettings()
 	case errors.Is(err, music.ErrUnsupported) && music.Reason(err) != "":
-		a.toast = music.Reason(err) // the source's word for why it won't
+		a.showToast(music.Reason(err)) // the source's word for why it won't
 	default:
-		a.toast = msg
+		a.showToast(msg)
 	}
 }
 
@@ -256,7 +256,8 @@ func (a *app) libraryChanged() {
 	was := *lib
 	lib.forget()
 	lib.home, lib.browses, lib.liked = was.home, was.browses, was.liked
-	switch r := a.route; r.page {
+	r := a.route.Peek()
+	switch r.page {
 	case pagePlaylist:
 		if pl := was.playlists[r.id]; pl != nil {
 			lib.playlists[r.id] = pl
@@ -272,15 +273,22 @@ func (a *app) libraryChanged() {
 	case pageLiked:
 		lib.likedList, lib.likedPaged, lib.likedTotal = was.likedList, was.likedPaged, was.likedTotal
 	}
-	shown := browseID(a.route)
+	shown := browseID(r)
 	for page := range lib.browses {
 		if shown != page {
 			delete(lib.browses, page)
 		}
 	}
+	a.bumpHome()
+	a.bumpBrowse()
+	a.bumpDetail()
+	a.bumpMine()
+	a.bumpPins()
+	a.bumpLikes()
+	a.bumpInLib()
 	a.loadMine()
 	a.loadHome()
-	a.reload(a.route)
+	a.reload(r)
 }
 
 // reload loads what the page of r shows anew.

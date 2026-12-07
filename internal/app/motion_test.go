@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/music"
@@ -66,20 +67,19 @@ func openClip(loads *atomic.Int32) func(context.Context, string, int, int, motio
 
 // motionView is a cover of 200×200 with a video over it, once shown is set,
 // and the number of videos asked for.
-func motionView(a *app) (*ui.Tester, *bool, *atomic.Int32) {
+func motionView(a *app) (*ui.Tester, *ui.Signal[bool], *atomic.Int32) {
 	var loads atomic.Int32
 	a.motionArt().load = openClip(&loads)
-	shown := false
-	tt := ui.NewTester(func(c *ui.Context) {
-		if !shown {
-			return
-		}
-		box := ui.Box(c).Size(200, 200).Label("cover")
-		box.Children(func() {
-			a.motionOver(c, box, movingVideo("https://example.test/hls/master.m3u8"), 200, 200, motionHead, 8)
+	shown := ui.NewSignal(false)
+	tt := ui.NewTester(func() {
+		ui.Show(shown.Get, func() {
+			box := ui.Box().Style(style.Width(200), style.Height(200)).Label("cover")
+			box.Children(func() {
+				a.motionOver(box, movingVideo("https://example.test/hls/master.m3u8"), 200, 200, motionHead, 8)
+			})
 		})
 	}, 400, 400)
-	return tt, &shown, &loads
+	return tt, shown, &loads
 }
 
 // While the desktop asks for less motion, or the listener turned Animated
@@ -98,7 +98,7 @@ func TestMotionStillWhenAsked(t *testing.T) {
 		a.settings.AnimatedArt = !c.off
 		tt, shown, loads := motionView(a)
 		tt.SetPreferences(ui.Preferences{ReduceMotion: c.reduce})
-		*shown = true
+		shown.Set(true)
 		for range 3 {
 			tt.Frame()
 			tt.Advance(100 * time.Millisecond)
@@ -111,7 +111,7 @@ func TestMotionStillWhenAsked(t *testing.T) {
 	a := newTestApp()
 	ch := posts(a)
 	tt, shown, loads := motionView(a)
-	*shown = true
+	shown.Set(true)
 	// Shown two frames running, it shows on.
 	tt.Frame()
 	tt.Advance(time.Second / 60)
@@ -124,6 +124,49 @@ func TestMotionStillWhenAsked(t *testing.T) {
 	}
 	if !cl.player.Loop() || !cl.player.Muted() {
 		t.Errorf("motion player loop=%v muted=%v, want both true", cl.player.Loop(), cl.player.Muted())
+	}
+	a.motion.close()
+}
+
+// An animated cover that stays visible in a reactive view keeps its player
+// alive across sweeps and capacity checks, and releases it once hidden for
+// motionKeep.
+func TestMotionStaysAliveWhileVisible(t *testing.T) {
+	if !video.Supported() {
+		t.Skip("no decoder on this machine")
+	}
+	a := newTestApp()
+	ch := posts(a)
+	tt, shown, loads := motionView(a)
+	a.motion.players = 1
+	shown.Set(true)
+	tt.Frame()
+	tt.Advance(time.Second / 60)
+	tt.Frame()
+	runPost(t, ch)
+	tt.Frame()
+
+	key := motionKey("https://example.test/hls/master.m3u8", motionHead)
+	cl := a.motion.clips[key]
+	if loads.Load() != 1 || cl == nil || cl.player == nil {
+		t.Fatalf("loaded %d, clip %+v", loads.Load(), cl)
+	}
+	// Long after motionKeep with no rebuilds, sweep must keep the visible player.
+	later := cl.seen.Add(2 * motionKeep)
+	a.motion.sweep(later)
+	if a.motion.clips[key] != cl {
+		t.Fatal("sweep dropped a cover that is still visible")
+	}
+	// Another non-prime cover must not evict it as stale either.
+	if a.motion.room(later, false) {
+		t.Fatal("room evicted a cover that is still visible")
+	}
+	// Hiding the cover starts the grace period, after which sweep drops it.
+	shown.Set(false)
+	tt.Frame()
+	a.motion.sweep(cl.seen.Add(motionKeep))
+	if _, ok := a.motion.clips[key]; ok {
+		t.Fatal("sweep kept a cover after it left view")
 	}
 	a.motion.close()
 }
@@ -251,8 +294,8 @@ func TestMotionAsyncErrorDropsPlayerAndBacksOff(t *testing.T) {
 	if p == nil {
 		t.Fatal("expected player after load")
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Video(c, p).Size(20, 20)
+	tt := ui.NewTester(func() {
+		ui.Video(p).Style(style.Width(20), style.Height(20))
 	}, 40, 40)
 	deadline := time.Now().Add(5 * time.Second)
 	for p.Err() == nil && time.Now().Before(deadline) {
@@ -371,7 +414,7 @@ func TestMotionAskedAsShown(t *testing.T) {
 	var loads atomic.Int32
 	a.motionArt().load = openClip(&loads)
 	a.pl.Cue([]music.Track{coveredSong(a)})
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1180, 780)
 	tt.Frame()
 	a.askLikes()
@@ -416,7 +459,7 @@ func TestMotionOnlyLarge(t *testing.T) {
 	n := &notch{a: a, real: true, w0: 185, h0: 32, winW: notchOpenW + 60, winH: 240}
 	a.notch = n
 	main := ui.NewTester(a.view, 1180, 780)
-	side := ui.NewTester(n.view, int(n.winW), int(n.winH))
+	side := ui.NewTester(n.view, n.winW, n.winH)
 	for range 3 {
 		main.Advance(100 * time.Millisecond)
 		side.Advance(100 * time.Millisecond)
@@ -426,7 +469,7 @@ func TestMotionOnlyLarge(t *testing.T) {
 	if loads.Load() != 0 {
 		t.Fatalf("the bar or the notch fetched %d videos", loads.Load())
 	}
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	// It opens over a moment, its cover showing on as it does.
 	for range 30 {
 		main.Advance(time.Second / 60)
@@ -527,7 +570,7 @@ func TestMotionFrames(t *testing.T) {
 	ch := posts(a)
 	a.motionArt().load = openClip(&loads)
 	a.albums["1440755169"].album.Album.VideoURL = "https://example.test/hls/album.m3u8"
-	giveCover(a, "cover:1", coverImage(ui.RGB(40, 90, 170), ui.RGB(220, 120, 160)))
+	giveCover(a, "cover:1", coverImage(style.RGB(40, 90, 170), style.RGB(220, 120, 160)))
 	tt := ui.NewTester(a.view, 1180, 780)
 	tt.SetDark(true)
 	motionFrames(t, dir, "motion-album", a, ch, tt)
@@ -555,8 +598,9 @@ func TestMotionFrames(t *testing.T) {
 	ch = posts(a)
 	a.motionArt().load = openClip(&loads)
 	a.pl.Cue([]music.Track{coveredSong(a)})
-	a.nowPlaying, a.npPane = true, paneQueue
-	tt = ui.NewTester(func(c *ui.Context) { a.view(c); a.askLikes() }, 1180, 780)
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneQueue)
+	tt = ui.NewTester(func() { a.view(); a.askLikes() }, 1180, 780)
 	tt.SetDark(true)
 	settled(tt)
 	runPost(t, ch)

@@ -36,10 +36,11 @@ func extraApp(pane int, said, translated bool) (*app, *ui.Tester) {
 	a.pl.Cue([]music.Track{song("7", "宝船", "DOUDOU")})
 	a.pl.SetLyrics(lyrics.FromSource(&music.Lyrics{Lines: []music.LyricLine{first, {Start: 5000, End: 8000, Text: "白い息"}}}))
 	a.pl.Hold(1500 * time.Millisecond)
-	a.nowPlaying, a.npPane = true, pane
+	a.nowPlaying.Set(true)
+	a.npPane.Set(pane)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	tt.Move(600, 400)
+	tt.MoveTo(ui.Point{X: 600, Y: 400})
 	tt.Advance(400 * time.Millisecond) // Now Playing fades in
 	return a, tt
 }
@@ -64,6 +65,7 @@ func TestLyricsExtraOnTheStageAndTheWall(t *testing.T) {
 			{extraOff, false, false},
 		} {
 			a.settings.LyricsExtra = c.extra
+			a.bumpSettings()
 			tt.Frame()
 			if tt.HasText(extraSaid) != c.said || tt.HasText(extraTranslated) != c.translated {
 				t.Errorf("pane %d, %s: how it is said shows %v, the translation %v", pane, c.extra, tt.HasText(extraSaid), tt.HasText(extraTranslated))
@@ -87,6 +89,7 @@ func TestLyricsExtraShowsOnlyWhatWasChosen(t *testing.T) {
 		} {
 			a, tt := extraApp(pane, c.said, c.translated)
 			a.settings.LyricsExtra = c.extra
+			a.bumpSettings()
 			tt.Frame()
 			if saidShown(a) || tt.HasText(extraSaid) || tt.HasText(extraTranslated) {
 				t.Errorf("pane %d, %s chosen: how it is said shows %v, the translation %v", pane, c.extra, saidShown(a) || tt.HasText(extraSaid), tt.HasText(extraTranslated))
@@ -199,7 +202,7 @@ func TestLyricsExtraFrames(t *testing.T) {
 	defer i18n.SetLanguage(i18n.English)
 	i18n.SetLanguage(i18n.Chinese)
 	a := newTestApp()
-	a.settingsPage = "playback"
+	a.settingsPage.Set("playback")
 	tt := ui.NewTester(a.settingsView, 780, 760)
 	tt.SetDark(true)
 	settled(tt)
@@ -207,8 +210,10 @@ func TestLyricsExtraFrames(t *testing.T) {
 
 	shown := func(pane int, extra string, from time.Duration) (*app, *ui.Tester) {
 		a, tt, _ := motionApp(saidSong(), from)
-		a.settings.LyricsExtra, a.npPane = extra, pane
-		tt.Move(240, 700) // the pointer in the window shows the button
+		a.settings.LyricsExtra = extra
+		a.bumpSettings()
+		a.npPane.Set(pane)
+		tt.MoveTo(ui.Point{X: 240, Y: 700}) // the pointer in the window shows the button
 		tt.Frame()
 		return a, tt
 	}

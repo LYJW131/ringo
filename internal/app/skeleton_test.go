@@ -17,15 +17,15 @@ var skeletonScenes = []struct {
 }{
 	{"home", func(a *app) {}},
 	{"playlist", func(a *app) {
-		a.route = route{page: pagePlaylist, id: "7"}
+		a.route.Set(route{page: pagePlaylist, id: "7"})
 		a.loadingPl["7"] = true
 	}},
 	{"browse", func(a *app) {
-		a.route = route{page: pageBrowse, id: music.PageNew}
+		a.route.Set(route{page: pageBrowse, id: music.PageNew})
 		a.browses[music.PageNew] = &browseData{loading: true}
 	}},
-	{"lyrics", func(a *app) { a.nowPlaying, a.npPane = true, paneLyrics }},
-	{"stage", func(a *app) { a.nowPlaying, a.npPane = true, paneStage }},
+	{"lyrics", func(a *app) { a.nowPlaying.Set(true); a.npPane.Set(paneLyrics) }},
+	{"stage", func(a *app) { a.nowPlaying.Set(true); a.npPane.Set(paneStage) }},
 }
 
 func skeletonApp(set func(a *app)) *app {

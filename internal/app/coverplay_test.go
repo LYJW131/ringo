@@ -35,10 +35,10 @@ func TestCoverLoadsAheadOfItsPlayButton(t *testing.T) {
 		t.Fatal("no card")
 	}
 	// A move shows in the next frame.
-	tt.Move(card.X+card.W/2, card.Y+card.W/2)
+	tt.MoveTo(ui.Point{X: card.X + card.W/2, Y: card.Y + card.W/2})
 	tt.Frame()
 	tt.Advance(aheadAfter / 2)
-	tt.Move(card.X+card.W/2, card.Y-200)
+	tt.MoveTo(ui.Point{X: card.X + card.W/2, Y: card.Y - 200})
 	tt.Frame()
 	tt.Advance(aheadAfter)
 	select {
@@ -47,14 +47,14 @@ func TestCoverLoadsAheadOfItsPlayButton(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 
-	tt.Move(card.X+card.W/2, card.Y+card.W/2)
+	tt.MoveTo(ui.Point{X: card.X + card.W/2, Y: card.Y + card.W/2})
 	tt.Frame()
 	// The pointer is known to be on it a frame after it came.
 	tt.Advance(aheadAfter + 50*time.Millisecond)
 	if id := wait(t, asked, "the album"); id != "a2" {
 		t.Fatalf("asked for %s", id)
 	}
-	tt.ClickAt(card.X+card.W-29, card.Y+card.W-29)
+	tt.ClickAt(ui.Point{X: card.X + card.W - 29, Y: card.Y + card.W - 29})
 	if a.pl.Current() != nil {
 		t.Fatal("played before the album came")
 	}
