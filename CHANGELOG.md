@@ -2,6 +2,20 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.4.0]
+
+### Changed
+
+- Migrated Ringo from `github.com/egoist/mygo v0.11.1` to `v1.0.0-beta.2` (`go 1.27.3`; Linux requires GTK ≥ 4.14), moving the desktop UI, animations, virtualized lists, Now Playing, lyrics, stage styles, and settings onto MyGo 1.0's reactive signal and element model.
+- Synced `amcore-go` modules to `v0.2.1` (`playback v0.1.1`, `player v0.1.2`, `wrapperhost v0.3.2`).
+- Added `go tool mygo vet .` to the CI verification suite.
+
+### Fixed
+
+- Kept animated covers alive across periodic sweeps and capacity checks while visible in reactive views, and prevented passive Account settings refreshes from looping while a refresh is already in flight.
+- Synced the playback scrubber's slider value with the live playhead position so keyboard arrow seeking always steps from the current playback time.
+- Preserved Now Playing cover slide transitions across track changes, kept browse lists mounted in place across pagination, and prevented programmatic lyric scrolling from triggering manual browsing or scrollbar flashes.
+
 ## [0.3.11]
 
 ### Changed
