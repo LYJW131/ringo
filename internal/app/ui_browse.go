@@ -1,6 +1,7 @@
 package app
 
 import (
+	"hash/fnv"
 	"slices"
 	"strings"
 	"time"
@@ -491,10 +492,40 @@ type browseListKey struct {
 type browseListItem struct {
 	key        browseListKey
 	page       *music.Browse
-	secs       []music.Section
 	row        browseRow
+	coverSig   uint64
 	pendingIdx int
 	end        bool
+}
+
+// browseRowCoverSig hashes the image URLs referenced by r so in-place cover
+// backfills (such as onCoversReady) invalidate only the affected row while
+// unrelated browseRev bumps still retain unchanged rows.
+func browseRowCoverSig(secs []music.Section, r browseRow) uint64 {
+	if r.section < 0 || r.section >= len(secs) {
+		return 0
+	}
+	sec := &secs[r.section]
+	h := fnv.New64a()
+	write := func(s string) {
+		_, _ = h.Write([]byte(s))
+		_, _ = h.Write([]byte{0})
+	}
+	switch r.kind {
+	case rowPlaylists:
+		for i := max(0, r.from); i < min(r.to, len(sec.Playlists)); i++ {
+			write(sec.Playlists[i].ImageURL)
+		}
+	case rowShelf, rowFeatured:
+		for i := range sec.Items {
+			write(sec.Items[i].ImageURL)
+		}
+	case rowGrid, rowTiles, rowSong:
+		for i := max(0, r.from); i < min(r.to, len(sec.Items)); i++ {
+			write(sec.Items[i].ImageURL)
+		}
+	}
+	return h.Sum64()
 }
 
 // browseRows shows a page under a header, which scrolls with it, and asks
@@ -505,13 +536,14 @@ func (a *app) browseRows(pageFn func() *music.Browse, pageID string, header func
 	c := ui.Current()
 	sz := c.Size()
 	var curPage *music.Browse
+	var curSecs []music.Section
 	var curLoaded int
 	var curRows int
 
 	itemsFn := func() []browseListItem {
 		page := pageFn()
 		if page == nil {
-			curPage, curLoaded, curRows = nil, 0, 0
+			curPage, curSecs, curLoaded, curRows = nil, nil, 0, 0
 			return nil
 		}
 		w := sz.Get().Width
@@ -530,7 +562,7 @@ func (a *app) browseRows(pageFn func() *music.Browse, pageID string, header func
 		if foot {
 			rows++
 		}
-		curPage, curLoaded, curRows = page, len(layout)+1, rows
+		curPage, curSecs, curLoaded, curRows = page, secs, len(layout)+1, rows
 
 		items := make([]browseListItem, rows)
 		items[0] = browseListItem{
@@ -554,12 +586,13 @@ func (a *app) browseRows(pageFn func() *music.Browse, pageID string, header func
 					end:        end,
 				}
 			default:
+				r := layout[i-1]
 				items[i] = browseListItem{
-					key:  browseListKey{kind: 1, index: i, width: wi, end: end},
-					page: page,
-					secs: secs,
-					row:  layout[i-1],
-					end:  end,
+					key:      browseListKey{kind: 1, index: i, width: wi, end: end},
+					page:     page,
+					row:      r,
+					coverSig: browseRowCoverSig(secs, r),
+					end:      end,
 				}
 			}
 		}
@@ -605,7 +638,7 @@ func (a *app) browseRows(pageFn func() *music.Browse, pageID string, header func
 			case 2:
 				a.pendingRow(it.page, it.pendingIdx)
 			default:
-				a.shelfRow(it.secs, it.row)
+				a.shelfRow(curSecs, it.row)
 			}
 			if it.end {
 				a.endMark()

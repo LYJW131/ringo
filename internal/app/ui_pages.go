@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"hash/fnv"
 	"strings"
 	"time"
 
@@ -42,19 +43,49 @@ func (a *app) section(title string) ui.Element {
 // homePage is what the source makes up itself, if it does; else what it played
 // lately and its playlists; else, with nothing yet, a way to get started.
 func (a *app) homePage() {
-	ui.Dynamic(func() {
-		a.homeRev.Get()
-		a.accountRev.Get()
-		a.mineRev.Get()
+	type homePageKey struct {
+		browse     bool
+		loading    bool
+		nothing    bool
+		homeErr    string
+		homeRev    int
+		accountRev int
+		mineRev    int
+	}
+	ui.DynamicOn(func() homePageKey {
+		hRev := a.homeRev.Get()
 		lib := a.library
 		if lib.home != nil && len(lib.home.Sections) > 0 {
-			a.browseRows(func() *music.Browse { return lib.home }, "", func(*music.Browse) { a.heading(T("Home"), "") }, nil)
+			// Once the source's browse Home is mounted, keep browseRows alive
+			// across accountRev/mineRev/homeRev ticks; browseRows updates its
+			// own virtualized list reactively.
+			return homePageKey{browse: true}
+		}
+		accRev := a.accountRev.Get()
+		mRev := a.mineRev.Get()
+		loading := lib.homeLoading || !lib.started || lib.accountUnknown()
+		nothing := len(lib.recent) == 0 && len(lib.mine) == 0 && len(lib.saved) == 0 || loading
+		return homePageKey{
+			loading:    loading,
+			nothing:    nothing,
+			homeErr:    lib.homeErr,
+			homeRev:    hRev,
+			accountRev: accRev,
+			mineRev:    mRev,
+		}
+	}, func(hk homePageKey) {
+		lib := a.library
+		if hk.browse {
+			a.browseRows(func() *music.Browse {
+				a.homeRev.Get()
+				return a.library.home
+			}, "", func(*music.Browse) { a.heading(T("Home"), "") }, nil)
 			return
 		}
-		loading := lib.homeLoading || !lib.started || lib.accountUnknown()
+		loading := hk.loading
 		// None of this shows until Home is known to have nothing: the playlists,
 		// loaded first, would show here, then make way.
-		nothing := len(lib.recent) == 0 && len(lib.mine) == 0 && len(lib.saved) == 0 || loading
+		nothing := hk.nothing
 		if nothing && !loading {
 			if lib.homeErr != "" {
 				a.centered(lib.homeErr, func() { a.loadHome() })
@@ -379,13 +410,65 @@ var accentLinkHover = style.LightDark(
 	darkPalette.accent.Mix(darkPalette.text, 0.3),
 )
 
+func playlistFingerprint(pl *music.Playlist) uint64 {
+	if pl == nil {
+		return 0
+	}
+	h := fnv.New64a()
+	write := func(s string) {
+		_, _ = h.Write([]byte(s))
+		_, _ = h.Write([]byte{0})
+	}
+	write(pl.Name)
+	write(pl.Description)
+	write(pl.ImageURL)
+	write(pl.Owner)
+	write(pl.Modified)
+	write(pl.VideoURL)
+	for i := range pl.Tracks {
+		write(pl.Tracks[i].ID)
+	}
+	for i := range pl.Sections {
+		write(pl.Sections[i].Title)
+	}
+	return h.Sum64()
+}
+
 // playlistPage shows a playlist as Apple Music does: its header, its songs
 // in a table of their titles, artists, albums and lengths, and its sections
 // after them.
 func (a *app) playlistPage() {
 	id := a.route.Peek().id
-	ui.Dynamic(func() {
+	sz := ui.Current().Size()
+	type playlistPageKey struct {
+		pl      *music.Playlist
+		loading bool
+		err     string
+		tracks  int
+		secs    int
+		width   int
+		hash    uint64
+	}
+	ui.DynamicOn(func() playlistPageKey {
 		a.detailRev.Get()
+		pl := a.playlists[id]
+		if pl == nil {
+			return playlistPageKey{loading: a.loadingPl[id], err: a.plErr[id]}
+		}
+		width := 0
+		if len(pl.Sections) > 0 {
+			width = int(sz.Get().Width)
+		}
+		return playlistPageKey{
+			pl:      pl,
+			loading: a.loadingPl[id],
+			err:     a.plErr[id],
+			tracks:  len(pl.Tracks),
+			secs:    len(pl.Sections),
+			width:   width,
+			hash:    playlistFingerprint(pl),
+		}
+	}, func(pk playlistPageKey) {
 		pl := a.playlists[id]
 		if pl == nil {
 			if !a.loadingPl[id] {
@@ -395,7 +478,7 @@ func (a *app) playlistPage() {
 			a.playlistSkeleton(a.pageShimmer())
 			return
 		}
-		shelves := a.shelfRows(pl.Sections)
+		shelves := a.shelfRowsFor(pl.Sections, float32(pk.width))
 		// The header, the table's head, the songs or what says there are none,
 		// and the sections.
 		songs := max(len(pl.Tracks), 1)
@@ -440,7 +523,7 @@ func (a *app) playlistHeader(pl *music.Playlist) {
 	}
 	a.detailHeader(pl.ImageURL, playlistMoving(pl), lines, pl.Description, pl.Tracks, func(compact bool) {
 		if !pl.Mine && !pl.Fixed && !a.ownList(pl.ID) {
-			a.libraryButton(music.ItemPlaylist, pl.ID, pl.Saved || a.isSaved(pl), pl.Favorite, compact)
+			a.libraryButton(music.ItemPlaylist, pl.ID, func() bool { return pl.Saved || a.isSaved(pl) }, pl.Favorite, compact)
 		}
 		a.moreButton(a.playlistItemsOf(*pl))
 	})

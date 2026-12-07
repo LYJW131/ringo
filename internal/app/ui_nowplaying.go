@@ -2,6 +2,7 @@ package app
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"time"
 
@@ -970,76 +971,102 @@ func (a *app) queuePane() {
 	c := ui.Current()
 	pl := a.pl
 	sz := c.Size()
-	ui.Dynamic(func() {
+
+	type queueEntry struct {
+		idx int // index into pl.Queue(), or -1 for autoplay footer
+		id  string
+	}
+	var curTracks []music.Track
+	entriesFn := func() []queueEntry {
 		a.playRev.Get()
-		order, at := pl.PlayOrder()
-		// Both as they are now: a song removed as the rows are built (Remove)
-		// leaves these as they were, and the rows too.
+		order, _ := pl.PlayOrder()
 		tracks := pl.Queue()
-		type queueEntry struct {
-			row int
-			idx int
-			key any
-		}
+		curTracks = tracks
 		entries := make([]queueEntry, len(order)+1)
 		for r, idx := range order {
-			entries[r] = queueEntry{row: r, idx: idx, key: idx}
+			id := ""
+			if idx >= 0 && idx < len(tracks) {
+				id = tracks[idx].ID
+			}
+			entries[r] = queueEntry{idx: idx, id: id}
 		}
-		entries[len(order)] = queueEntry{row: len(order), idx: -1, key: "autoplay"}
+		entries[len(order)] = queueEntry{idx: -1, id: "autoplay"}
+		return entries
+	}
 
-		queue := ui.List(entries, func(e queueEntry) any { return e.key }, func(e queueEntry, _ ui.ListRow) {
-			if e.idx < 0 {
-				a.queueFoot()
-				return
-			}
-			i := e.idx
-			tr := &tracks[i]
-			playing := e.row == at
-			bg := style.Transparent
-			if playing {
-				bg = white.Alpha(0.12)
-			}
-			attrs := []style.Attr{
-				style.Height(58), style.Padding(0, 10, 0, 10), style.Gap(14), style.Radius(12), style.Align(style.Center),
-				style.Background(bg),
-			}
-			if !playing {
-				attrs = append(attrs, style.Hover(style.Background(white.Alpha(0.08))))
-			}
-			if tr.Unavailable {
-				attrs = append(attrs, ui.LiveOpacity(0.4))
-			}
-			row := ui.ButtonBase().Key(i).Style(attrs...).FocusRing(false).Label(tr.Name).
-				ContextMenu(a.queueItems(tr, i, e.row > at))
-			row.Children(func() {
-				a.cover(tr.Album.ImageURL, 96, 42, 7)
-				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(3)).Children(func() {
-					ui.Text(tr.Name).Style(style.FontSize(14), style.FontWeight(600), style.SingleLine(true))
-					a.artistLinks(tr, white.Alpha(0.55), white).Style(style.FontSize(12.5), style.SingleLine(true))
-				})
-				ui.Text(clock(tr.Length())).Style(style.FontSize(12), style.FontFeatures("tnum"), style.TextColor(white.Alpha(0.4)))
-			})
-			row.OnClick(func() {
-				if !tr.Unavailable && !playing {
-					pl.Jump(i)
+	queue := ui.List(entriesFn, func(e queueEntry) queueEntry { return e }, func(e queueEntry, _ ui.ListRow) {
+		if e.idx < 0 {
+			a.queueFoot()
+			return
+		}
+		i := e.idx
+		if i >= len(curTracks) {
+			return
+		}
+		tr := curTracks[i]
+		hovered := ui.NewSignal(false)
+		isPlaying := func() bool {
+			a.playRev.Get()
+			order, at := pl.PlayOrder()
+			return at >= 0 && at < len(order) && order[at] == i
+		}
+		attrs := []style.Attr{
+			style.Height(58), style.Padding(0, 10, 0, 10), style.Gap(14), style.Radius(12), style.Align(style.Center),
+			style.Background(func() style.Color {
+				switch {
+				case isPlaying():
+					return white.Alpha(0.12)
+				case hovered.Get():
+					return white.Alpha(0.08)
+				default:
+					return style.Transparent
+				}
+			}),
+		}
+		if tr.Unavailable {
+			attrs = append(attrs, ui.LiveOpacity(0.4))
+		}
+		row := ui.ButtonBase().Key(i).Style(attrs...).FocusRing(false).Label(tr.Name).
+			OnHover(hovered.Set).
+			ContextMenu(func(m *ui.Menu) {
+				order, at := pl.PlayOrder()
+				pos := slices.Index(order, i)
+				tracks := pl.Queue()
+				if i < len(tracks) {
+					a.queueItems(&tracks[i], i, pos > at)(m)
 				}
 			})
-		}).Reorder(func(rows []int, to int) {
-			// A row dragged to a place among those still to play moves there; one
-			// dragged to or from any other, or past the end, goes back where it was.
-			if len(rows) != 1 || rows[0] >= len(order) {
-				return
+		row.Children(func() {
+			a.cover(tr.Album.ImageURL, 96, 42, 7)
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+				ui.Text(tr.Name).Style(style.FontSize(14), style.FontWeight(600), style.SingleLine(true))
+				a.artistLinks(&tr, white.Alpha(0.55), white).Style(style.FontSize(12.5), style.SingleLine(true))
+			})
+			ui.Text(clock(tr.Length())).Style(style.FontSize(12), style.FontFeatures("tnum"), style.TextColor(white.Alpha(0.4)))
+		})
+		row.OnClick(func() {
+			if !tr.Unavailable && !ui.Untrack(isPlaying) {
+				pl.Jump(i)
 			}
-			from, to := rows[0], min(to, len(order))
-			if to > from {
-				to--
-			}
-			pl.Move(order[from], to)
-		}).Style(style.Grow(1), style.Padding(8, 0, 40, 0), style.Gap(2))
-		queue.Key("queue").TrackScroll(a.queueScroll)
+		})
+	}).Reorder(func(rows []int, to int) {
+		order, _ := pl.PlayOrder()
+		// A row dragged to a place among those still to play moves there; one
+		// dragged to or from any other, or past the end, goes back where it was.
+		if len(rows) != 1 || rows[0] >= len(order) {
+			return
+		}
+		from, to := rows[0], min(to, len(order))
+		if to > from {
+			to--
+		}
+		pl.Move(order[from], to)
+	}).Style(style.Grow(1), style.Padding(8, 0, 40, 0), style.Gap(2))
+	queue.Key("queue").TrackScroll(a.queueScroll)
 
-		// Opened, it shows the track playing at its top; after, it follows it
-		// as little as keeps it in view.
+	// Opened, it shows the track playing at its top; after, it follows it
+	// as little as keeps it in view.
+	scrollToAt := func(at int) {
 		if at >= 0 && at != a.queueAt {
 			was := a.queueAt
 			a.queueAt = at
@@ -1049,10 +1076,21 @@ func (a *app) queuePane() {
 				queue.ScrollTo(at, 0)
 			}
 		}
+	}
+	_, initAt := pl.PlayOrder()
+	scrollToAt(initAt)
+	ui.Watch(func() int {
+		a.playRev.Get()
+		_, at := pl.PlayOrder()
+		return at
+	}, func(at, _ int) {
+		scrollToAt(at)
+	})
 
-		a.bars.attach(queue.Element, "queue", a.queueScroll, func() any {
-			s := sz.Get()
-			return [4]float32{float32(len(order)), float32(a.queueAt), s.Width, s.Height}
-		})
+	a.bars.attach(queue.Element, "queue", a.queueScroll, func() any {
+		a.playRev.Get()
+		order, _ := pl.PlayOrder()
+		s := sz.Get()
+		return [4]float32{float32(len(order)), float32(a.queueAt), s.Width, s.Height}
 	})
 }

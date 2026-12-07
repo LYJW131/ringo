@@ -101,12 +101,24 @@ func (a *app) setLanguage(code string) {
 }
 
 // choice is a select of labels, to translate, calling onChange with the chosen index.
-func choice(key, label string, labels []string, at int, onChange func(int)) {
+func (a *app) choice(key, label string, labels []string, atFn func() int, onChange func(int)) {
 	names := make([]string, len(labels))
 	for i, l := range labels {
 		names[i] = T(l)
 	}
-	chosen := ui.NewSignal(names[max(at, 0)])
+	resolve := func() string {
+		idx := max(0, min(atFn(), len(names)-1))
+		return names[idx]
+	}
+	chosen := ui.NewSignal(ui.Untrack(resolve))
+	ui.Watch(func() string {
+		a.settingsRev.Get()
+		return resolve()
+	}, func(v, _ string) {
+		if chosen.Peek() != v {
+			chosen.Set(v)
+		}
+	})
 	ui.Select(chosen, names).Key(key).Label(label).Style(style.Width(170)).OnChange(func() {
 		cur := chosen.Peek()
 		for i, n := range names {
@@ -118,10 +130,50 @@ func choice(key, label string, labels []string, at int, onChange func(int)) {
 	})
 }
 
-func switchSetting(key, label string, cur, disabled bool, onChange func(bool)) {
-	sig := ui.NewSignal(cur)
-	ui.Switch(sig, "").Key(key).Label(label).Disabled(disabled).OnChange(func() {
+func (a *app) switchSetting(key, label string, curFn func() bool, disabledFn func() bool, onChange func(bool)) {
+	sig := ui.NewSignal(ui.Untrack(curFn))
+	ui.Watch(func() bool {
+		a.settingsRev.Get()
+		return curFn()
+	}, func(v, _ bool) {
+		if sig.Peek() != v {
+			sig.Set(v)
+		}
+	})
+	sw := ui.Switch(sig, "").Key(key).Label(label)
+	if disabledFn != nil {
+		sw.Disabled(func() bool {
+			a.settingsRev.Get()
+			return disabledFn()
+		})
+	}
+	sw.OnChange(func() {
 		onChange(sig.Peek())
+	})
+}
+
+// settingsRowDesc renders a settings row whose description updates reactively
+// without rebuilding the row or its control.
+func settingsRowDesc(p palette, label string, descFn func() string, control func()) {
+	ui.Row().Style(style.Padding(12, 16), style.Gap(16), style.Align(style.Center), style.MinHeight(48)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+			ui.Text(label).Style(style.FontSize(13.5), style.FontWeight(500))
+			whatFn := func() string {
+				what, _, _ := strings.Cut(descFn(), "\n")
+				return what
+			}
+			waitsFn := func() string {
+				_, waits, _ := strings.Cut(descFn(), "\n")
+				return waits
+			}
+			ui.Show(func() bool { return whatFn() != "" }, func() {
+				ui.Text(whatFn).Style(style.FontSize(12), style.TextColor(p.muted), style.LineHeight(1.4))
+			})
+			ui.Show(func() bool { return waitsFn() != "" }, func() {
+				ui.Text(waitsFn).Style(style.FontSize(12), style.TextColor(p.accent), style.LineHeight(1.4), style.Margin(2, 0, 0, 0))
+			})
+		})
+		control()
 	})
 }
 
@@ -146,6 +198,7 @@ type settingsPage struct {
 	icon      *ui.SVG
 	groups    []settingsGroup
 	hidden    bool
+	dynamic   bool // rebuild groups on accountRev/addingRev/signInRev inside the retained scroll view
 }
 
 // settingsMatch reports whether a search, lower case, finds any of the texts.
@@ -206,43 +259,40 @@ func (a *app) settingsViewContent() {
 			}),
 		).DragWindow().Children(func() {
 			a.settingsSearch(p)
-			ui.Dynamic(func() {
-				a.settingsRev.Get()
-				pages := a.settingsPages(p)
-				curID := a.settingsPage.Get()
-				query := strings.ToLower(strings.TrimSpace(a.settingsQuery.Get()))
-				current := pages[0]
-				for _, pg := range pages {
-					if pg.id == curID {
-						current = pg
-					}
+			navPages := a.settingsPages(p)
+			firstID := navPages[0].id
+			for _, pg := range navPages {
+				if !pg.hidden {
+					a.settingsNavItem(p, pg, firstID)
 				}
-				for _, pg := range pages {
-					if !pg.hidden {
-						a.settingsNavItem(p, pg, query == "" && pg.id == current.id)
-					}
-				}
-			})
+			}
 		})
 		ui.Box().Style(style.Width(1), style.NoShrink(true), style.Background(p.hairline))
 		// The page's title is in the header, the strip the window buttons leave. What
 		// scrolls goes under a hard edge there, showing only once there's something under it.
 		pad := max(24, topBar()+6)
 		ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
-			ui.Dynamic(func() {
-				a.settingsRev.Get()
-				a.accountRev.Get()
-				a.addingRev.Get()
-				a.signInRev.Get()
+			type settingsViewKey struct {
+				page  string
+				query string
+			}
+			// Keep the ScrollView and controls mounted across settingsRev
+			// bumps so toggle switches and segmented capsules animate smoothly
+			// and the scroll position does not jump back to the top.
+			ui.DynamicOn(func() settingsViewKey {
+				return settingsViewKey{
+					page:  a.settingsPage.Get(),
+					query: strings.ToLower(strings.TrimSpace(a.settingsQuery.Get())),
+				}
+			}, func(vk settingsViewKey) {
 				pages := a.settingsPages(p)
-				curID := a.settingsPage.Get()
 				current := pages[0]
 				for _, pg := range pages {
-					if pg.id == curID {
+					if pg.id == vk.page {
 						current = pg
 					}
 				}
-				query := strings.ToLower(strings.TrimSpace(a.settingsQuery.Get()))
+				query := vk.query
 				scrollState := ui.NewScrollState()
 				scroll := ui.ScrollView().Key(current.id+"\x00"+query).TrackScroll(scrollState).Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(pad, 28, 32, 28), style.Gap(8))
 				ui.Watch(scrollState.Y, func(y, _ float32) {
@@ -255,16 +305,40 @@ func (a *app) settingsViewContent() {
 					s := sz.Get()
 					return [3]any{current.id, query, [2]float32{s.Width, s.Height}}
 				})
+				renderPage := func(pg settingsPage, q string) {
+					if !pg.dynamic {
+						a.settingsPageView(p, pg, q)
+						return
+					}
+					pgID := pg.id
+					ui.Dynamic(func() {
+						a.accountRev.Get()
+						a.addingRev.Get()
+						a.signInRev.Get()
+						// Native wrapper download progress in Add/Edit Account
+						// bumps settingsRev; subscribing here keeps progress
+						// updates live without rebuilding the outer ScrollView.
+						if pgID == "add-account" || pgID == "edit-account" {
+							a.settingsRev.Get()
+						}
+						for _, fresh := range a.settingsPages(p) {
+							if fresh.id == pgID {
+								a.settingsPageView(p, fresh, q)
+								return
+							}
+						}
+					})
+				}
 				scroll.Children(func() {
 					if query == "" {
-						a.settingsPageView(p, current, "")
+						renderPage(current, "")
 						return
 					}
 					found := false
 					for _, pg := range pages {
 						if !pg.hidden && settingsFinds(pg, query) {
 							found = true
-							a.settingsPageView(p, pg, query)
+							renderPage(pg, query)
 						}
 					}
 					if !found {
@@ -334,26 +408,41 @@ func (a *app) settingsSearch(p palette) {
 }
 
 // settingsNavItem opens a page of the settings, leaving a search.
-func (a *app) settingsNavItem(p palette, pg settingsPage, selected bool) {
-	attrs := []style.Attr{
+func (a *app) settingsNavItem(p palette, pg settingsPage, firstID string) {
+	id := pg.id
+	hovered := ui.NewSignal(false)
+	selected := func() bool {
+		if strings.TrimSpace(a.settingsQuery.Get()) != "" {
+			return false
+		}
+		cur := a.settingsPage.Get()
+		if cur == "" {
+			cur = firstID
+		}
+		return cur == id
+	}
+	b := ui.ButtonBase().Key(id).Style(
 		style.Height(32), style.Padding(0, 9, 0, 9), style.Gap(9), style.Radius(8),
 		style.Align(style.Center), style.Justify(style.Start),
-	}
-	if selected {
-		attrs = append(attrs, style.Background(p.press))
-	} else {
-		attrs = append(attrs, style.Background(style.Transparent), style.Hover(style.Background(p.hover)))
-	}
-	b := ui.ButtonBase().Key(pg.id).Style(attrs...).FocusRing(false).Label(pg.title)
-	color := p.muted
-	if selected {
-		color = p.accent
-	}
+		style.Background(func() style.Color {
+			if selected() {
+				return p.press
+			}
+			if hovered.Get() {
+				return p.hover
+			}
+			return style.Transparent
+		}),
+	).FocusRing(false).Label(pg.title).OnHover(hovered.Set)
 	b.Children(func() {
-		ui.Icon(pg.icon).Style(style.Width(15), style.Height(15), style.TextColor(color))
+		ui.Icon(pg.icon).Style(style.Width(15), style.Height(15), style.TextColor(func() style.Color {
+			if selected() {
+				return p.accent
+			}
+			return p.muted
+		}))
 		ui.Text(pg.title).Style(style.FontSize(13), style.FontWeight(500), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
 	})
-	id := pg.id
 	b.OnClick(func() {
 		a.settingsPage.Set(id)
 		a.settingsQuery.Set("")
@@ -455,14 +544,26 @@ func (a *app) settingsPages(p palette) []settingsPage {
 		row(T("Language"), "", func() {
 			follow := T("Follow System")
 			names := []string{follow}
-			chosen := follow
 			for _, l := range i18n.Languages {
 				names = append(names, l.Name)
-				if l.Code == s.Language {
-					chosen = l.Name
-				}
 			}
-			sig := ui.NewSignal(chosen)
+			resolve := func() string {
+				for _, l := range i18n.Languages {
+					if l.Code == s.Language {
+						return l.Name
+					}
+				}
+				return follow
+			}
+			sig := ui.NewSignal(resolve())
+			ui.Watch(func() string {
+				a.settingsRev.Get()
+				return resolve()
+			}, func(v, _ string) {
+				if sig.Peek() != v {
+					sig.Set(v)
+				}
+			})
 			ui.Select(sig, names).Key("language").Label(T("Language")).Style(style.Width(170)).OnChange(func() {
 				cur := sig.Peek()
 				code := i18n.System
@@ -476,13 +577,23 @@ func (a *app) settingsPages(p palette) []settingsPage {
 		})
 		row(T("Appearance"), "", func() {
 			modes := []string{"system", "light", "dark"}
-			i := 0
-			for k, m := range modes {
-				if m == s.Appearance {
-					i = k
+			resolve := func() int {
+				for k, m := range modes {
+					if m == s.Appearance {
+						return k
+					}
 				}
+				return 0
 			}
-			sig := ui.NewSignal(i)
+			sig := ui.NewSignal(resolve())
+			ui.Watch(func() int {
+				a.settingsRev.Get()
+				return resolve()
+			}, func(v, _ int) {
+				if sig.Peek() != v {
+					sig.Set(v)
+				}
+			})
 			segmented(sig, func(v int) {
 				s.Appearance = modes[v]
 				a.changed()
@@ -493,14 +604,17 @@ func (a *app) settingsPages(p palette) []settingsPage {
 		if runtime.GOOS == "darwin" {
 			row(T("App Icon"), T("Shown in the menu bar, it opens the window again after you close it"), func() {
 				labels := make([]string, len(appIcons))
-				at := 0
 				for i, ic := range appIcons {
 					labels[i] = ic.label
-					if ic.id == s.AppIcon {
-						at = i
-					}
 				}
-				choice("app-icon", T("App Icon"), labels, at, func(i int) {
+				a.choice("app-icon", T("App Icon"), labels, func() int {
+					for i, ic := range appIcons {
+						if ic.id == s.AppIcon {
+							return i
+						}
+					}
+					return 0
+				}, func(i int) {
 					s.AppIcon = appIcons[i].id
 					a.changed()
 					a.changeAppIcon()
@@ -511,8 +625,9 @@ func (a *app) settingsPages(p palette) []settingsPage {
 		row(T("Use Listening History"), T("Songs you play here show in Recently Played and count toward Apple Music Replay and recommendations, as in Apple's own apps"), func() {
 			lib := a.library
 			// The source reads "off" for it: here it's a switch.
-			on := !strings.EqualFold(strings.TrimSpace(lib.src.Setting(historySetting)), "off")
-			switchSetting("history", T("Use Listening History"), on, false, func(v bool) {
+			a.switchSetting("history", T("Use Listening History"), func() bool {
+				return !strings.EqualFold(strings.TrimSpace(lib.src.Setting(historySetting)), "off")
+			}, nil, func(v bool) {
 				value := ""
 				if !v {
 					value = "off"
@@ -521,7 +636,7 @@ func (a *app) settingsPages(p palette) []settingsPage {
 			})
 		})
 		row(T("Animated Art"), T("Album, playlist and artist artwork that Apple Music has in motion plays on its own, without sound"), func() {
-			switchSetting("animated-art", T("Animated Art"), s.AnimatedArt, false, func(v bool) {
+			a.switchSetting("animated-art", T("Animated Art"), func() bool { return s.AnimatedArt }, nil, func(v bool) {
 				s.AnimatedArt = v
 				a.changed()
 				if !s.AnimatedArt {
@@ -534,19 +649,19 @@ func (a *app) settingsPages(p palette) []settingsPage {
 	if a.notch != nil {
 		general.groups = append(general.groups, settingsGroup{T("Notch Player"), func(row settingsRow, block settingsBlock) {
 			row(T("Show the Notch Player"), T("A small player at the notch on top of the screen, which opens as the pointer rests on it"), func() {
-				switchSetting("notch", T("Show the Notch Player"), s.Notch, false, func(v bool) {
+				a.switchSetting("notch", T("Show the Notch Player"), func() bool { return s.Notch }, nil, func(v bool) {
 					s.Notch = v
 					a.changed()
 				})
 			})
 			row(T("Show Activity While Playing"), T("The cover and levels beside the notch, which can cover menu bar icons there"), func() {
-				switchSetting("activity", T("Show Activity While Playing"), s.NotchActivity, !s.Notch, func(v bool) {
+				a.switchSetting("activity", T("Show Activity While Playing"), func() bool { return s.NotchActivity }, func() bool { return !s.Notch }, func(v bool) {
 					s.NotchActivity = v
 					a.changed()
 				})
 			})
 			row(T("Keep It Showing Without a Notch"), T("When off, move the pointer to the top center of the screen to bring it up, without covering the menu bar"), func() {
-				switchSetting("virtual", T("Keep It Showing Without a Notch"), s.NotchVirtual, !s.Notch, func(v bool) {
+				a.switchSetting("virtual", T("Keep It Showing Without a Notch"), func() bool { return s.NotchVirtual }, func() bool { return !s.Notch }, func(v bool) {
 					s.NotchVirtual = v
 					a.changed()
 				})
@@ -556,41 +671,59 @@ func (a *app) settingsPages(p palette) []settingsPage {
 	if a.updates {
 		general.groups = append(general.groups, settingsGroup{T("Software Update"), func(row settingsRow, block settingsBlock) {
 			if a.isReadOnlyUpdates() {
-				desc := T("Installed by a package manager. Check GitHub Releases for new versions.")
-				switch {
-				case a.updateCheck.checking:
-					desc = T("Checking for updates…")
-				case a.updateCheck.available != "":
-					desc = Tf("Version %s is available. Download the new version from GitHub Releases.", a.updateCheck.available)
-				case a.updateCheck.checked:
-					desc = T("You're up to date.")
+				roDesc := func() string {
+					a.settingsRev.Get()
+					switch {
+					case a.updateCheck.checking:
+						return T("Checking for updates…")
+					case a.updateCheck.available != "":
+						return Tf("Version %s is available. Download the new version from GitHub Releases.", a.updateCheck.available)
+					case a.updateCheck.checked:
+						return T("You're up to date.")
+					default:
+						return T("Installed by a package manager. Check GitHub Releases for new versions.")
+					}
 				}
-				row(Tf("Current Version %s", appVersion()), desc, func() {
-					ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
-						if a.updateCheck.available != "" {
-							ui.Button(T("Open Releases Page")).Key("open-releases").OnClick(func() {
-								openReleaseURL(a, safeReleaseURL(a.updateCheck.url, a.updateCheck.available))
+				label := Tf("Current Version %s", appVersion())
+				block(label+" "+ui.Untrack(roDesc), func() {
+					settingsRowDesc(p, label, roDesc, func() {
+						ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+							ui.Show(func() bool {
+								a.settingsRev.Get()
+								return a.updateCheck.available != ""
+							}, func() {
+								ui.Button(T("Open Releases Page")).Key("open-releases").OnClick(func() {
+									openReleaseURL(a, safeReleaseURL(a.updateCheck.url, a.updateCheck.available))
+								})
 							})
-						}
-						ui.Button(T("Check for Updates")).Key("check-updates").Disabled(a.updateCheck.checking).OnClick(func() {
-							a.checkForUpdates()
+							ui.Button(T("Check for Updates")).Key("check-updates").Disabled(func() bool {
+								a.settingsRev.Get()
+								return a.updateCheck.checking
+							}).OnClick(func() {
+								a.checkForUpdates()
+							})
 						})
 					})
 				})
 				return
 			}
-			desc := T("Check for a new version once a day")
-			if t := lastUpdateCheck(); !t.IsZero() {
-				desc = Tf("Check for a new version once a day. Last checked: %s", i18n.Ago(t, time.Now()))
+			autoDesc := func() string {
+				a.settingsRev.Get()
+				if t := lastUpdateCheck(); !t.IsZero() {
+					return Tf("Check for a new version once a day. Last checked: %s", i18n.Ago(t, time.Now()))
+				}
+				return T("Check for a new version once a day")
 			}
-			row(T("Check for Updates Automatically"), desc, func() {
-				switchSetting("update-checks", T("Check for Updates Automatically"), updateChecks(), false, func(v bool) {
-					setUpdateChecks(v)
-					a.bumpSettings()
+			block(T("Check for Updates Automatically")+" "+ui.Untrack(autoDesc), func() {
+				settingsRowDesc(p, T("Check for Updates Automatically"), autoDesc, func() {
+					a.switchSetting("update-checks", T("Check for Updates Automatically"), updateChecks, nil, func(v bool) {
+						setUpdateChecks(v)
+						a.bumpSettings()
+					})
 				})
 			})
 			row(T("Download and Install Automatically"), T("Download new versions in the background, to take effect the next time the app opens"), func() {
-				switchSetting("update-downloads", T("Download and Install Automatically"), updateDownloads(), !updateChecks(), func(v bool) {
+				a.switchSetting("update-downloads", T("Download and Install Automatically"), updateDownloads, func() bool { return !updateChecks() }, func(v bool) {
 					setUpdateDownloads(v)
 					a.bumpSettings()
 				})
@@ -603,70 +736,92 @@ func (a *app) settingsPages(p palette) []settingsPage {
 		}})
 	}
 
-	account := settingsPage{id: "account", title: T("Account"), icon: iconUser, groups: a.accountGroups(p)}
+	account := settingsPage{id: "account", title: T("Account"), icon: iconUser, groups: a.accountGroups(p), dynamic: true}
 
 	playback := settingsPage{id: "playback", title: T("Playback"), icon: iconVolume}
 	playback.groups = append(playback.groups, settingsGroup{T("Audio Quality"), func(row settingsRow, block settingsBlock) {
-		desc := T("AAC, 256 kbps. From the next song on")
-		switch s.level() {
-		case "efficient":
-			desc = T("HE-AAC, 64 kbps. From the next song on")
-		case "lossless":
-			desc = T("ALAC, up to 24-bit/48 kHz. From the next song on")
-		case "hires":
-			desc = T("ALAC, up to 24-bit/192 kHz. From the next song on")
-		}
-		noWrapper := strings.TrimSpace(a.library.src.Setting("wrapper")) == ""
-		if src, ok := a.library.src.(interface{ HasWrapper() bool }); ok {
-			noWrapper = !src.HasWrapper()
-		}
-		if s.level() != "high" && noWrapper {
-			desc += "\n" + T("High Efficiency, Lossless and Hi-Res Lossless require signing in with Apple ID or a Remote Wrapper in Account settings, or songs play in High Quality.")
-		}
-		row(T("Streaming"), desc, func() {
-			labels := make([]string, len(qualityLevels))
-			at := 0
-			for i, q := range qualityLevels {
-				labels[i] = q.label
-				if q.level == s.level() {
-					at = i
-				}
+		noWrapper := func() bool {
+			if src, ok := a.library.src.(interface{ HasWrapper() bool }); ok {
+				return !src.HasWrapper()
 			}
-			choice("quality", T("Streaming"), labels, at, func(i int) {
-				s.Quality = qualityLevels[i].level
-				a.changed()
+			return strings.TrimSpace(a.library.src.Setting("wrapper")) == ""
+		}
+		streamDesc := func() string {
+			a.settingsRev.Get()
+			a.accountRev.Get()
+			desc := T("AAC, 256 kbps. From the next song on")
+			switch s.level() {
+			case "efficient":
+				desc = T("HE-AAC, 64 kbps. From the next song on")
+			case "lossless":
+				desc = T("ALAC, up to 24-bit/48 kHz. From the next song on")
+			case "hires":
+				desc = T("ALAC, up to 24-bit/192 kHz. From the next song on")
+			}
+			if s.level() != "high" && noWrapper() {
+				desc += "\n" + T("High Efficiency, Lossless and Hi-Res Lossless require signing in with Apple ID or a Remote Wrapper in Account settings, or songs play in High Quality.")
+			}
+			return desc
+		}
+		block(T("Streaming")+" "+ui.Untrack(streamDesc), func() {
+			settingsRowDesc(p, T("Streaming"), streamDesc, func() {
+				labels := make([]string, len(qualityLevels))
+				for i, q := range qualityLevels {
+					labels[i] = q.label
+				}
+				a.choice("quality", T("Streaming"), labels, func() int {
+					for i, q := range qualityLevels {
+						if q.level == s.level() {
+							return i
+						}
+					}
+					return 0
+				}, func(i int) {
+					s.Quality = qualityLevels[i].level
+					a.changed()
+				})
 			})
 		})
-		atmosDesc := T("Songs with a Dolby Atmos version play as Streaming is set.")
-		switch s.atmos() {
-		case music.AtmosHeadphones:
-			atmosDesc = T("Songs with a Dolby Atmos version play as Apple renders it for headphones: heard in space only through headphones, and not following your head.")
-		case music.AtmosSpeakers:
-			atmosDesc = T("Songs with a Dolby Atmos version play as Dolby mixes it down to stereo, for speakers.")
-		}
-		if s.atmos() != music.AtmosOff {
-			atmosDesc = Tf("%s These versions are AAC, 256 kbps, so those songs no longer play lossless.", atmosDesc)
-			if noWrapper {
-				atmosDesc += "\n" + T("Dolby Atmos requires signing in with Apple ID or a Remote Wrapper in Account settings, or songs play as Streaming is set.")
+		atmosDescFn := func() string {
+			a.settingsRev.Get()
+			a.accountRev.Get()
+			atmosDesc := T("Songs with a Dolby Atmos version play as Streaming is set.")
+			switch s.atmos() {
+			case music.AtmosHeadphones:
+				atmosDesc = T("Songs with a Dolby Atmos version play as Apple renders it for headphones: heard in space only through headphones, and not following your head.")
+			case music.AtmosSpeakers:
+				atmosDesc = T("Songs with a Dolby Atmos version play as Dolby mixes it down to stereo, for speakers.")
 			}
-		}
-		row(T("Dolby Atmos"), atmosDesc, func() {
-			labels := make([]string, len(atmosModes))
-			at := 0
-			for i, m := range atmosModes {
-				labels[i] = m.label
-				if m.mode == s.atmos() || (m.mode == "off" && s.atmos() == music.AtmosOff) {
-					at = i
+			if s.atmos() != music.AtmosOff {
+				atmosDesc = Tf("%s These versions are AAC, 256 kbps, so those songs no longer play lossless.", atmosDesc)
+				if noWrapper() {
+					atmosDesc += "\n" + T("Dolby Atmos requires signing in with Apple ID or a Remote Wrapper in Account settings, or songs play as Streaming is set.")
 				}
 			}
-			choice("atmos", T("Dolby Atmos"), labels, at, func(i int) {
-				s.Atmos = atmosModes[i].mode
-				a.changed()
+			return atmosDesc
+		}
+		block(T("Dolby Atmos")+" "+ui.Untrack(atmosDescFn), func() {
+			settingsRowDesc(p, T("Dolby Atmos"), atmosDescFn, func() {
+				labels := make([]string, len(atmosModes))
+				for i, m := range atmosModes {
+					labels[i] = m.label
+				}
+				a.choice("atmos", T("Dolby Atmos"), labels, func() int {
+					for i, m := range atmosModes {
+						if m.mode == s.atmos() || (m.mode == "off" && s.atmos() == music.AtmosOff) {
+							return i
+						}
+					}
+					return 0
+				}, func(i int) {
+					s.Atmos = atmosModes[i].mode
+					a.changed()
+				})
 			})
 		})
 	}}, settingsGroup{"", func(row settingsRow, block settingsBlock) {
 		row(T("Sound Check"), T("Plays every song at the same volume"), func() {
-			switchSetting("normalize", T("Sound Check"), s.Normalize, false, func(v bool) {
+			a.switchSetting("normalize", T("Sound Check"), func() bool { return s.Normalize }, nil, func(v bool) {
 				s.Normalize = v
 				a.pl.SetVolume(a.volume.Peek())
 				a.changed()
@@ -674,7 +829,7 @@ func (a *app) settingsPages(p palette) []settingsPage {
 		})
 		if setsDeviceRate {
 			row(T("Match Sample Rate"), T("Sets this Mac's audio output to each song's sample rate, where it can, so Hi-Res Lossless isn't converted. Other apps' sound may stop for a moment as it changes."), func() {
-				switchSetting("match-rate", T("Match Sample Rate"), s.MatchSampleRate, false, func(v bool) {
+				a.switchSetting("match-rate", T("Match Sample Rate"), func() bool { return s.MatchSampleRate }, nil, func(v bool) {
 					s.MatchSampleRate = v
 					matchDevice(s.MatchSampleRate)
 					a.changed()
@@ -686,14 +841,17 @@ func (a *app) settingsPages(p palette) []settingsPage {
 	playback.groups = append(playback.groups, settingsGroup{T("Lyrics"), func(row settingsRow, block settingsBlock) {
 		row(T("Translation and Pronunciation"), T("What shows under each line of the lyrics. A song without the one you chose shows neither."), func() {
 			labels := make([]string, len(lyricsExtras))
-			at := 0
 			for i, e := range lyricsExtras {
 				labels[i] = e.label
-				if e.id == s.lyricsExtra() {
-					at = i
-				}
 			}
-			choice("lyrics-extra", T("Translation and Pronunciation"), labels, at, func(i int) {
+			a.choice("lyrics-extra", T("Translation and Pronunciation"), labels, func() int {
+				for i, e := range lyricsExtras {
+					if e.id == s.lyricsExtra() {
+						return i
+					}
+				}
+				return 0
+			}, func(i int) {
 				s.LyricsExtra = lyricsExtras[i].id
 				a.changed()
 			})
@@ -702,23 +860,35 @@ func (a *app) settingsPages(p palette) []settingsPage {
 
 	advanced := settingsPage{id: "advanced", title: T("Advanced"), icon: iconFlask}
 	advanced.groups = append(advanced.groups, settingsGroup{T("Cache"), func(row settingsRow, block settingsBlock) {
-		row(T("Song Cache"), Tf("Songs you've played are kept on this computer to play again at once. %s", a.cacheUsage()), func() {
-			labels := make([]string, len(cacheLimits))
-			at := 2
-			for i, l := range cacheLimits {
-				labels[i] = l.label
-				if l.mb == s.CacheMB {
-					at = i
+		cacheDescFn := func() string {
+			a.settingsRev.Get()
+			return Tf("Songs you've played are kept on this computer to play again at once. %s", a.cacheUsage())
+		}
+		block(T("Song Cache")+" "+ui.Untrack(cacheDescFn), func() {
+			settingsRowDesc(p, T("Song Cache"), cacheDescFn, func() {
+				labels := make([]string, len(cacheLimits))
+				for i, l := range cacheLimits {
+					labels[i] = l.label
 				}
-			}
-			choice("cache", T("Song Cache"), labels, at, func(i int) {
-				s.CacheMB = cacheLimits[i].mb
-				a.changed()
-				a.applyCacheLimit()
+				a.choice("cache", T("Song Cache"), labels, func() int {
+					for i, l := range cacheLimits {
+						if l.mb == s.CacheMB {
+							return i
+						}
+					}
+					return 2
+				}, func(i int) {
+					s.CacheMB = cacheLimits[i].mb
+					a.changed()
+					a.applyCacheLimit()
+				})
 			})
 		})
 		row(T("Clear the Cache"), T("Delete all the songs kept here"), func() {
-			ui.Button(T("Clear")).Key("clear-cache").Disabled(a.cacheUsed <= 0).OnClick(func() {
+			ui.Button(T("Clear")).Key("clear-cache").Disabled(func() bool {
+				a.settingsRev.Get()
+				return a.cacheUsed <= 0
+			}).OnClick(func() {
 				a.clearCache()
 			})
 		})
@@ -729,26 +899,26 @@ func (a *app) settingsPages(p palette) []settingsPage {
 			func() string { return a.settings.TelemetryHeaders }, func(v string) { a.keepTelemetry(a.settings.TelemetryEndpoint, v) })
 	}}, settingsGroup{T("Experimental Features"), func(row settingsRow, block settingsBlock) {
 		row(T("Smoke on the Progress Bar"), T("The progress bar turns into a light trailing smoke, moving with the music. Uses a little more power."), func() {
-			switchSetting("smoke", T("Smoke on the Progress Bar"), s.Smoke, false, func(v bool) {
+			a.switchSetting("smoke", T("Smoke on the Progress Bar"), func() bool { return s.Smoke }, nil, func(v bool) {
 				s.Smoke = v
 				a.changed()
 			})
 		})
 		row(T("Fog Backdrop"), T("Now Playing's backdrop turns into fog in the cover's colors, rising with the bass. Still being polished; uses a little more power."), func() {
-			switchSetting("fog", T("Fog Backdrop"), s.Fog, false, func(v bool) {
+			a.switchSetting("fog", T("Fog Backdrop"), func() bool { return s.Fog }, nil, func(v bool) {
 				s.Fog = v
 				a.changed()
 			})
 		})
 		row(T("Grow From the Cover"), T("Now Playing opens out of the cover in the player bar and shrinks back into it, rather than sliding up from the bottom"), func() {
-			switchSetting("grow-from-cover", T("Grow From the Cover"), s.GrowFromCover, false, func(v bool) {
+			a.switchSetting("grow-from-cover", T("Grow From the Cover"), func() bool { return s.GrowFromCover }, nil, func(v bool) {
 				s.GrowFromCover = v
 				a.changed()
 			})
 		})
 	}})
 
-	add := settingsPage{id: "add-account", title: T("Add Account"), icon: iconPlus, hidden: true, groups: a.accountFormGroups(p, false)}
-	edit := settingsPage{id: "edit-account", title: T("Edit Account"), icon: iconUser, hidden: true, groups: a.accountFormGroups(p, true)}
+	add := settingsPage{id: "add-account", title: T("Add Account"), icon: iconPlus, hidden: true, groups: a.accountFormGroups(p, false), dynamic: true}
+	edit := settingsPage{id: "edit-account", title: T("Edit Account"), icon: iconUser, hidden: true, groups: a.accountFormGroups(p, true), dynamic: true}
 	return []settingsPage{general, account, playback, advanced, add, edit}
 }

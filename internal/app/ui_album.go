@@ -117,8 +117,29 @@ func (a *app) albumPage() {
 	if a.albums[id] == nil {
 		ui.Current().Post(func() { a.loadAlbum(id) })
 	}
-	ui.Dynamic(func() {
+	sz := ui.Current().Size()
+	type albumPageKey struct {
+		album   *music.AlbumPage
+		tracks  int
+		width   int
+		loading bool
+		err     string
+	}
+	ui.DynamicOn(func() albumPageKey {
 		a.detailRev.Get()
+		d := a.albums[id]
+		if d == nil {
+			return albumPageKey{loading: true}
+		}
+		tracks, width := 0, 0
+		if d.album != nil {
+			tracks = len(d.album.Tracks)
+			if len(d.album.Sections) > 0 {
+				width = int(sz.Get().Width)
+			}
+		}
+		return albumPageKey{album: d.album, tracks: tracks, width: width, loading: d.loading, err: d.err}
+	}, func(ak albumPageKey) {
 		d := a.albums[id]
 		if d == nil || d.album == nil {
 			if d != nil && !d.loading {
@@ -129,7 +150,7 @@ func (a *app) albumPage() {
 			return
 		}
 		page := d.album
-		shelves := a.shelfRows(page.Sections)
+		shelves := a.shelfRowsFor(page.Sections, float32(ak.width))
 		rows := albumRows(page.Tracks, page.Complete != "", len(shelves))
 		various := variousArtists(page)
 		a.detailList(len(rows)+1, page.Album.Colors, func(i int) {
@@ -203,7 +224,7 @@ func (a *app) albumHeader(page *music.AlbumPage) {
 		})
 	}
 	a.detailHeader(al.ImageURL, albumMoving(al), lines, al.Notes, page.Tracks, func(compact bool) {
-		a.libraryButton(music.ItemAlbum, al.ID, a.albumKept(al, page.Tracks), al.Favorite, compact)
+		a.libraryButton(music.ItemAlbum, al.ID, func() bool { return a.albumKept(al, page.Tracks) }, al.Favorite, compact)
 		a.moreButton(a.albumItems(*al))
 	})
 }

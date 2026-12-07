@@ -125,8 +125,20 @@ func (a *app) artistPage() {
 	if a.artists[id] == nil {
 		c.Post(func() { a.loadArtist(id) })
 	}
-	ui.Dynamic(func() {
+	type artistPageKey struct {
+		page    *music.ArtistPage
+		secsLen int
+		loading bool
+		err     string
+	}
+	ui.DynamicOn(func() artistPageKey {
 		a.detailRev.Get()
+		d := a.artists[id]
+		if d == nil {
+			return artistPageKey{loading: true}
+		}
+		return artistPageKey{page: d.page, secsLen: len(d.secs), loading: d.loading, err: d.err}
+	}, func(_ artistPageKey) {
 		d := a.artists[id]
 		if d == nil || d.page == nil {
 			if d != nil && !d.loading {
@@ -253,18 +265,19 @@ func (a *app) latestCard(secs []music.Section) {
 			// The plus that adds it to the library, as Music on the Mac has
 			// it here, then its star; neither until the library says which.
 			if it.Kind == music.ItemAlbum {
-				ui.Dynamic(func() {
+				ui.Show(func() bool {
 					a.accountRev.Get()
 					a.inLibRev.Get()
 					if a.library.signedOut() {
-						return
+						return false
 					}
-					if in, known := a.albumInLibrary(it.ID); known {
-						fav := it.Album != nil && it.Album.Favorite
-						ui.Box().Style(style.Margin(8, 0, 0, 0)).Children(func() {
-							a.libraryButton(music.ItemAlbum, it.ID, in, fav, true)
-						})
-					}
+					_, known := a.albumInLibrary(it.ID)
+					return known
+				}, func() {
+					fav := it.Album != nil && it.Album.Favorite
+					ui.Box().Style(style.Margin(8, 0, 0, 0)).Children(func() {
+						a.libraryButton(music.ItemAlbum, it.ID, func() bool { in, _ := a.albumInLibrary(it.ID); return in }, fav, true)
+					})
 				})
 			}
 		})

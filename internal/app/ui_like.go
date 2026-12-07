@@ -244,34 +244,41 @@ func (a *app) likeButtonAs(tr *music.Track, size float32, color s.Color, look bu
 		}
 	})
 	wrap.Children(func() {
-		ui.Dynamic(func() {
+		type likeBtnKey struct {
+			known bool
+			liked bool
+			add   bool
+		}
+		ui.DynamicOn(func() likeBtnKey {
 			a.likesRev.Get()
 			a.inLibRev.Get()
 			liked := a.isLiked(tr)
 			add, known := a.addsFirst(tr, liked)
-			if !known {
+			return likeBtnKey{known: known, liked: liked, add: add}
+		}, func(st likeBtnKey) {
+			if !st.known {
 				// A place of the button's size, and nothing in it to press.
 				ui.Box().Style(s.Width(size+2*look.pad), s.Height(size+2*look.pad))
 				return
 			}
 			icon, col, label := iconStar, color, T("Favorite")
 			switch {
-			case liked:
+			case st.liked:
 				icon, col, label = iconStarFill, appPalette.accent, T("Undo Favorite")
-			case add:
+			case st.add:
 				icon, label = iconPlus, T("Add to Library")
 			}
 			b := look.icon(icon, size, col, label).Style(ui.LivePose(ui.AnimatedPose{Scale: pop}))
 			b.OnClick(func() {
 				switch {
-				case add:
+				case st.add:
 					// The star it turns into comes up from a little smaller.
 					pop.Jump(0.6)
 					pop.Set(1)
 					a.setInLibrary(trackKind(tr), tr.ID, true)
 					return
 				case lib.signedOut():
-				case liked:
+				case st.liked:
 					pop.Jump(0.8)
 					pop.Set(1)
 				default:
