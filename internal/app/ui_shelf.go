@@ -64,12 +64,8 @@ const (
 	tracksMin = 260
 )
 
-// shelfLayout lays sections out in rows. With wrap, bricks wrap in rows as
-// Search shows its categories, rather than scroll sideways.
-func (a *app) shelfLayout(secs []music.Section, wrap bool) []browseRow {
-	return a.shelfLayoutFor(secs, wrap, ui.Current().Size().Get().Width)
-}
-
+// shelfLayoutFor lays sections out in rows for window width w. With wrap,
+// bricks wrap in rows as Search shows its categories, rather than scroll sideways.
 func (a *app) shelfLayoutFor(secs []music.Section, wrap bool, w float32) []browseRow {
 	m := shelfMetricsFor(w)
 	squares, _ := m.fit(squareMin)

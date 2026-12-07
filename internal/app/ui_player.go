@@ -575,7 +575,9 @@ func (a *app) playerBar() {
 					mini := ui.Box().Key("mini-cover").Style(
 						style.Width(48), style.Height(48), style.NoShrink(true),
 						ui.LiveOpacity(func() float32 {
-							if a.npT > 0 && !a.npStill && a.nowPlaying.Get() {
+							a.settingsRev.Get()
+							t := a.npTVal()
+							if !c.Preferences().ReduceMotion && a.settings.GrowFromCover && (t > 0.001 || a.nowPlaying.Get()) {
 								return 0
 							}
 							return 1

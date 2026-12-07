@@ -435,51 +435,66 @@ func (a *app) wall(y, w, h, top, foot, frost float32) {
 				}
 			})
 
-			visibleRange := func() [4]int {
+			visibleRows := func() []int {
+				at := addPoint(ws.shown.Get(), ws.pan.Get())
+				r0 := max(0, int(math.Floor(float64(-at.Y/wallPitch))))
+				r1 := min(l.rows-1, int(math.Floor(float64((h-at.Y)/wallPitch))))
+				var rows []int
+				for r := r0; r <= r1; r++ {
+					// Under the frost's opaque top, a row is not built.
+					if at.Y+float32(r)*wallPitch+wallTile < frost*0.1 {
+						continue
+					}
+					rows = append(rows, r)
+				}
+				return rows
+			}
+			visibleCols := func(r int) []int {
 				at := addPoint(ws.shown.Get(), ws.pan.Get())
 				c0 := max(0, int(math.Floor(float64((-at.X-wallSway)/wallPitch))))
 				c1 := min(l.cols-1, int(math.Floor(float64((w-at.X+wallSway)/wallPitch))))
-				r0 := max(0, int(math.Floor(float64(-at.Y/wallPitch))))
-				r1 := min(l.rows-1, int(math.Floor(float64((h-at.Y)/wallPitch))))
-				return [4]int{c0, c1, r0, r1}
+				var cols []int
+				for col := c0; col <= c1; col++ {
+					if r*l.cols+col >= len(queue) {
+						break
+					}
+					cols = append(cols, col)
+				}
+				return cols
 			}
 
 			plane.Children(func() {
-				ui.DynamicOn(visibleRange, func(vr [4]int) {
-					clear(rowEls)
-					c0, c1, r0, r1 := vr[0], vr[1], vr[2], vr[3]
-					at := addPoint(ws.shown.Peek(), ws.pan.Peek())
-					for r := r0; r <= r1; r++ {
-						// Under the frost's opaque top, a row is not built.
-						if at.Y+float32(r)*wallPitch+wallTile < frost*0.1 {
-							continue
+				// Key rows and tiles individually via ui.For so panning across
+				// a boundary preserves swayX and tile lift springs on every
+				// row and cover that remains in view.
+				ui.For(visibleRows, func(r int) wallRow { return wallRow(r) }, func(r int) {
+					rr := r
+					swayX := ui.AnimateTo(func() float32 {
+						a.playRev.Get()
+						swayTick.Get()
+						if pl.Playing() && !c.Preferences().ReduceMotion {
+							to, _ := rowSwayTarget(rr, c.Now())
+							return to
 						}
-						rr := r
-						swayX := ui.AnimateTo(func() float32 {
-							a.playRev.Get()
-							swayTick.Get()
-							if pl.Playing() && !c.Preferences().ReduceMotion {
-								to, _ := rowSwayTarget(rr, c.Now())
-								return to
-							}
-							return 0
-						}, ui.Animation{Duration: wallSwayHalf, Ease: ui.EaseInOut})
-						row := ui.Box().Key(wallRow(r)).Style(
-							s.Position(s.Absolute), s.Top(float32(r)*wallPitch), s.Left(0),
-							s.Width(float32(l.cols)*wallPitch), s.Height(wallTile),
-							ui.LivePose(func() s.Transform { return s.Transform{X: swayX.Get()} }),
-						)
-						rowEls[r] = row
-						row.Children(func() {
-							for col := c0; col <= c1; col++ {
-								i := r*l.cols + col
-								if i >= len(queue) {
-									break
-								}
-								a.wallTile(&queue[i], i, float32(col)*wallPitch, playingIdx, hoverIdx, pressed)
-							}
+						return 0
+					}, ui.Animation{Duration: wallSwayHalf, Ease: ui.EaseInOut})
+					row := ui.Box().Key(wallRow(rr)).Style(
+						s.Position(s.Absolute), s.Top(float32(rr)*wallPitch), s.Left(0),
+						s.Width(float32(l.cols)*wallPitch), s.Height(wallTile),
+						ui.LivePose(func() s.Transform { return s.Transform{X: swayX.Get()} }),
+					)
+					rowEls[rr] = row
+					ui.OnCleanup(func() {
+						if rowEls[rr] == row {
+							delete(rowEls, rr)
+						}
+					})
+					row.Children(func() {
+						ui.For(func() []int { return visibleCols(rr) }, func(col int) int { return rr*l.cols + col }, func(col int) {
+							i := rr*l.cols + col
+							a.wallTile(&queue[i], i, float32(col)*wallPitch, playingIdx, hoverIdx, pressed)
 						})
-					}
+					})
 				})
 			})
 		})

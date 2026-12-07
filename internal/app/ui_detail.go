@@ -302,11 +302,11 @@ const notesFade = 56
 // from the library is for its menu. compact, the button to add is its icon
 // alone, its words its label and tooltip. was and favorite are what the
 // source said of it.
-func (a *app) libraryButton(kind, id string, was, favorite, compact bool) {
+func (a *app) libraryButton(kind, id string, wasFn func() bool, favorite, compact bool) {
 	p := appPalette
 	inFn := func() bool {
 		a.inLibRev.Get()
-		return a.library.inLibrary(kind, id, was)
+		return a.library.inLibrary(kind, id, wasFn())
 	}
 	onFn := func() bool {
 		a.likesRev.Get()
@@ -401,7 +401,7 @@ func (a *app) libraryButton(kind, id string, was, favorite, compact bool) {
 		})
 	})
 	b.OnClick(func() {
-		in := a.library.inLibrary(kind, id, was)
+		in := a.library.inLibrary(kind, id, wasFn())
 		if !in {
 			a.setInLibrary(kind, id, true)
 			return
@@ -566,13 +566,13 @@ func updated(modified string, now time.Time) string {
 	return Tf("Updated %s", t.Format(T("January 2, 2006")))
 }
 
-// shelfRows are the rows of a page's sections after its songs, laid out as
-// shelves, which rows from from on of a page's list show (sectionsRow).
-func (a *app) shelfRows(secs []music.Section) []browseRow {
+// shelfRowsFor are the rows of a page's sections after its songs, laid out as
+// shelves for window width w, which rows from from on of a page's list show (sectionsRow).
+func (a *app) shelfRowsFor(secs []music.Section, w float32) []browseRow {
 	if len(secs) == 0 {
 		return nil
 	}
-	return a.shelfLayout(secs, false)
+	return a.shelfLayoutFor(secs, false, w)
 }
 
 // sectionsRow shows row r of the sections of a page after its songs, the

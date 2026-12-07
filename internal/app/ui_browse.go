@@ -491,7 +491,6 @@ type browseListKey struct {
 type browseListItem struct {
 	key        browseListKey
 	page       *music.Browse
-	secs       []music.Section
 	row        browseRow
 	pendingIdx int
 	end        bool
@@ -505,13 +504,14 @@ func (a *app) browseRows(pageFn func() *music.Browse, pageID string, header func
 	c := ui.Current()
 	sz := c.Size()
 	var curPage *music.Browse
+	var curSecs []music.Section
 	var curLoaded int
 	var curRows int
 
 	itemsFn := func() []browseListItem {
 		page := pageFn()
 		if page == nil {
-			curPage, curLoaded, curRows = nil, 0, 0
+			curPage, curSecs, curLoaded, curRows = nil, nil, 0, 0
 			return nil
 		}
 		w := sz.Get().Width
@@ -530,7 +530,7 @@ func (a *app) browseRows(pageFn func() *music.Browse, pageID string, header func
 		if foot {
 			rows++
 		}
-		curPage, curLoaded, curRows = page, len(layout)+1, rows
+		curPage, curSecs, curLoaded, curRows = page, secs, len(layout)+1, rows
 
 		items := make([]browseListItem, rows)
 		items[0] = browseListItem{
@@ -557,7 +557,6 @@ func (a *app) browseRows(pageFn func() *music.Browse, pageID string, header func
 				items[i] = browseListItem{
 					key:  browseListKey{kind: 1, index: i, width: wi, end: end},
 					page: page,
-					secs: secs,
 					row:  layout[i-1],
 					end:  end,
 				}
@@ -605,7 +604,7 @@ func (a *app) browseRows(pageFn func() *music.Browse, pageID string, header func
 			case 2:
 				a.pendingRow(it.page, it.pendingIdx)
 			default:
-				a.shelfRow(it.secs, it.row)
+				a.shelfRow(curSecs, it.row)
 			}
 			if it.end {
 				a.endMark()
