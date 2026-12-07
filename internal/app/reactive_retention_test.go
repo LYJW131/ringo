@@ -179,10 +179,12 @@ func TestSettingsRetainsSegmentedAnimationAndScroll(t *testing.T) {
 		t.Fatalf("Appearance segmented capsule snapped instead of animating: 16->80=%d, 80->end=%d", mid, tail)
 	}
 
-	// Scroll down on Advanced and toggle a switch: scroll position must be retained.
+	// Scroll all the way to the bottom on Advanced (so "Grow From the Cover"
+	// is visible regardless of platform font metrics) and toggle a switch:
+	// scroll position must be retained.
 	a.settingsPage.Set("advanced")
 	tt.Frame()
-	tt.Scroll(ui.Point{X: 500, Y: 200}, 0, 400)
+	tt.Scroll(ui.Point{X: 500, Y: 200}, 0, 2000)
 	tt.Frame()
 	if !a.settingsUnderTop.Peek() {
 		t.Fatal("expected Advanced settings to scroll past top before toggling")
@@ -198,11 +200,23 @@ func TestSettingsRetainsSegmentedAnimationAndScroll(t *testing.T) {
 
 // TestBrowseListItemIsComparable ensures browseListItem remains comparable at
 // compile time so ui.List retains mounted shelf rows across pagination and
-// unrelated refreshes.
+// unrelated refreshes, while coverSig invalidates rows when onCoversReady
+// backfills a playlist cover URL in place.
 func TestBrowseListItemIsComparable(t *testing.T) {
 	var a, b browseListItem
 	if a != b {
 		t.Fatal("zero browseListItem values should be equal")
+	}
+	secs := []music.Section{{
+		Style: music.ShelfSquare,
+		Items: []music.Item{{Kind: music.ItemPlaylist, ID: "p1", Title: "Late Cover"}},
+	}}
+	row := browseRow{kind: rowShelf, section: 0}
+	before := browseRowCoverSig(secs, row)
+	secs[0].Items[0].ImageURL = "file:///tmp/late-cover.jpg"
+	after := browseRowCoverSig(secs, row)
+	if before == after {
+		t.Fatal("expected browseRowCoverSig to change when a playlist cover URL is filled in place")
 	}
 }
 

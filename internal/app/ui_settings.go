@@ -315,6 +315,12 @@ func (a *app) settingsViewContent() {
 						a.accountRev.Get()
 						a.addingRev.Get()
 						a.signInRev.Get()
+						// Native wrapper download progress in Add/Edit Account
+						// bumps settingsRev; subscribing here keeps progress
+						// updates live without rebuilding the outer ScrollView.
+						if pgID == "add-account" || pgID == "edit-account" {
+							a.settingsRev.Get()
+						}
 						for _, fresh := range a.settingsPages(p) {
 							if fresh.id == pgID {
 								a.settingsPageView(p, fresh, q)
