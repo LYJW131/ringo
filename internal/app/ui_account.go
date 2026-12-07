@@ -84,6 +84,9 @@ func (a *app) loadAccount() {
 				a.warmPages()
 			}
 			a.bumpAccount()
+			if len(lib.wantKept) > 0 || len(lib.wantLikes) > 0 {
+				a.scheduleAsk()
+			}
 			if lib.accountAgain {
 				lib.accountAgain = false
 				a.loadAccount()
@@ -451,11 +454,33 @@ const menuAccounts = 6
 // with a dropdown of the settings and signing out; or a way to sign in.
 func (a *app) accountRow() {
 	p := appPalette
-	ui.Dynamic(func() {
+	type accountRowKey struct {
+		unknown  bool
+		signedIn bool
+		id       string
+		name     string
+		imageURL string
+		region   string
+	}
+	ui.DynamicOn(func() accountRowKey {
 		a.accountRev.Get()
 		lib := a.library
+		if lib.account == nil {
+			return accountRowKey{unknown: lib.accountUnknown()}
+		}
+		acc := lib.account
+		ch := a.accountChoice(acc)
+		return accountRowKey{
+			signedIn: true,
+			id:       acc.ID,
+			name:     acc.Name,
+			imageURL: acc.ImageURL,
+			region:   ch.Region,
+		}
+	}, func(k accountRowKey) {
+		lib := a.library
 		// As tall as what takes its place, and no way to sign in to whoever may be.
-		if lib.account == nil && lib.accountUnknown() {
+		if k.unknown {
 			s := a.pageShimmer()
 			ui.Row().Key("account-unknown").Style(style.Height(40), style.Padding(0, 8, 0, 8), style.Gap(10), style.Align(style.Center)).Children(func() {
 				s.bone(13).Style(style.Width(26), style.Height(26))
@@ -474,7 +499,7 @@ func (a *app) accountRow() {
 			}),
 			style.Hover(style.Background(p.hover)),
 		).FocusRing(false)
-		if lib.account == nil {
+		if !k.signedIn || lib.account == nil {
 			if a.accountOpen.Peek() {
 				ui.Current().Post(func() { a.accountOpen.Set(false) })
 			}
@@ -526,9 +551,6 @@ func (a *app) accountMenu(row ui.Element) {
 			style.Margin(0, 0, 6, 0), style.Padding(5), style.Gap(1), style.Radius(12),
 			style.Background(pop.fill), style.BorderWidth(0.5), style.BorderColor(pop.edge),
 			style.Shadow(style.BoxShadow{X: 0, Y: 8, Blur: 24, Spread: -4, Color: style.RGBA(0, 0, 0, 0.2)}),
-		}
-		if w := row.Bounds().W; w > 0 {
-			attrs = append(attrs, style.Width(w))
 		}
 		panel.Key("account-menu").Style(attrs...).Role(ui.RoleMenu).FocusGroup(ui.Vertical).Label(T("Account"))
 		popIn(panel, 0)
@@ -670,6 +692,13 @@ func (a *app) menuItem(icon *ui.SVG, label, shortcut string) ui.Element {
 // avatar shows a listener's picture, round, over empty while it loads.
 func (a *app) avatar(url string, size float32, empty style.Color) {
 	key := sized(url, int(size*3))
+	if key == "" {
+		ui.Box().Style(
+			style.Width(size), style.Height(size), style.Radius(size/2), style.NoShrink(true),
+			style.Background(empty),
+		)
+		return
+	}
 	sig := a.art.signal(key)
 	getBmp := func() *ui.Bitmap {
 		if sig != nil {

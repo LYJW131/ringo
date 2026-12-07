@@ -82,6 +82,7 @@ func (a *app) searchField() {
 		}
 		cb := ui.ComboboxBase(a.query)
 		a.searchBox = cb.Input
+		a.trackTextInput(cb.Input.Element)
 		cb.Input.Placeholder(T("Search")).OnSubmit(func() {
 			if q := strings.TrimSpace(a.query.Peek()); q != "" {
 				cb.Close()
@@ -95,9 +96,12 @@ func (a *app) searchField() {
 				}
 				return 10
 			}),
-		).Label(T("Search")).OnFocus(func(in bool) {
+		).Label(T("Search"))
+		// Watch Focused reactively rather than calling OnFocus, which would
+		// overwrite ComboboxBase's own blur handler that closes the popup.
+		ui.Watch(cb.Input.Focused, func(in, prev bool) {
 			focused.Set(in)
-			if in {
+			if in && !prev {
 				r := a.route.Peek()
 				if r.page != pageSearch || a.nowPlaying.Peek() {
 					q := strings.TrimSpace(a.query.Peek())
@@ -107,7 +111,7 @@ func (a *app) searchField() {
 					}
 					a.open(next)
 				}
-			} else {
+			} else if !in && prev {
 				a.dismissSuggestions()
 			}
 		})
@@ -175,6 +179,7 @@ func (a *app) searchField() {
 			pop := popoverColors()
 			panel.Style(
 				style.Padding(5), style.Gap(1), style.MaxWidth(sidebarWidth+60),
+				style.MaxHeight(400), style.Overflow(style.Scroll),
 				style.Radius(12), style.Background(pop.fill),
 				style.BorderWidth(0.5), style.BorderColor(pop.edge),
 				style.Shadow(style.BoxShadow{Y: 8, Blur: 24, Spread: -4, Color: style.RGBA(0, 0, 0, 0.2)}),
@@ -185,11 +190,11 @@ func (a *app) searchField() {
 				return T("Suggestions")
 			})
 			header := func(label string) {
-				ui.Text(label).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(p.faint), style.SingleLine(true), style.Padding(4, 8, 2, 8))
+				ui.Text(label).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(p.faint), style.SingleLine(true), style.NoShrink(true), style.Padding(4, 8, 2, 8))
 			}
 			option := func(value, label string, weight style.Weight, onChoose func()) {
 				row := cb.Item(value).Style(
-					style.Height(26), style.Padding(0, 8), style.Radius(6), style.Align(style.Center),
+					style.Height(26), style.NoShrink(true), style.Padding(0, 8), style.Radius(6), style.Align(style.Center),
 					style.Checked(style.Background(p.press)),
 				).Label(label).OnClick(onChoose)
 				row.Children(func() {
@@ -209,7 +214,7 @@ func (a *app) searchField() {
 						h := h
 						option(h, h, style.Regular, func() { a.search(h) })
 					}
-					ui.Box().Style(style.Height(0.5), style.Margin(4, 8), style.Background(pop.edge))
+					ui.Box().Style(style.Height(0.5), style.NoShrink(true), style.Margin(4, 8), style.Background(pop.edge))
 					option("", T("Clear Searches"), style.Regular, func() { a.clearSearchHistory() })
 					return
 				}
@@ -217,7 +222,7 @@ func (a *app) searchField() {
 				option(q, Tf("Search for “%s”", q), style.Medium, func() { a.search(q) })
 				s := &a.suggestions
 				if s.query == q && len(s.items) > 0 {
-					ui.Box().Style(style.Height(0.5), style.Margin(4, 8), style.Background(pop.edge))
+					ui.Box().Style(style.Height(0.5), style.NoShrink(true), style.Margin(4, 8), style.Background(pop.edge))
 					for _, item := range s.items {
 						item := item
 						option(item, item, style.Regular, func() { a.search(item) })

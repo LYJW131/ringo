@@ -125,8 +125,20 @@ func (a *app) artistPage() {
 	if a.artists[id] == nil {
 		c.Post(func() { a.loadArtist(id) })
 	}
-	ui.Dynamic(func() {
+	type artistPageKey struct {
+		page    *music.ArtistPage
+		secsLen int
+		loading bool
+		err     string
+	}
+	ui.DynamicOn(func() artistPageKey {
 		a.detailRev.Get()
+		d := a.artists[id]
+		if d == nil {
+			return artistPageKey{loading: true}
+		}
+		return artistPageKey{page: d.page, secsLen: len(d.secs), loading: d.loading, err: d.err}
+	}, func(_ artistPageKey) {
 		d := a.artists[id]
 		if d == nil || d.page == nil {
 			if d != nil && !d.loading {
@@ -153,21 +165,45 @@ func (a *app) artistPage() {
 			tint = music.Colors{}
 		}
 		sz := ui.Current().Size()
-		ui.DynamicOn(func() float32 { return sz.Get().Width }, func(w float32) {
+		type arRowKey struct {
+			kind int // 0=header, 1=pair, 2=shelf
+			idx  int
+		}
+		type arRowItem struct {
+			key arRowKey
+			row artistRow
+			sig uint64
+			w   int
+		}
+		var curWidth float32
+		itemsFn := func() []arRowItem {
+			w := sz.Get().Width
+			curWidth = w
 			rows := a.artistRowsFor(secs, w)
-			a.detailList(len(rows)+1, tint, func(i int) {
-				if i == 0 {
-					a.artistHeader(d)
-					return
+			items := make([]arRowItem, len(rows)+1)
+			items[0] = arRowItem{key: arRowKey{kind: 0}}
+			for i, r := range rows {
+				if r.pair {
+					items[i+1] = arRowItem{key: arRowKey{kind: 1}, row: r, w: int(w)}
+				} else {
+					items[i+1] = arRowItem{
+						key: arRowKey{kind: 2, idx: i},
+						row: r,
+						sig: browseRowSig(secs, r.browseRow, w),
+					}
 				}
-				r := rows[i-1]
-				switch {
-				case r.pair:
-					a.latestAndTop(secs)
-				default:
-					a.shelfRow(secs, r.browseRow)
-				}
-			})
+			}
+			return items
+		}
+		detailListDynamic(a, itemsFn, func(it arRowItem) arRowKey { return it.key }, tint, func(it arRowItem, _, _ bool) {
+			switch it.key.kind {
+			case 0:
+				a.artistHeader(d)
+			case 1:
+				a.latestAndTop(secs, curWidth)
+			default:
+				a.shelfRow(secs, it.row.browseRow, curWidth)
+			}
 		})
 	})
 }
@@ -206,8 +242,8 @@ func (a *app) artistRowsFor(secs []music.Section, w float32) []artistRow {
 
 // latestAndTop is an artist's latest release beside their top songs, the
 // release as small as leaves the songs two columns, as Apple Music has them.
-func (a *app) latestAndTop(secs []music.Section) {
-	m := a.shelfMetrics()
+func (a *app) latestAndTop(secs []music.Section, w float32) {
+	m := shelfMetricsFor(w)
 	left := max(270, m.inner*0.3)
 	const gap = 40
 	ui.Row().Style(style.Align(style.Start), style.Gap(gap)).Children(func() {
@@ -253,18 +289,19 @@ func (a *app) latestCard(secs []music.Section) {
 			// The plus that adds it to the library, as Music on the Mac has
 			// it here, then its star; neither until the library says which.
 			if it.Kind == music.ItemAlbum {
-				ui.Dynamic(func() {
+				ui.Show(func() bool {
 					a.accountRev.Get()
 					a.inLibRev.Get()
 					if a.library.signedOut() {
-						return
+						return false
 					}
-					if in, known := a.albumInLibrary(it.ID); known {
-						fav := it.Album != nil && it.Album.Favorite
-						ui.Box().Style(style.Margin(8, 0, 0, 0)).Children(func() {
-							a.libraryButton(music.ItemAlbum, it.ID, in, fav, true)
-						})
-					}
+					_, known := a.albumInLibrary(it.ID)
+					return known
+				}, func() {
+					fav := it.Album != nil && it.Album.Favorite
+					ui.Box().Style(style.Margin(8, 0, 0, 0)).Children(func() {
+						a.libraryButton(music.ItemAlbum, it.ID, func() bool { in, _ := a.albumInLibrary(it.ID); return in }, fav, true)
+					})
 				})
 			}
 		})
@@ -339,22 +376,24 @@ func (a *app) artistHeader(d *artistData) {
 	head.Children(func() {
 		// The video's first frame until it plays: cut as it is.
 		wideKey := sized(music.Wide(ar.WideURL, wideArt, wideArt*9/16), wideArt)
-		sig := a.art.signal(wideKey)
-		getBmp := func() *ui.Bitmap {
-			if sig != nil {
-				sig.Get()
+		if wideKey != "" {
+			sig := a.art.signal(wideKey)
+			getBmp := func() *ui.Bitmap {
+				if sig != nil {
+					sig.Get()
+				}
+				return bitmap(a.art.get(wideKey, false))
 			}
-			return bitmap(a.art.get(wideKey, false))
-		}
-		in := artIn(getBmp)
-		ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).Children(func() {
-			ui.Show(func() bool { return getBmp() != nil }, func() {
-				ui.Image(func() ui.ImageSource { return getBmp() }).Fit(ui.Cover).ObjectPosition(0.5, 0.4).Style(
-					style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
-					ui.LiveOpacity(in),
-				)
+			in := artIn(getBmp)
+			ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).Children(func() {
+				ui.Show(func() bool { return getBmp() != nil }, func() {
+					ui.Image(func() ui.ImageSource { return getBmp() }).Fit(ui.Cover).ObjectPosition(0.5, 0.4).Style(
+						style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
+						ui.LiveOpacity(in),
+					)
+				})
 			})
-		})
+		}
 		a.motionOver(head, movingVideo(ar.VideoURL), w0, h0, artistMotion(), 0, 0.5, 0.4)
 		// Darker toward its foot, where their name is, and then the page.
 		ui.Box().Style(
@@ -397,7 +436,7 @@ func (a *app) artistButtons(d *artistData, over bool) {
 		ui.Icon(iconInfo).Style(style.Width(20), style.Height(20), style.TextColor(ink))
 	})
 	if strings.TrimSpace(ar.Bio) == "" {
-		about.Disabled(true).Style(ui.LiveOpacity(0.4))
+		about.Disabled(true).Style(style.Disabled(style.Opacity(0.4)))
 	} else {
 		about.OnClick(func() { a.bioOpen.Set(true) })
 	}
@@ -417,22 +456,40 @@ func (a *app) artistButtons(d *artistData, over bool) {
 			a.pl.PlayQueue(songs, firstPlayable(songs), artistOrigin(ar.ID))
 		})
 	}
-	ui.Dynamic(func() {
+	favOn := func() bool {
 		a.likesRev.Get()
-		on := a.library.isFavorite(music.ItemArtist, ar.ID, ar.Favorite)
-		icon, color, label := iconStar, ink, T("Favorite")
-		if on {
-			icon, color, label = iconStarFill, p.accent, T("Undo Favorite")
+		return a.library.isFavorite(music.ItemArtist, ar.ID, ar.Favorite)
+	}
+	favLabel := func() string {
+		if favOn() {
+			return T("Undo Favorite")
 		}
-		b := a.artistRound(label, fill, fillHover).Key("favorite")
-		b.Tooltip(label).Children(func() {
-			ui.Icon(icon).Style(style.Width(20), style.Height(20), style.TextColor(color))
-		})
-		b.OnClick(func() {
-			a.setFavorite(music.ItemArtist, ar.ID, !on)
-		})
+		return T("Favorite")
+	}
+	favBtn := ui.ButtonBase().Key("favorite").Style(
+		style.Width(artistButtonSize), style.Height(artistButtonSize), style.NoShrink(true),
+		style.Radius(999), style.Align(style.Center), style.Justify(style.Center),
+		style.Background(fill), style.Hover(style.Background(hoverColor(fillHover))),
+	).Label(favLabel).Tooltip(favLabel).FocusRing(false)
+	favBtn.Children(func() {
+		ui.Icon(func() *ui.SVG {
+			if favOn() {
+				return iconStarFill
+			}
+			return iconStar
+		}).Style(style.Width(20), style.Height(20), style.TextColor(func() style.Color {
+			if favOn() {
+				return p.accent
+			}
+			return ink
+		}))
+	})
+	favBtn.OnClick(func() {
+		a.setFavorite(music.ItemArtist, ar.ID, !ui.Untrack(favOn))
 	})
 }
+
+func hoverColor(c style.Color) style.Color { return c }
 
 // artistRound is a round button beside the one that plays an artist's top
 // songs.
@@ -445,11 +502,24 @@ func (a *app) artistRound(label string, fill, hover style.Color) ui.Element {
 }
 
 // artistLists is the page of an artist without sections: who they are over
-// their songs or their albums.
+// their songs or their albums. Keeping artistListsHeader in row 0 preserves
+// the segmented control's sliding pill across Songs/Albums tab switches.
 func (a *app) artistLists(d *artistData) {
 	tabSig := d.tabSig()
-	ui.Dynamic(func() {
-		header := func() { a.artistListsHeader(d) }
+	sz := ui.Current().Size()
+	type alKey struct {
+		kind int // 0=header, 1=track, 2=albumRow, 3=empty
+		idx  int
+	}
+	type alItem struct {
+		key   alKey
+		from  int
+		to    int
+		cardW float32
+		first bool
+		last  bool
+	}
+	itemsFn := func() []alItem {
 		tab := tabSig.Get()
 		switch {
 		case len(d.page.Tracks) == 0:
@@ -458,16 +528,86 @@ func (a *app) artistLists(d *artistData) {
 			tab = artistSongs
 		}
 		if tab == artistAlbums {
-			a.scrollPage(func() {
-				header()
-				a.albumGrid(d.page.Albums)
-				if len(d.page.Albums) == 0 {
-					a.empty(glyphAlbums, T("No albums"), 280)
+			if len(d.page.Albums) == 0 {
+				return []alItem{
+					{key: alKey{kind: 0}, first: true},
+					{key: alKey{kind: 3}, last: true},
 				}
-			})
-			return
+			}
+			w := sz.Get().Width
+			cols := columnsFor(w, 156)
+			inner := max(w-sidebarWidth-2*(pagePad-12), 1)
+			cardW := max((inner-float32(cols-1)*20)/float32(cols), 1)
+			nRows := (len(d.page.Albums) + cols - 1) / cols
+			items := make([]alItem, 1+nRows)
+			items[0] = alItem{key: alKey{kind: 0}, first: true}
+			for r := range nRows {
+				from := r * cols
+				items[1+r] = alItem{
+					key:   alKey{kind: 2, idx: r},
+					from:  from,
+					to:    min(from+cols, len(d.page.Albums)),
+					cardW: cardW,
+					last:  r == nRows-1,
+				}
+			}
+			return items
 		}
-		a.trackRows(d.page.Tracks, true, header)
+		items := make([]alItem, 1+len(d.page.Tracks))
+		items[0] = alItem{key: alKey{kind: 0}, first: true, last: len(d.page.Tracks) == 0}
+		for i := range d.page.Tracks {
+			items[1+i] = alItem{key: alKey{kind: 1, idx: i}, last: i == len(d.page.Tracks)-1}
+		}
+		return items
+	}
+	var curCount int
+	wrapped := func() []alItem {
+		items := itemsFn()
+		curCount = len(items)
+		return items
+	}
+	list := ui.List(wrapped, func(it alItem) alKey { return it.key }, func(it alItem, _ ui.ListRow) {
+		ui.Column().Children(func() {
+			if it.first {
+				a.startMark()
+			}
+			switch it.key.kind {
+			case 0:
+				a.artistListsHeader(d)
+			case 1:
+				a.trackRow(d.page.Tracks, it.key.idx, true, "")
+			case 2:
+				gapBottom := float32(28)
+				if it.last {
+					gapBottom = 0
+				}
+				ui.Row().Style(style.Gap(20), style.Align(style.Start), style.Margin(0, 0, gapBottom, 0)).Children(func() {
+					for j := it.from; j < it.to; j++ {
+						a.albumCardSized(&d.page.Albums[j], it.cardW).Key(d.page.Albums[j].ID)
+					}
+				})
+			case 3:
+				a.empty(glyphAlbums, T("No albums"), 280)
+			}
+			if it.last {
+				a.endMark()
+			}
+		})
+	}).Style(
+		style.Grow(1),
+		style.Dynamic(func() style.Attr {
+			a.playRev.Get()
+			top, bottom := a.insets()
+			return style.Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12)
+		}),
+	)
+	top, bottom := a.insets()
+	list.Key(a.route.Peek()).TrackScroll(a.trackScroll).ScrollbarInsets(style.Pad(top, 0, bottom, 0))
+	a.trackListView = list
+	a.watchPageEdges(a.trackScroll)
+	a.pageBars(list.Element, a.trackScroll, func() int {
+		tabSig.Get()
+		return curCount
 	})
 }
 
@@ -584,13 +724,17 @@ func (a *app) artistBioDialog() {
 		}
 	})
 	ui.DialogBase(a.bioOpen, func(backdrop, panel ui.Element) {
-		ar := currentArtist()
+		ar := ui.Untrack(currentArtist)
 		if ar == nil {
 			return
 		}
-		p := paletteFor(c.Theme())
-		ground := hexColor(ar.Colors.BG, p.bg)
-		ink, muted := hexColor(ar.Colors.Text1, p.text), hexColor(ar.Colors.Text2, p.muted)
+		ground := hexColor(ar.Colors.BG, appPalette.bg)
+		ink := hexColor(ar.Colors.Text1, appPalette.text)
+		muted := hexColor(ar.Colors.Text2, appPalette.muted)
+		bodyInk := style.LightDark(lightPalette.text.Alpha(0.9), darkPalette.text.Alpha(0.9))
+		if ar.Colors.Text1 != "" {
+			bodyInk = hexColor(ar.Colors.Text1, appPalette.text).Alpha(0.9)
+		}
 		pwFn := func() float32 { return min(bioWidth, sz.Get().Width-80) }
 		phFn := func() float32 { return min(bioHeight, sz.Get().Height-80) }
 		backdrop.Style(style.Background(style.RGBA(0, 0, 0, 0.35)))
@@ -607,10 +751,13 @@ func (a *app) artistBioDialog() {
 				ui.Box().Style(
 					style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0),
 					style.Height(func() float32 { return pwFn() * 0.45 }),
-					ui.GradientFill(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-						{Color: ground.Alpha(0), At: 0},
-						{Color: ground, At: 1},
-					}}),
+					style.Dynamic(func() style.Attr {
+						g := hexColor(ar.Colors.BG, paletteFor(c.Theme()).bg)
+						return ui.GradientFill(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+							{Color: g.Alpha(0), At: 0},
+							{Color: g, At: 1},
+						}})
+					}),
 				)
 				ui.Text(ar.Name).Style(style.Position(style.Absolute), style.Left(26), style.Right(26), style.Bottom(8), style.FontSize(28), style.FontWeight(800), style.LetterSpacing(-0.5), style.TextColor(ink), style.MaxLines(2))
 			})
@@ -636,7 +783,7 @@ func (a *app) artistBioDialog() {
 				i := 0
 				for para := range strings.SplitSeq(strings.TrimSpace(ar.Bio), "\n") {
 					if para = strings.TrimSpace(para); para != "" {
-						ui.Text(para).Key(100+i).Style(style.FontSize(13.5), style.LineHeight(1.55), style.TextColor(ink.Alpha(0.9)))
+						ui.Text(para).Key(100+i).Style(style.FontSize(13.5), style.LineHeight(1.55), style.TextColor(bodyInk))
 						i++
 					}
 				}

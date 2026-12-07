@@ -39,8 +39,9 @@ var pressSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Mil
 // buttonLook is how a place draws its icon buttons: the button of an icon,
 // and how far it reaches past the icon at each side.
 type buttonLook struct {
-	pad  float32
-	icon func(icon *ui.SVG, size float32, color style.Color, label string) ui.Element
+	pad         float32
+	icon        func(icon *ui.SVG, size float32, color style.Color, label string) ui.Element
+	dynamicIcon func(icon func() *ui.SVG, size float32, color func() style.Color, label func() string) ui.Element
 }
 
 // glassPad is how far a disc of glass reaches past its icon.
@@ -48,12 +49,24 @@ const glassPad = 7
 
 var (
 	// plainLook is a page's, and the player bar's: iconButton.
-	plainLook = buttonLook{8, iconButton}
+	plainLook = buttonLook{8, iconButton, func(icon func() *ui.SVG, size float32, color func() style.Color, label func() string) ui.Element {
+		b := roundButtonDynamic(size, color, label).Tooltip(label)
+		b.Children(func() { ui.Icon(icon).Style(style.Width(size), style.Height(size)) })
+		return b
+	}}
 	// bareLook is the notch's: plainLook without tips, which its window
 	// has no room for.
-	bareLook = buttonLook{8, bareIconButton}
+	bareLook = buttonLook{8, bareIconButton, func(icon func() *ui.SVG, size float32, color func() style.Color, label func() string) ui.Element {
+		b := roundButtonDynamic(size, color, label)
+		b.Children(func() { ui.Icon(icon).Style(style.Width(size), style.Height(size)) })
+		return b
+	}}
 	// glassLook is Now Playing's: glassButton.
-	glassLook = buttonLook{glassPad, glassButton}
+	glassLook = buttonLook{glassPad, glassButton, func(icon func() *ui.SVG, size float32, color func() style.Color, label func() string) ui.Element {
+		b := glassDiscDynamic(size+2*glassPad, nil, label).Style(style.TextColor(color))
+		b.Children(func() { ui.Icon(icon).Style(style.Width(size), style.Height(size)) })
+		return b
+	}}
 )
 
 // glassButton is an icon button on a disc of glass, which lights under the
@@ -76,21 +89,27 @@ func glassToggle(icon func() *ui.SVG, size float32, on func() bool, color style.
 	}, ui.Animation{Duration: hoverFade})
 	b.Style(style.TextColor(fg.Get))
 	b.Children(func() {
-		ui.Dynamic(func() {
-			ui.Icon(icon()).Style(style.Width(size), style.Height(size))
-		})
+		ui.Icon(icon).Style(style.Width(size), style.Height(size))
 	})
 	return b
 }
 
 // glassDisc is the disc of a glass button, across wide.
 func glassDisc(across float32, lit func() bool, label string) ui.Element {
+	return glassDiscBase(across, lit).Label(label)
+}
+
+func glassDiscDynamic(across float32, lit func() bool, label func() string) ui.Element {
+	return glassDiscBase(across, lit).Label(label)
+}
+
+func glassDiscBase(across float32, lit func() bool) ui.Element {
 	hovered := ui.NewSignal(false)
 	pressed := ui.NewSignal(false)
 	b := ui.ButtonBase().Style(
 		style.Width(across), style.Height(across), style.NoShrink(true),
 		style.Align(style.Center), style.Justify(style.Center), style.Radius(999),
-	).Label(label).OnHover(hovered.Set).OnPress(pressed.Set)
+	).OnHover(hovered.Set).OnPress(pressed.Set)
 	return glassOn(b, func() style.Color {
 		switch {
 		case lit != nil && lit():
@@ -112,16 +131,31 @@ func glassDisc(across float32, lit func() bool, label string) ui.Element {
 // transparency, it is a flat tint.
 func glassOn(e ui.Element, tintFn func() style.Color, button bool) ui.Element {
 	c := ui.Current()
-	tint := ui.AnimateColorTo(tintFn, ui.Animation{Duration: hoverFade})
-	if c.Preferences().ReduceTransparency {
-		// The tints are white, as the flat glass is: one over the other.
-		return e.Style(style.Background(func() style.Color {
-			t := tint.Get()
-			return white.Alpha(1 - (1-glassFlat)*(1-float32(t.A)/255))
-		}))
+	var tint *ui.AnimatedColor
+	if tintFn != nil {
+		tint = ui.AnimateColorTo(tintFn, ui.Animation{Duration: hoverFade})
 	}
+	getTint := func() style.Color {
+		if tint == nil {
+			return style.Transparent
+		}
+		return tint.Get()
+	}
+	// Both Background and MaterialFunc track ReduceTransparency reactively so
+	// toggling the desktop preference updates mounted glass panes live.
+	e.Style(style.Background(func() style.Color {
+		if !c.Preferences().ReduceTransparency {
+			return style.Transparent
+		}
+		// The tints are white, as the flat glass is: one over the other.
+		t := getTint()
+		return white.Alpha(1 - (1-glassFlat)*(1-float32(t.A)/255))
+	}))
 	return e.MaterialFunc(func() ui.Material {
-		return glass.Glass{Style: glass.Clear, Tint: tint.Get(), Interactive: button}
+		if c.Preferences().ReduceTransparency {
+			return nil
+		}
+		return glass.Glass{Style: glass.Clear, Tint: getTint(), Interactive: button}
 	})
 }
 
@@ -134,12 +168,18 @@ func glassPill(icon *ui.SVG, text string, lit func() bool, ink func() style.Colo
 		style.Height(30), style.Padding(0, 13, 0, 13), style.Gap(6),
 		style.Radius(999), style.Align(style.Center), style.NoShrink(true),
 	).Label(text).OnHover(hovered.Set).OnPress(pressed.Set)
-	fg := ui.AnimateColorTo(func() style.Color {
-		if lit != nil && lit() {
-			return ink()
-		}
-		return white.Alpha(0.9)
-	}, ui.Animation{Duration: hoverFade})
+	var textAttr style.Attr
+	if lit != nil {
+		fg := ui.AnimateColorTo(func() style.Color {
+			if lit() {
+				return ink()
+			}
+			return white.Alpha(0.9)
+		}, ui.Animation{Duration: hoverFade})
+		textAttr = style.TextColor(fg.Get)
+	} else {
+		textAttr = style.TextColor(white.Alpha(0.9))
+	}
 	glassOn(b, func() style.Color {
 		switch {
 		case lit != nil && lit():
@@ -151,7 +191,7 @@ func glassPill(icon *ui.SVG, text string, lit func() bool, ink func() style.Colo
 		default:
 			return style.Transparent
 		}
-	}, true).Style(style.TextColor(fg.Get))
+	}, true).Style(textAttr)
 	b.Children(func() {
 		if icon != nil {
 			ui.Icon(icon).Style(style.Width(15), style.Height(15))
@@ -174,9 +214,7 @@ func glyphButton(icon *ui.SVG, size, pad float32, color style.Color, label strin
 func glyphButtonDynamic(icon func() *ui.SVG, size, pad float32, color style.Color, label string) ui.Element {
 	b := glyphDisc(size, pad, color, label)
 	b.Children(func() {
-		ui.Dynamic(func() {
-			ui.Icon(icon()).Style(style.Width(size), style.Height(size))
-		})
+		ui.Icon(icon).Style(style.Width(size), style.Height(size))
 	})
 	return b
 }
@@ -240,9 +278,7 @@ func (a *app) transport(l transportLook) {
 			b.Tooltip(label)
 		}
 		b.Children(func() {
-			ui.Dynamic(func() {
-				ui.Icon(icon()).Style(style.Width(l.size*0.62), style.Height(l.size*0.62))
-			})
+			ui.Icon(icon).Style(style.Width(l.size*0.62), style.Height(l.size*0.62))
 		})
 		b.OnClick(click)
 	}
@@ -344,6 +380,10 @@ func glassInk(accent style.Color) style.Color {
 
 // npInk is glassInk over the colors of the cover Now Playing shows.
 func (a *app) npInk() style.Color {
+	a.playRev.Get()
+	if a.art != nil {
+		a.art.rev.Get()
+	}
 	tint := style.RGB(120, 120, 130)
 	if a.npArt != nil && !a.npArt.failed {
 		tint = a.npArt.tint
@@ -365,7 +405,7 @@ func glassBadge(st *music.Stream) {
 			style.TextColor(badgeGold), style.SingleLine(true), style.Padding(2.5, 7),
 			style.Radius(999), style.NoShrink(true),
 		).Tooltip(streamSpec(st))
-		glassOn(badge, func() style.Color { return style.Transparent }, false)
+		glassOn(badge, nil, false)
 	}
 }
 
@@ -401,16 +441,20 @@ func fadingTitle(name string, size float32, weight int, room ui.Reader[ui.Size])
 			}
 			return style.Of(style.NoWrap(true), style.MinWidth(0))
 		}),
-	)
+	).Tooltip(func() string {
+		if fits() {
+			return ""
+		}
+		return name
+	})
 	ui.Effect(func() {
 		w := room.Get().Width
 		if w <= 0 || measured <= w {
 			t.Mask()
-			t.Tooltip("")
 			return
 		}
 		black := style.RGB(0, 0, 0)
-		t.Tooltip(name).Mask(ui.Mask{Image: ui.LinearGradient{
+		t.Mask(ui.Mask{Image: ui.LinearGradient{
 			Angle: 90,
 			Stops: []ui.GradientStop{
 				{Color: black, At: 0},

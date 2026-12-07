@@ -48,14 +48,19 @@ func (a *app) hasLibrary() bool {
 func (a *app) sidebar() {
 	// Under the window buttons where they sit over the sidebar, as the
 	// traffic lights do; elsewhere, as close to the top as to the sides.
-	c := ui.Current()
-	top := float32(14)
-	if c.TitleBar().Peek().Left > 0 {
-		top = topBar() + 4
-	}
+	tb := ui.Current().TitleBar()
 	// Where nothing in it takes the press, the sidebar moves the window, as
 	// the title bar it reaches up into would.
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(top, 14, 14, 14), s.Gap(4)).DragWindow().Children(func() {
+	ui.Column().Style(
+		s.Width(s.Fill), s.Height(s.Fill), s.Gap(4),
+		s.Padding(func() s.Edges {
+			top := float32(14)
+			if tb.Get().Left > 0 {
+				top = topBarHeightFor(tb) + 4
+			}
+			return s.Pad(top, 14, 14, 14)
+		}),
+	).DragWindow().Children(func() {
 		a.searchField()
 
 		nav := ui.ScrollView().Key("nav").TrackScroll(a.navScroll).Style(s.Grow(1), s.Margin(0, -6), s.Padding(0, 6), s.Gap(2))
@@ -215,33 +220,43 @@ func (a *app) sidebarPlaylists() {
 // playlistRows are the sidebar's rows of lists, the listener's own if mine.
 func (a *app) playlistRows(mine bool) {
 	p := appPalette
-	items := func() []music.Playlist {
+	type sidebarPlaylistItem struct {
+		id       string
+		name     string
+		imageURL string
+		fixed    bool
+	}
+	items := func() []sidebarPlaylistItem {
 		a.mineRev.Get()
 		a.inLibRev.Get()
 		if mine {
-			return a.mine
+			out := make([]sidebarPlaylistItem, len(a.mine))
+			for i := range a.mine {
+				pl := &a.mine[i]
+				out[i] = sidebarPlaylistItem{id: pl.ID, name: pl.Name, imageURL: pl.ImageURL, fixed: pl.Fixed}
+			}
+			return out
 		}
-		var out []music.Playlist
+		var out []sidebarPlaylistItem
 		for i := range a.saved {
 			pl := &a.saved[i]
 			if a.isSaved(pl) {
-				out = append(out, *pl)
+				out = append(out, sidebarPlaylistItem{id: pl.ID, name: pl.Name, imageURL: pl.ImageURL, fixed: pl.Fixed})
 			}
 		}
 		return out
 	}
-	ui.For(items, func(pl music.Playlist) string { return pl.ID }, func(pl music.Playlist) {
-		plCopy := pl
+	ui.For(items, func(it sidebarPlaylistItem) string { return it.id }, func(it sidebarPlaylistItem) {
 		selected := func() bool {
 			if a.nowPlaying.Get() {
 				return false
 			}
 			cur := a.route.Get()
-			return cur.page == pagePlaylist && cur.id == plCopy.ID
+			return cur.page == pagePlaylist && cur.id == it.id
 		}
 		// Its name starts where the pages' names above do: 8+22+7 is
 		// navItem's 10+17+10.
-		b := ui.ButtonBase().Key(plCopy.ID).Style(
+		b := ui.ButtonBase().Key(it.id).Style(
 			s.Height(32), s.Padding(0, 8, 0, 8), s.Gap(7), s.Radius(8),
 			s.Align(s.Center), s.Justify(s.Start),
 			s.Background(func() s.Color {
@@ -252,24 +267,32 @@ func (a *app) playlistRows(mine bool) {
 			}),
 			s.Hover(s.Background(p.hover)),
 			ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: hoverFade}}),
-		).FocusRing(false).Label(plCopy.Name)
+		).FocusRing(false).Label(it.name)
 		b.Children(func() {
-			a.cover(plCopy.ImageURL, 80, 22, 4)
-			ui.Text(plCopy.Name).Style(s.FontSize(13), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+			a.cover(it.imageURL, 80, 22, 4)
+			ui.Text(it.name).Style(s.FontSize(13), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 		})
 		switch {
-		case mine && plCopy.Fixed:
+		case mine && it.fixed:
 		case mine:
-			b.ContextMenu(func(m *ui.Menu) { a.playlistMenu(m, &plCopy) })
+			b.ContextMenu(func(m *ui.Menu) {
+				for i := range a.mine {
+					if a.mine[i].ID == it.id {
+						pl := a.mine[i]
+						a.playlistMenu(m, &pl)
+						return
+					}
+				}
+			})
 		case !mine:
 			b.ContextMenu(func(m *ui.Menu) {
 				m.Item(T("Delete From Library")).OnClick(func() {
-					a.setInLibrary(music.ItemPlaylist, plCopy.ID, false)
+					a.setInLibrary(music.ItemPlaylist, it.id, false)
 				})
 			})
 		}
 		b.OnClick(func() {
-			a.open(route{page: pagePlaylist, id: plCopy.ID})
+			a.open(route{page: pagePlaylist, id: it.id})
 		})
 	})
 }

@@ -33,13 +33,18 @@ func (a *app) openEditAccount(ch music.AccountChoice) {
 // launch when signed out or whenever an action asks the listener to sign in.
 // It reuses the exact same native Apple ID sign-in form as Settings -> Add Account.
 func (a *app) onboardingPage(p palette) {
+	tb := ui.Current().TitleBar()
 	ui.Shortcut(0, ui.KeyEscape, func() {
 		a.signIn.open.Set(false)
 		bump(a.signInRev)
 	})
-	top := max(48, topBar()+16)
 	ui.Box().Key("onboarding").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.bg)).DragWindow().Children(func() {
-		scroll := ui.ScrollView().Key("onboarding-scroll").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(top, 32, 40, 32))
+		scroll := ui.ScrollView().Key("onboarding-scroll").Style(
+			s.Width(s.Fill), s.Height(s.Fill),
+			s.Padding(func() s.Edges {
+				return s.Pad(max(48, topBarHeightFor(tb)+16), 32, 40, 32)
+			}),
+		)
 		scroll.Children(func() {
 			ui.Column().Style(s.AlignSelf(s.Center), s.Align(s.Center), s.Width(480), s.Gap(16)).Children(func() {
 				ui.Column().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
@@ -48,12 +53,7 @@ func (a *app) onboardingPage(p palette) {
 				})
 
 				ui.Column().Key("onboarding-card").Style(s.AlignSelf(s.Stretch), s.Padding(16, 18), s.Gap(14), s.Radius(12), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline)).Children(func() {
-					ui.Dynamic(func() {
-						a.addingRev.Get()
-						a.signInRev.Get()
-						a.settingsRev.Get()
-						a.accountAddForm(p, false)
-					})
+					a.accountAddForm(p, false)
 				})
 
 				skip := ui.ButtonBase().Key("not-now").Style(
@@ -91,7 +91,12 @@ func (a *app) accountFormGroups(p palette, editing bool) []settingsGroup {
 						bump(a.addingRev)
 					})
 					if editing {
-						regionBadge(p, accountMethodName(form.method))
+						ui.DynamicOn(func() string {
+							a.addingRev.Get()
+							return form.method
+						}, func(method string) {
+							regionBadge(p, accountMethodName(method))
+						})
 					}
 				})
 
@@ -108,10 +113,15 @@ func (a *app) accountFormGroups(p palette, editing bool) []settingsGroup {
 
 // accountAddForm is the native Apple ID sign-in form shared by the onboarding
 // page and Settings -> Add Account.
-func (a *app) accountAddForm(p palette, _ bool) {
+func (a *app) accountAddForm(p palette, inSettings bool) {
 	form := &a.adding
 	form.ensure()
 	form.method = music.SignInMethodBuiltin
+	trackSpace := !inSettings
+	ready := func() bool {
+		a.addingRev.Get()
+		return accountFormReady(form)
+	}
 	doSubmit := func() {
 		if !form.busy && accountFormReadyPeek(form) {
 			a.addAccount(music.SignInMethodBuiltin, form.fields())
@@ -119,26 +129,41 @@ func (a *app) accountAddForm(p palette, _ bool) {
 	}
 	ui.Text(T("Sign in with Apple ID, password and verification code in the app. Plays lossless.")).
 		Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4))
-	accountInput(p, "apple-id", T("Apple ID"), form.appleID, false, !form.needsCode, doSubmit)
-	accountInput(p, "password", T("Password"), form.password, true, false, doSubmit)
-	if form.needsCode {
-		accountInput(p, "code", T("Verification Code"), form.code, false, true, doSubmit)
+	a.accountInput(p, "apple-id", T("Apple ID"), form.appleID, false, !form.needsCode, trackSpace, doSubmit)
+	a.accountInput(p, "password", T("Password"), form.password, true, false, trackSpace, doSubmit)
+	ui.Show(func() bool {
+		a.addingRev.Get()
+		return form.needsCode
+	}, func() {
+		a.accountInput(p, "code", T("Verification Code"), form.code, false, true, trackSpace, doSubmit)
+	})
+	labelFn := func() string {
+		a.addingRev.Get()
+		if form.busy {
+			return T("Signing in…")
+		}
+		if form.needsCode {
+			return T("Verify")
+		}
+		return T("Sign In")
 	}
-	label := T("Sign In")
-	if form.needsCode {
-		label = T("Verify")
-	}
-	if form.busy {
-		label = T("Signing in…")
-	}
-	ui.PrimaryButton(label).Key("submit").Disabled(func() bool { return form.busy || !accountFormReady(form) }).OnClick(doSubmit)
+	ui.PrimaryButton(labelFn).Key("submit").Disabled(func() bool {
+		a.addingRev.Get()
+		return form.busy || !ready()
+	}).OnClick(doSubmit)
 	a.accountFormStatus(p, form)
 }
 
 func (a *app) accountFormStatus(p palette, form *addingAccount) {
-	if form.err != "" {
-		ui.Text(form.err).Style(s.FontSize(12), s.TextColor(p.accent), s.LineHeight(1.4))
-	}
+	ui.Show(func() bool {
+		a.addingRev.Get()
+		return form.err != ""
+	}, func() {
+		ui.Text(func() string {
+			a.addingRev.Get()
+			return form.err
+		}).Style(s.FontSize(12), s.TextColor(p.accent), s.LineHeight(1.4))
+	})
 }
 
 func (a *app) editAccountFields(p palette, _ *addingAccount) {
@@ -146,10 +171,13 @@ func (a *app) editAccountFields(p palette, _ *addingAccount) {
 		Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4))
 }
 
-func accountInput(p palette, key, label string, value *ui.Signal[string], secret, autoFocus bool, onSubmit func()) {
+func (a *app) accountInput(p palette, key, label string, value *ui.Signal[string], secret, autoFocus, trackSpace bool, onSubmit func()) {
 	ui.Column().Key(key).Style(s.Gap(4)).Children(func() {
 		ui.Text(label).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(p.muted))
 		in := ui.TextInput(value)
+		if trackSpace {
+			a.trackTextInput(in.Element)
+		}
 		if secret {
 			in.Password(true)
 		}

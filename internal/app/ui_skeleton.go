@@ -16,8 +16,9 @@ import (
 // shimmer is how the blocks of a skeleton look.
 type shimmer struct {
 	base, sheen style.Color
-	span        float32 // the width the band crosses: the window's
-	still       bool    // the desktop asks for less motion: no band
+	sz          ui.Reader[ui.Size] // window size, peeked at paint time so resize updates sweep span
+	span        float32            // fallback span when sz is nil
+	still       bool               // the desktop asks for less motion: no band
 }
 
 const (
@@ -51,7 +52,8 @@ func npShimmer() shimmer {
 
 func (s shimmer) in() shimmer {
 	c := ui.Current()
-	s.span = c.Size().Peek().Width
+	s.sz = c.Size()
+	s.span = s.sz.Peek().Width
 	return s
 }
 
@@ -61,6 +63,12 @@ func (s shimmer) paint(p *ui.Painter, r ui.Rect, radius float32) {
 		p.Fill(r, s.base, radius)
 		return
 	}
+	span := s.span
+	if s.sz != nil {
+		if w := s.sz.Peek().Width; w > 0 {
+			span = w
+		}
+	}
 	at := time.Duration(p.Now().UnixNano() % int64(shimmerPeriod))
 	if at >= shimmerSweep {
 		p.Fill(r, s.base, radius)
@@ -69,7 +77,7 @@ func (s shimmer) paint(p *ui.Painter, r ui.Rect, radius float32) {
 	}
 	p.AnimationFrameRate(60)
 	t := float32(at) / float32(shimmerSweep)
-	x := -shimmerBand/2 + t*(s.span+shimmerBand)
+	x := -shimmerBand/2 + t*(span+shimmerBand)
 	if x+shimmerBand/2 < r.X || x-shimmerBand/2 > r.X+r.W {
 		p.Fill(r, s.base, radius)
 		return
@@ -83,18 +91,29 @@ func (s shimmer) paint(p *ui.Painter, r ui.Rect, radius float32) {
 	}}, radius)
 }
 
+func (s shimmer) watchPrefs(el ui.Element) ui.Element {
+	c := ui.Current()
+	ui.Effect(func() {
+		c.Preferences()
+		el.Repaint()
+	})
+	return el
+}
+
 // bone is a block of the skeleton, as big as it is laid out.
 func (s shimmer) bone(radius float32) ui.Element {
-	return ui.Box().Style(style.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) { s.paint(p, r, radius) })
+	el := ui.Box().Style(style.NoShrink(true)).Draw(func(p *ui.Painter, r ui.Rect) { s.paint(p, r, radius) })
+	return s.watchPrefs(el)
 }
 
 // text is a line of text at size, as tall as the line and as wide as it
 // is laid out, its block the height of the letters.
 func (s shimmer) text(size, lineHeight float32) ui.Element {
-	return ui.Box().Style(style.NoShrink(true), style.Height(size*lineHeight)).Draw(func(p *ui.Painter, r ui.Rect) {
+	el := ui.Box().Style(style.NoShrink(true), style.Height(size*lineHeight)).Draw(func(p *ui.Painter, r ui.Rect) {
 		h := size * 0.78
 		s.paint(p, ui.Rect{X: r.X, Y: r.Y + (r.H-h)/2, W: r.W, H: h}, h*0.32)
 	})
+	return s.watchPrefs(el)
 }
 
 // boneWidths vary the lines of a skeleton, as the lengths of what they
@@ -119,29 +138,47 @@ func (a *app) shelfSkeleton(s shimmer) { a.shelfSkeletonWith(s, false) }
 // shelfSkeletonWith is shelfSkeleton, its first row cards three to four,
 // as portraitCard's, with no words under them, as they have none.
 func (a *app) shelfSkeletonWith(s shimmer, portrait bool) {
-	m := a.shelfMetrics()
-	n, w := m.fit(squareMin)
-	pn, pw := m.fit(portraitMin)
-	ui.Column().Key("shelf-skeleton").Style(style.Padding(0, 12, 0, 12)).Children(func() {
-		for row := range 2 {
-			ui.Column().Key(row).Style(style.Margin(float32(row)*sectionGap, 0, 0, 0), style.Gap(12)).Children(func() {
-				s.text(18, 1.3).Style(style.Width(140))
-				ui.Row().Style(style.Gap(shelfGap)).Children(func() {
-					if portrait && row == 0 {
-						for i := range pn {
-							s.bone(portraitRadius).Key(i).Style(style.Width(pw), style.Height(pw*4/3))
-						}
-						return
-					}
-					for i := range n {
-						ui.Column().Key(i).Style(style.Width(w), style.Gap(7)).Children(func() {
-							s.bone(artRadius).Style(style.Width(w), style.Height(w))
-							s.text(12.5, 1.3).Style(style.Width(style.Percent(boneWidth(i + row))))
-						})
-					}
-				})
-			})
+	sz := ui.Current().Size()
+	type shelfSkelKey struct {
+		n, pn int
+	}
+	ui.DynamicOn(func() shelfSkelKey {
+		m := shelfMetricsFor(sz.Get().Width)
+		n, _ := m.fit(squareMin)
+		pn, _ := m.fit(portraitMin)
+		return shelfSkelKey{n: n, pn: pn}
+	}, func(k shelfSkelKey) {
+		cardW := func(minW float32) float32 {
+			_, w := shelfMetricsFor(sz.Get().Width).fit(minW)
+			return w
 		}
+		ui.Column().Key("shelf-skeleton").Style(style.Padding(0, 12, 0, 12)).Children(func() {
+			for row := range 2 {
+				ui.Column().Key(row).Style(style.Margin(float32(row)*sectionGap, 0, 0, 0), style.Gap(12)).Children(func() {
+					s.text(18, 1.3).Style(style.Width(140))
+					ui.Row().Style(style.Gap(shelfGap)).Children(func() {
+						if portrait && row == 0 {
+							for i := range k.pn {
+								s.bone(portraitRadius).Key(i).Style(
+									style.Width(func() float32 { return cardW(portraitMin) }),
+									style.Height(func() float32 { return cardW(portraitMin) * 4 / 3 }),
+								)
+							}
+							return
+						}
+						for i := range k.n {
+							ui.Column().Key(i).Style(style.Width(func() float32 { return cardW(squareMin) }), style.Gap(7)).Children(func() {
+								s.bone(artRadius).Style(
+									style.Width(func() float32 { return cardW(squareMin) }),
+									style.Height(func() float32 { return cardW(squareMin) }),
+								)
+								s.text(12.5, 1.3).Style(style.Width(style.Percent(boneWidth(i + row))))
+							})
+						}
+					})
+				})
+			}
+		})
 	})
 }
 
@@ -175,23 +212,32 @@ func (a *app) cardsSkeletonRow(s shimmer, artists bool, row int) ui.Element {
 	if artists {
 		min, gap, align = circleMin, 8, style.Center
 	}
-	n, w := a.shelfMetrics().fit(min)
-	round := float32(artRadius)
-	if artists {
-		round = w / 2
-	}
+	sz := ui.Current().Size()
 	return ui.Row().Style(style.Gap(shelfGap), style.Align(style.Start), style.Margin(0, 12, 24, 12)).Children(func() {
-		for i := range n {
-			ui.Column().Key(i).Style(style.Width(w), style.Gap(gap), style.Align(align)).Children(func() {
-				s.bone(round).Style(style.Width(w), style.Height(w))
-				ui.Column().Style(style.Gap(1), style.Width(w), style.Align(align)).Children(func() {
-					s.text(12.5, 1.3).Style(style.Width(style.Percent(boneWidth(i + row))))
-					if !artists {
-						s.text(12, 1.3).Style(style.Width(style.Percent(boneWidth(i+row+4) * 0.7)))
+		ui.DynamicOn(func() int {
+			n, _ := shelfMetricsFor(sz.Get().Width).fit(min)
+			return n
+		}, func(n int) {
+			cardW := func() float32 {
+				_, w := shelfMetricsFor(sz.Get().Width).fit(min)
+				return w
+			}
+			for i := range n {
+				ui.Column().Key(i).Style(style.Width(cardW), style.Gap(gap), style.Align(align)).Children(func() {
+					if artists {
+						s.bone(artRadius).Style(style.Width(cardW), style.Height(cardW), style.Radius(func() float32 { return cardW() / 2 }))
+					} else {
+						s.bone(artRadius).Style(style.Width(cardW), style.Height(cardW))
 					}
+					ui.Column().Style(style.Gap(1), style.Width(cardW), style.Align(align)).Children(func() {
+						s.text(12.5, 1.3).Style(style.Width(style.Percent(boneWidth(i + row))))
+						if !artists {
+							s.text(12, 1.3).Style(style.Width(style.Percent(boneWidth(i+row+4) * 0.7)))
+						}
+					})
 				})
-			})
-		}
+			}
+		})
 	})
 }
 
@@ -208,12 +254,16 @@ func (a *app) trackSkeleton(s shimmer, covers bool, header func()) {
 
 // rowsSkeleton is a page of rows while they load, rows under header.
 func (a *app) rowsSkeleton(header func(), rows func()) {
-	a.setEdges(false, true)
+	c := ui.Current()
+	tb := c.TitleBar()
+	c.Post(func() {
+		a.setEdges(false, true)
+	})
 	ui.Column().Key("skeleton").Style(
 		style.Grow(1),
 		style.Dynamic(func() style.Attr {
 			a.playRev.Get()
-			top, bottom := a.insets()
+			top, bottom := insetsFor(tb)
 			return style.Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12)
 		}),
 	).Children(func() {
@@ -249,34 +299,45 @@ func (a *app) trackRowSkeleton(s shimmer, i int, covers bool) ui.Element {
 // head of its table and its songs, each where playlistColumns and
 // playlistRow put theirs, so that nothing moves as the songs come.
 func (a *app) playlistSkeleton(s shimmer) {
-	h := ui.Current().Size().Peek().Height
-	wide := a.playlistWide()
+	sz := ui.Current().Size()
 	a.rowsSkeleton(func() { a.playlistHeaderSkeleton(s) }, func() {
 		// The head's hairline, without its words.
 		ui.Row().Key("head").Style(style.Height(30), style.NoShrink(true), style.Margin(0, 12), style.BorderColor(appPalette.hairline), style.BorderWidth(0, 0, 0.5, 0))
-		for i := range max(8, int(h/52)) {
-			ui.Row().Key(i).Style(style.Height(52), style.NoShrink(true), style.Margin(0, 12), style.Padding(0, 8, 0, 8), style.Gap(12), style.Align(style.Center)).Children(func() {
-				ui.Row().Style(style.Grow(3), style.Basis(0), style.MinWidth(0), style.Gap(12), style.Align(style.Center)).Children(func() {
-					s.bone(4).Style(style.Width(40), style.Height(40))
-					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-						s.text(13.5, 1.3).Style(style.Width(style.Percent(boneWidth(i) * 0.8)))
-						if !wide {
-							s.text(12.5, 1.3).Style(style.Width(style.Percent(boneWidth(i+5) * 0.55)))
-						}
-					})
-				})
-				if wide {
-					for k := range 2 {
-						ui.Box().Key(k).Style(style.Grow(2), style.Basis(0), style.MinWidth(0)).Children(func() {
-							s.text(13, 1.3).Style(style.Width(style.Percent(boneWidth(i+3+4*k) * 0.7)))
-						})
-					}
-				}
-				ui.Box().Style(style.Width(30), style.Height(30))
-				ui.Row().Style(style.Width(44), style.Justify(style.End)).Children(func() { s.text(13, 1.3).Style(style.Width(30)) })
-				ui.Box().Style(style.Width(24))
-			})
+		type plSkelKey struct {
+			rows int
+			wide bool
 		}
+		ui.DynamicOn(func() plSkelKey {
+			st := sz.Get()
+			return plSkelKey{
+				rows: max(8, int(st.Height/52)),
+				wide: shelfMetricsFor(st.Width).inner > 760,
+			}
+		}, func(k plSkelKey) {
+			for i := range k.rows {
+				ui.Row().Key(i).Style(style.Height(52), style.NoShrink(true), style.Margin(0, 12), style.Padding(0, 8, 0, 8), style.Gap(12), style.Align(style.Center)).Children(func() {
+					ui.Row().Style(style.Grow(3), style.Basis(0), style.MinWidth(0), style.Gap(12), style.Align(style.Center)).Children(func() {
+						s.bone(4).Style(style.Width(40), style.Height(40))
+						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+							s.text(13.5, 1.3).Style(style.Width(style.Percent(boneWidth(i) * 0.8)))
+							if !k.wide {
+								s.text(12.5, 1.3).Style(style.Width(style.Percent(boneWidth(i+5) * 0.55)))
+							}
+						})
+					})
+					if k.wide {
+						for j := range 2 {
+							ui.Box().Key(j).Style(style.Grow(2), style.Basis(0), style.MinWidth(0)).Children(func() {
+								s.text(13, 1.3).Style(style.Width(style.Percent(boneWidth(i+3+4*j) * 0.7)))
+							})
+						}
+					}
+					ui.Box().Style(style.Width(30), style.Height(30))
+					ui.Row().Style(style.Width(44), style.Justify(style.End)).Children(func() { s.text(13, 1.3).Style(style.Width(30)) })
+					ui.Box().Style(style.Width(24))
+				})
+			}
+		})
 	})
 }
 

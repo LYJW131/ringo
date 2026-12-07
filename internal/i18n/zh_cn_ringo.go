@@ -62,7 +62,7 @@ var ringoChinese = map[string]string{
 	"Songs with a Dolby Atmos version play as Apple renders it for headphones: heard in space only through headphones, and not following your head.": "有杜比全景声版本的歌曲播放 Apple 为耳机渲染好的版本：戴耳机才有空间感，声场不跟随头部转动。",
 	"Songs with a Dolby Atmos version play as Dolby mixes it down to stereo, for speakers.":                                                          "有杜比全景声版本的歌曲播放杜比混成立体声的版本，适合用扬声器收听。",
 	"%s These versions are AAC, 256 kbps, so those songs no longer play lossless.":                                                                   "%s这些版本是 256 kbps 的 AAC，开启后这些歌曲不再以无损播放。",
-	"Dolby Atmos requires signing in with Apple ID in Account settings, or songs play as Streaming is set.":                      "杜比全景声需要在“账户”页用 Apple ID 登录，否则歌曲按“流播放”的设置播放。",
+	"Dolby Atmos requires signing in with Apple ID in Account settings, or songs play as Streaming is set.":                                          "杜比全景声需要在“账户”页用 Apple ID 登录，否则歌曲按“流播放”的设置播放。",
 	"Binaural rendering":                         "双耳渲染",
 	"Stereo downmix":                             "立体声下混",
 	"%s · AAC · %d kbps":                         "%s · AAC · %d kbps",

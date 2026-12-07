@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"hash/fnv"
 	"strings"
 	"time"
 
@@ -42,19 +43,49 @@ func (a *app) section(title string) ui.Element {
 // homePage is what the source makes up itself, if it does; else what it played
 // lately and its playlists; else, with nothing yet, a way to get started.
 func (a *app) homePage() {
-	ui.Dynamic(func() {
-		a.homeRev.Get()
-		a.accountRev.Get()
-		a.mineRev.Get()
+	type homePageKey struct {
+		browse     bool
+		loading    bool
+		nothing    bool
+		homeErr    string
+		homeRev    int
+		accountRev int
+		mineRev    int
+	}
+	ui.DynamicOn(func() homePageKey {
+		hRev := a.homeRev.Get()
 		lib := a.library
 		if lib.home != nil && len(lib.home.Sections) > 0 {
-			a.browseRows(func() *music.Browse { return lib.home }, "", func(*music.Browse) { a.heading(T("Home"), "") }, nil)
+			// Once the source's browse Home is mounted, keep browseRows alive
+			// across accountRev/mineRev/homeRev ticks; browseRows updates its
+			// own virtualized list reactively.
+			return homePageKey{browse: true}
+		}
+		accRev := a.accountRev.Get()
+		mRev := a.mineRev.Get()
+		loading := lib.homeLoading || !lib.started || lib.accountUnknown()
+		nothing := len(lib.recent) == 0 && len(lib.mine) == 0 && len(lib.saved) == 0 || loading
+		return homePageKey{
+			loading:    loading,
+			nothing:    nothing,
+			homeErr:    lib.homeErr,
+			homeRev:    hRev,
+			accountRev: accRev,
+			mineRev:    mRev,
+		}
+	}, func(hk homePageKey) {
+		lib := a.library
+		if hk.browse {
+			a.browseRows(func() *music.Browse {
+				a.homeRev.Get()
+				return a.library.home
+			}, "", func(*music.Browse) { a.heading(T("Home"), "") }, nil)
 			return
 		}
-		loading := lib.homeLoading || !lib.started || lib.accountUnknown()
+		loading := hk.loading
 		// None of this shows until Home is known to have nothing: the playlists,
 		// loaded first, would show here, then make way.
-		nothing := len(lib.recent) == 0 && len(lib.mine) == 0 && len(lib.saved) == 0 || loading
+		nothing := hk.nothing
 		if nothing && !loading {
 			if lib.homeErr != "" {
 				a.centered(lib.homeErr, func() { a.loadHome() })
@@ -226,6 +257,24 @@ func (a *app) coverFill(url string, mv moving, px int, radius float32) {
 // head, one asked for as large as that is (px over 400).
 func (a *app) coverFillWith(url string, mv moving, px int, radius float32, icon *ui.SVG) {
 	key := sized(url, px)
+	if key == "" {
+		box := ui.Box().Style(
+			style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
+			style.Radius(radius),
+			style.Background(appPalette.blank),
+		)
+		box.Children(func() {
+			a.blankIconStatic(icon)
+			if px >= motionLeast {
+				size := motionSquare
+				if px > 400 {
+					size = motionHead
+				}
+				a.motionOver(box, mv, float32(px)/2, float32(px)/2, size, radius)
+			}
+		})
+		return
+	}
 	sig := a.art.signal(key)
 	getBmp := func() *ui.Bitmap {
 		if sig != nil {
@@ -280,6 +329,18 @@ func (a *app) blankIcon(icon *ui.SVG, shown func() float32) {
 	})
 }
 
+func (a *app) blankIconStatic(icon *ui.SVG) {
+	ui.Row().Style(
+		style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
+		style.Justify(style.Center), style.Align(style.Center),
+	).IgnoreInput(true).Children(func() {
+		ui.Icon(icon).Style(
+			style.Width(style.Percent(30)), style.AspectRatio(1),
+			style.TextColor(appPalette.faint),
+		)
+	})
+}
+
 // coverPlayButton plays a playlist or a show from its card, without
 // opening it.
 func (a *app) coverPlayButton(shown ui.Reader[bool], cp *coverPlay) {
@@ -321,6 +382,7 @@ func (a *app) coverPlayButton(shown ui.Reader[bool], cp *coverPlay) {
 		style.Align(style.Center), style.Justify(style.Center),
 		style.Background(appPalette.accent), style.TextColor(white),
 		style.Shadow(style.BoxShadow{X: 0, Y: 4, Blur: 12, Spread: 0, Color: style.RGBA(0, 0, 0, 0.3)}),
+		style.Invisible(func() bool { return !visible() && opacity.Get() < 0.01 }),
 		ui.LiveOpacity(opacity),
 		ui.LivePose(func() style.Transform {
 			return style.Transform{Scale: scale.Get(), Y: yOff.Get()}
@@ -379,13 +441,59 @@ var accentLinkHover = style.LightDark(
 	darkPalette.accent.Mix(darkPalette.text, 0.3),
 )
 
+func playlistFingerprint(pl *music.Playlist) uint64 {
+	if pl == nil {
+		return 0
+	}
+	h := fnv.New64a()
+	write := func(s string) {
+		_, _ = h.Write([]byte(s))
+		_, _ = h.Write([]byte{0})
+	}
+	write(pl.Name)
+	write(pl.Description)
+	write(pl.ImageURL)
+	write(pl.Owner)
+	write(pl.Modified)
+	write(pl.VideoURL)
+	for i := range pl.Tracks {
+		write(pl.Tracks[i].ID)
+	}
+	for i := range pl.Sections {
+		write(pl.Sections[i].Title)
+	}
+	return h.Sum64()
+}
+
 // playlistPage shows a playlist as Apple Music does: its header, its songs
 // in a table of their titles, artists, albums and lengths, and its sections
 // after them.
 func (a *app) playlistPage() {
 	id := a.route.Peek().id
-	ui.Dynamic(func() {
+	sz := ui.Current().Size()
+	type playlistPageKey struct {
+		pl      *music.Playlist
+		loading bool
+		err     string
+		tracks  int
+		secs    int
+		hash    uint64
+	}
+	ui.DynamicOn(func() playlistPageKey {
 		a.detailRev.Get()
+		pl := a.playlists[id]
+		if pl == nil {
+			return playlistPageKey{loading: a.loadingPl[id], err: a.plErr[id]}
+		}
+		return playlistPageKey{
+			pl:      pl,
+			loading: a.loadingPl[id],
+			err:     a.plErr[id],
+			tracks:  len(pl.Tracks),
+			secs:    len(pl.Sections),
+			hash:    playlistFingerprint(pl),
+		}
+	}, func(_ playlistPageKey) {
 		pl := a.playlists[id]
 		if pl == nil {
 			if !a.loadingPl[id] {
@@ -395,24 +503,52 @@ func (a *app) playlistPage() {
 			a.playlistSkeleton(a.pageShimmer())
 			return
 		}
-		shelves := a.shelfRows(pl.Sections)
-		// The header, the table's head, the songs or what says there are none,
-		// and the sections.
+		type plRowKey struct {
+			kind int // 0=header, 1=cols, 2=track/empty, 3=shelf
+			idx  int
+		}
+		type plRowItem struct {
+			key plRowKey
+			sig uint64
+		}
 		songs := max(len(pl.Tracks), 1)
-		a.detailList(2+songs+len(shelves), pl.Colors, func(i int) {
-			switch {
-			case i == 0:
+		var curShelves []browseRow
+		var curWidth float32
+		itemsFn := func() []plRowItem {
+			w := sz.Get().Width
+			var shelves []browseRow
+			if len(pl.Sections) > 0 {
+				shelves = a.shelfRowsFor(pl.Sections, w)
+			}
+			curShelves, curWidth = shelves, w
+			items := make([]plRowItem, 2+songs+len(shelves))
+			items[0] = plRowItem{key: plRowKey{kind: 0}}
+			items[1] = plRowItem{key: plRowKey{kind: 1}}
+			for i := range songs {
+				items[2+i] = plRowItem{key: plRowKey{kind: 2, idx: i}}
+			}
+			for i, r := range shelves {
+				items[2+songs+i] = plRowItem{
+					key: plRowKey{kind: 3, idx: i},
+					sig: browseRowSig(pl.Sections, r, w),
+				}
+			}
+			return items
+		}
+		detailListDynamic(a, itemsFn, func(it plRowItem) plRowKey { return it.key }, pl.Colors, func(it plRowItem, _, _ bool) {
+			switch it.key.kind {
+			case 0:
 				a.playlistHeader(pl)
-			case i == 1:
+			case 1:
 				a.playlistColumns()
-			case i < 2+songs:
+			case 2:
 				if len(pl.Tracks) == 0 {
 					a.empty(glyphNote, T("Empty Playlist"), detailCover+90)
 					return
 				}
-				a.playlistRow(pl.Tracks, i-2, pl.ID)
+				a.playlistRow(pl.Tracks, it.key.idx, pl.ID)
 			default:
-				a.sectionsRow(pl.Sections, shelves, i-2-songs)
+				a.sectionsRow(pl.Sections, curShelves, it.key.idx, curWidth)
 			}
 		})
 	})
@@ -439,9 +575,15 @@ func (a *app) playlistHeader(pl *music.Playlist) {
 		})
 	}
 	a.detailHeader(pl.ImageURL, playlistMoving(pl), lines, pl.Description, pl.Tracks, func(compact bool) {
-		if !pl.Mine && !pl.Fixed && !a.ownList(pl.ID) {
-			a.libraryButton(music.ItemPlaylist, pl.ID, pl.Saved || a.isSaved(pl), pl.Favorite, compact)
-		}
+		ui.Show(func() bool {
+			a.mineRev.Get()
+			return !pl.Mine && !pl.Fixed && !a.ownList(pl.ID)
+		}, func() {
+			a.libraryButton(music.ItemPlaylist, pl.ID, func() bool {
+				a.mineRev.Get()
+				return pl.Saved || a.isSaved(pl)
+			}, pl.Favorite, compact)
+		})
 		a.moreButton(a.playlistItemsOf(*pl))
 	})
 }
@@ -599,9 +741,16 @@ func (a *app) playButtons(tracks []music.Track, tight bool) {
 
 // likedPage lists the songs the listener likes, loaded a page at a time.
 func (a *app) likedPage() {
-	ui.Dynamic(func() {
+	c := ui.Current()
+	type likedStateKey struct {
+		loaded bool
+		err    string
+	}
+	ui.DynamicOn(func() likedStateKey {
 		a.detailRev.Get()
-		a.likesRev.Get()
+		lib := a.library
+		return likedStateKey{loaded: lib.likedPaged.loaded, err: lib.likedPaged.err}
+	}, func(st likedStateKey) {
 		lib := a.library
 		header := func() {
 			p := appPalette
@@ -617,50 +766,199 @@ func (a *app) likedPage() {
 				ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(8)).Children(func() {
 					ui.Text(T("Playlist")).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(p.accent))
 					ui.Text(T("Favorite Songs")).Style(style.FontSize(30), style.FontWeight(800), style.LetterSpacing(-0.6))
-					if lib.likedPaged.loaded {
-						ui.Text(i18n.Songs(len(lib.likedList))).Style(style.FontSize(13), style.TextColor(p.muted))
-					}
-					if len(lib.likedList) > 0 {
-						ui.Row().Style(style.Gap(10), style.Margin(10, 0, 0, 0)).Children(func() { a.playButtons(lib.likedList, false) })
-					}
+					ui.Show(func() bool {
+						a.detailRev.Get()
+						return a.library.likedPaged.loaded
+					}, func() {
+						ui.Text(func() string {
+							a.detailRev.Get()
+							a.likesRev.Get()
+							return i18n.Songs(len(a.library.likedList))
+						}).Style(style.FontSize(13), style.TextColor(p.muted))
+					})
+					ui.Show(func() bool {
+						a.detailRev.Get()
+						a.likesRev.Get()
+						return len(a.library.likedList) > 0
+					}, func() {
+						ui.Row().Style(style.Gap(10), style.Margin(10, 0, 0, 0)).Children(func() {
+							a.playButtonsFn(func() []music.Track { return a.library.likedList }, false)
+						})
+					})
 				})
 			})
 		}
-		if !lib.likedPaged.loaded {
-			if lib.likedPaged.err != "" {
-				a.centered(lib.likedPaged.err, func() { a.loadLikedPage() })
+		if !st.loaded {
+			if st.err != "" {
+				a.centered(st.err, func() { a.loadLikedPage() })
 				return
 			}
 			a.trackSkeleton(a.pageShimmer(), true, header)
 			return
 		}
-		// Where the source says how many songs there are, blocks stand in for
-		// those to come, as high as their rows, and the foot says nothing of
-		// loading; else the foot does (as browseRows).
-		var after []func()
-		if pending := a.likedPending(); pending > 0 {
-			s := a.rowShimmer()
-			for i := range pending {
-				idx := len(lib.likedList) + i
-				after = append(after, func() { a.trackRowSkeleton(s, idx, true) })
-			}
-		} else {
-			after = append(after, func() {
-				a.pageFoot(&lib.likedPaged, a.detailRev, func() { a.loadLikedPage() })
-				if len(lib.likedList) == 0 {
-					a.empty(glyphStar, T("Songs you favorite will show here"), detailCover+60)
-				}
-			})
+		type likedRowKey struct {
+			kind int // 0=header, 1=track, 2=pending, 3=foot
+			id   string
+			idx  int
 		}
-		c := ui.Current()
-		a.trackRows(lib.likedList, true, header, after...)
-		ui.Watch(func() float32 {
-			return a.trackScroll.Y()
-		}, func(_, _ float32) {
+		type likedRowItem struct {
+			key likedRowKey
+			idx int
+			end bool
+		}
+		var curTracks []music.Track
+		var curRows int
+		itemsFn := func() []likedRowItem {
+			a.detailRev.Get()
+			a.likesRev.Get()
+			tracks := a.library.likedList
+			curTracks = tracks
+			pending := a.likedPending()
+			foot := pending == 0
+			total := 1 + len(tracks) + pending
+			if foot {
+				total++
+			}
+			curRows = total
+			items := make([]likedRowItem, total)
+			items[0] = likedRowItem{key: likedRowKey{kind: 0}, end: total == 1}
+			pos := 1
+			for i := range tracks {
+				items[pos] = likedRowItem{
+					key: likedRowKey{kind: 1, id: tracks[i].ID, idx: i},
+					idx: i,
+					end: pos == total-1,
+				}
+				pos++
+			}
+			for i := range pending {
+				items[pos] = likedRowItem{
+					key: likedRowKey{kind: 2, idx: i},
+					idx: len(tracks) + i,
+					end: pos == total-1,
+				}
+				pos++
+			}
+			if foot {
+				items[pos] = likedRowItem{key: likedRowKey{kind: 3}, end: true}
+			}
+			return items
+		}
+		sh := a.rowShimmer()
+		list := ui.List(itemsFn, func(it likedRowItem) likedRowKey { return it.key }, func(it likedRowItem, _ ui.ListRow) {
+			switch it.key.kind {
+			case 0:
+				ui.Column().Children(func() {
+					a.startMark()
+					header()
+				})
+			case 1:
+				ui.Column().Children(func() {
+					if it.idx < len(curTracks) {
+						id := curTracks[it.idx].ID
+						idx := it.idx
+						a.trackRowLive(curTracks, idx, true, "", func() ([]music.Track, int) {
+							return resolveTrack(a.library.likedList, id, idx)
+						})
+					}
+					if it.end {
+						a.endMark()
+					}
+				})
+			case 2:
+				ui.Column().Children(func() {
+					a.trackRowSkeleton(sh, it.idx, true)
+					if it.end {
+						a.endMark()
+					}
+				})
+			default:
+				ui.Column().Children(func() {
+					a.pageFoot(&lib.likedPaged, a.detailRev, func() { a.loadLikedPage() })
+					ui.Show(func() bool {
+						a.detailRev.Get()
+						a.likesRev.Get()
+						return len(a.library.likedList) == 0
+					}, func() {
+						a.empty(glyphStar, T("Songs you favorite will show here"), detailCover+60)
+					})
+					a.endMark()
+				})
+			}
+		}).Style(
+			style.Grow(1),
+			style.Dynamic(func() style.Attr {
+				a.playRev.Get()
+				top, bottom := a.insets()
+				return style.Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12)
+			}),
+		)
+		top, bottom := a.insets()
+		list.Key(a.route.Peek()).TrackScroll(a.trackScroll).ScrollbarInsets(style.Pad(top, 0, bottom, 0))
+		a.trackListView = list
+		a.watchPageEdges(a.trackScroll)
+		a.pageBars(list.Element, a.trackScroll, func() int {
+			a.detailRev.Get()
+			a.likesRev.Get()
+			return curRows
+		})
+		checkMore := func() {
 			if p := &lib.likedPaged; p.more && !p.loading && p.err == "" && a.wantsMoreOf(lib.likedTotal, len(lib.likedList), len(lib.likedList)+1) {
-				c.Post(func() { a.loadLikedPage() })
+				a.loadLikedPage()
+			}
+		}
+		ui.Watch(func() [2]float32 {
+			return [2]float32{a.trackScroll.Y(), float32(a.detailRev.Get())}
+		}, func(cur, prev [2]float32) {
+			p := &lib.likedPaged
+			if !p.more || p.loading || p.err != "" {
+				return
+			}
+			loaded := len(lib.likedList) + 1
+			if a.wantsMoreOf(lib.likedTotal, len(lib.likedList), loaded) {
+				a.loadLikedPage()
+				return
+			}
+			if dy := cur[0] - prev[0]; dy > 0 {
+				first, last := a.trackListVisible()
+				if h := list.Bounds().H; h > 0 && last >= first {
+					span := last - first + 1
+					estLast := last + int(dy/(h/float32(span))) + 1
+					if loaded-1-estLast <= aheadScreens*span {
+						a.loadLikedPage()
+					}
+				}
 			}
 		})
+		c.Post(checkMore)
+	})
+}
+
+func (a *app) playButtonsFn(tracksFn func() []music.Track, tight bool) {
+	p := appPalette
+	pillButton(iconPlay, T("Play"), p.accent, p.onAccent).Key("play").OnClick(func() {
+		tracks := tracksFn()
+		if len(tracks) == 0 {
+			return
+		}
+		if a.pl.Shuffle() {
+			a.pl.ToggleShuffle()
+		}
+		a.pl.PlayQueue(tracks, firstPlayable(tracks), a.pageOrigin())
+	})
+	var shuffle ui.Element
+	if tight {
+		shuffle = a.roundHeaderButton(T("Shuffle")).Key("shuffle")
+		shuffle.Tooltip(T("Shuffle")).Children(func() { ui.Icon(iconShuffle).Style(style.Width(14), style.Height(14)) })
+	} else {
+		shuffle = a.quietPill(iconShuffle, T("Shuffle")).Key("shuffle")
+	}
+	shuffle.OnClick(func() {
+		tracks := tracksFn()
+		if len(tracks) == 0 {
+			return
+		}
+		a.pl.PlayShuffled(tracks, a.pageOrigin())
 	})
 }
 
@@ -855,9 +1153,31 @@ func sameTrack(x, y *music.Track) bool {
 	return x != nil && y != nil && x.ID == y.ID
 }
 
+// resolveTrack finds id in tracks, falling back to fallback when in range.
+func resolveTrack(tracks []music.Track, id string, fallback int) ([]music.Track, int) {
+	if id != "" {
+		for i := range tracks {
+			if tracks[i].ID == id {
+				return tracks, i
+			}
+		}
+	}
+	if fallback >= 0 && fallback < len(tracks) {
+		return tracks, fallback
+	}
+	return nil, -1
+}
+
 // trackRow is a row of the list tracks, its track i, which plays the list from
 // there as it's clicked.
 func (a *app) trackRow(tracks []music.Track, i int, covers bool, pid string) {
+	a.trackRowLive(tracks, i, covers, pid, nil)
+}
+
+// trackRowLive renders track i of tracks; when current is non-nil, clicking the
+// row resolves the current track slice and index at click time so retained list
+// rows never queue stale or removed songs.
+func (a *app) trackRowLive(tracks []music.Track, i int, covers bool, pid string, current func() ([]music.Track, int)) {
 	p := appPalette
 	tr := &tracks[i]
 	sz := ui.Current().Size()
@@ -891,7 +1211,15 @@ func (a *app) trackRow(tracks []music.Track, i int, covers bool, pid string) {
 	row := ui.ButtonBase().Key(tr.ID).Style(attrs...).FocusRing(false).Label(tr.Name).
 		ContextMenu(a.songItems(tr, pid)).
 		OnHover(hovered.Set).
-		OnClick(func() { a.playRow(tracks, i) })
+		OnClick(func() {
+			if current != nil {
+				if cur, idx := current(); idx >= 0 && idx < len(cur) {
+					a.playRow(cur, idx)
+					return
+				}
+			}
+			a.playRow(tracks, i)
+		})
 	a.wantLike(tr)
 	row.Children(func() {
 		ui.Box().Style(style.Width(26), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
@@ -954,13 +1282,17 @@ func (a *app) nowPlayingBars() { a.nowPlayingBarsIn(appPalette.accent) }
 
 // nowPlayingBarsIn are nowPlayingBars in color.
 func (a *app) nowPlayingBarsIn(color style.Color) {
-	ui.Box().Style(style.Width(16), style.Height(14)).Draw(func(p *ui.Painter, r ui.Rect) {
+	box := ui.Box().Style(style.Width(16), style.Height(14)).Draw(func(p *ui.Painter, r ui.Rect) {
 		lv, live := a.pl.Levels()
 		a.rowBars.step(p.Now(), lv, live)
 		drawBars(p, r, &a.rowBars, 4, color, 2.5)
 		if live || a.rowBars.group(0, player.Bands) > 0.01 {
 			p.AnimationFrame()
 		}
+	})
+	ui.Effect(func() {
+		a.playRev.Get()
+		box.Repaint()
 	})
 }
 

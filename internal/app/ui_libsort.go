@@ -91,10 +91,20 @@ func (a *app) showLibrary(base string, v music.LibraryView) {
 // libraryHeader heads a list that sorts: its title, then its button and its
 // field, as Music's toolbar has them. It reports whether page is one.
 func (a *app) libraryHeader(page *music.Browse, id string) bool {
-	base, v := music.ParseLibraryPage(id)
+	base, _ := music.ParseLibraryPage(id)
 	w, ok := libraryWords[base]
 	if !ok {
 		return false
+	}
+	viewFn := func() music.LibraryView {
+		r := a.route.Get()
+		if r.page == pageBrowse {
+			if b, v := music.ParseLibraryPage(r.id); b == base {
+				return v
+			}
+		}
+		_, v := music.ParseLibraryPage(id)
+		return v
 	}
 	title := page.Title
 	if title == "" {
@@ -102,16 +112,17 @@ func (a *app) libraryHeader(page *music.Browse, id string) bool {
 	}
 	ui.Row().Style(style.Align(style.Center), style.Gap(10), style.Margin(0, 0, 18, 0)).Children(func() {
 		ui.Text(title).Style(style.FontSize(30), style.FontWeight(700), style.LetterSpacing(-0.6), style.SingleLine(true), style.Grow(1), style.Shrink(1), style.MinWidth(0))
-		a.libraryMenu(base, v, w.all)
-		a.libraryField(base, v, w.find)
+		a.libraryMenu(base, viewFn, w.all)
+		a.libraryField(base, viewFn, w.find)
 	})
 	return true
 }
 
 // libraryMenu is the button of a list's menu of how it shows.
-func (a *app) libraryMenu(base string, v music.LibraryView, all string) {
+func (a *app) libraryMenu(base string, viewFn func() music.LibraryView, all string) {
 	b := iconButton(iconFilter, 17, appPalette.muted, T("Sort Options")).Key("sort")
 	b.Menu(func(m *ui.Menu) {
+		v := ui.Untrack(viewFn)
 		with := func(change func(*music.LibraryView)) {
 			next := v
 			change(&next)
@@ -144,30 +155,35 @@ func (a *app) libraryMenu(base string, v music.LibraryView, all string) {
 
 // libraryField finds what of a list has a word, as Music's field does, a
 // moment after the last key: the page shown is then the list looking for it.
-func (a *app) libraryField(base string, v music.LibraryView, placeholder string) {
+func (a *app) libraryField(base string, viewFn func() music.LibraryView, placeholder string) {
 	c := ui.Current()
 	p := appPalette
 	f := &a.libFind
 	if f.text == nil {
 		f.text = ui.NewSignal("")
 	}
-	if f.base != base || v.Term != f.applied {
-		// Another list, or this one opened anew from the sidebar.
-		if f.cancel != nil {
-			f.cancel()
-			f.cancel = nil
-		}
-		f.base, f.applied = base, v.Term
-		if f.text.Peek() != v.Term {
-			// Sync input outside reactive tracking via Post to avoid owned writes during mount.
-			term := v.Term
-			c.Post(func() {
-				if f.base == base && f.applied == term {
-					f.text.Set(term)
-				}
-			})
+	syncFromView := func(v music.LibraryView) {
+		if f.base != base || v.Term != f.applied {
+			// Another list, or this one opened anew from the sidebar.
+			if f.cancel != nil {
+				f.cancel()
+				f.cancel = nil
+			}
+			f.base, f.applied = base, v.Term
+			if strings.TrimSpace(f.text.Peek()) != v.Term {
+				// Sync input outside reactive tracking via Post to avoid owned writes during mount.
+				term := v.Term
+				c.Post(func() {
+					if f.base == base && f.applied == term {
+						f.text.Set(term)
+					}
+				})
+			}
 		}
 	}
+	ui.Watch(viewFn, func(v, _ music.LibraryView) {
+		syncFromView(v)
+	})
 	focused := ui.NewSignal(false)
 	field := ui.Row().Style(
 		style.Width(220), style.Height(30), style.Radius(8), style.Align(style.Stretch), style.NoShrink(true),
@@ -185,6 +201,7 @@ func (a *app) libraryField(base string, v music.LibraryView, placeholder string)
 	field.Children(func() {
 		in := ui.TextInputBase(f.text)
 		a.libFindBox = in
+		a.trackTextInput(in.Element)
 		in.Placeholder(T(placeholder)).Key("find").Style(
 			style.Grow(1), style.MinWidth(0), style.PaddingStart(29), style.FontSize(13),
 			style.PaddingEnd(func() float32 {
@@ -233,9 +250,9 @@ func (a *app) libraryField(base string, v music.LibraryView, placeholder string)
 		}
 		apply := func() {
 			f.cancel = nil
-			f.applied = txt
-			next := v
-			next.Term = strings.TrimSpace(txt)
+			next := ui.Untrack(viewFn)
+			next.Term = trimmed
+			f.applied = trimmed
 			a.showLibrary(base, next)
 		}
 		// Emptied, the whole list comes back at once.

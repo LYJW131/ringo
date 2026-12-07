@@ -35,7 +35,15 @@ func init() {
 					os.WriteFile(filepath.Join(dir, fmt.Sprintf("%02d-%s.png", n, name)), png, 0o644)
 				}
 			}
-			step := func(fn func()) { mygo.RunOnMain(func() { fn(); a.redraw() }) }
+			step := func(fn func()) {
+				done := make(chan struct{})
+				a.win.Update(func() {
+					defer close(done)
+					fn()
+					a.redraw()
+				})
+				<-done
+			}
 			// A page is asked for, then shown once its pictures have had
 			// time to come.
 			page := func(name string, r route, wait time.Duration) {
@@ -67,7 +75,9 @@ func init() {
 			if id := os.Getenv("MM_SHOTS_PLAYLIST"); id != "" {
 				page("playlist", route{page: pagePlaylist, id: id}, 6*time.Second)
 			}
-			if !a.library.signedOut() {
+			var signedOut bool
+			step(func() { signedOut = a.library.signedOut() })
+			if !signedOut {
 				for _, p := range []string{music.PageRecentlyAdded, music.PageLibraryArtist, music.PageLibraryAlbums, music.PageLibrarySongs, music.PageMadeForYou, music.PageAllPlaylists} {
 					page(p[len("library:"):], browse(p), 6*time.Second)
 				}

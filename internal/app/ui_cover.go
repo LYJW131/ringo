@@ -37,9 +37,11 @@ type coverState struct {
 	decided bool
 	// The song the cover shows, where it is in the play order, and where
 	// its cover goes as another comes.
-	track string
-	at    int
-	exitX float32
+	track         string
+	at            int
+	exitX         float32
+	exitedByFling bool
+	flungExitX    float32
 }
 
 func (cs *coverState) ensure() {
@@ -104,58 +106,75 @@ var coverSlide = ui.Animation{Spring: ui.SpringOptions{Duration: 520 * time.Mill
 // trackpad that sends no momentum after it.
 const swipeRest = 140 * time.Millisecond
 
-// npCover shows the cover of the playing track, size across, which the pointer
+// npCover shows the cover of the playing track, sizeFn across, which the pointer
 // tilts, drags and flings.
-func (a *app) npCover(artFn func() *artwork, size float32) {
+func (a *app) npCover(artFn func() *artwork, sizeFn func() float32) {
 	cs := &a.npCoverState
 	cs.ensure()
 	type coverStateKey struct {
 		id  string
 		gen int
 	}
-	ui.DynamicOn(func() coverStateKey {
-		a.playRev.Get()
-		id := ""
-		if tr := a.pl.Current(); tr != nil {
-			id = tr.ID
+	ui.Box().Style(s.Width(sizeFn), s.Height(sizeFn), s.AlignSelf(s.Start)).ChildExit(s.Dynamic(func() s.Attr {
+		if cs.exitedByFling {
+			return s.Of(s.X(cs.flungExitX), s.Opacity(0))
 		}
-		return coverStateKey{id: id, gen: cs.gen.Get()}
-	}, func(k coverStateKey) {
-		tr := a.pl.Current()
-		if tr == nil {
-			return
-		}
-		a.npCoverInner(tr, artFn, size, k.gen)
+		return s.Of(s.X(cs.exitX), s.Scale(0.92), s.Opacity(0))
+	})).Children(func() {
+		ui.DynamicOn(func() coverStateKey {
+			a.playRev.Get()
+			id := ""
+			if tr := a.pl.Current(); tr != nil {
+				id = tr.ID
+			}
+			return coverStateKey{id: id, gen: cs.gen.Get()}
+		}, func(k coverStateKey) {
+			tr := a.pl.Current()
+			if tr == nil {
+				return
+			}
+			a.npCoverInner(tr, artFn, sizeFn, k.gen)
+		})
 	})
 }
 
-func (a *app) npCoverInner(tr *music.Track, artFn func() *artwork, size float32, gen int) {
+func (a *app) npCoverInner(tr *music.Track, artFn func() *artwork, sizeFn func() float32, gen int) {
 	c := ui.Current()
 	cs, pl := &a.npCoverState, a.pl
-	far := size * 1.5 // where a cover flies off to
+	curSize := func() float32 { return max(sizeFn(), 1) }
+	farFn := func() float32 { return curSize() * 1.5 } // where a cover flies off to
 	fling := func(dir int) {
 		cs.flung = dir
-		cs.off.Set(ui.Point{X: -float32(dir) * far})
+		cs.off.Set(ui.Point{X: -float32(dir) * farFn()})
 	}
 
 	entering := cs.enter != 0
 	var enterX float32
+	var startX float32
 	if entering {
-		// A new cover starts where it comes in from and springs to rest.
-		startX := cs.enter
+		// A new cover starts where it comes in from and springs to rest once laid out.
+		startX = cs.enter
 		cs.enter = 0
+		cs.dragging = ui.NewSignal(false)
 		cs.off = ui.NewSignal(ui.Point{X: startX})
 		cs.shown = ui.NewSignal(ui.Point{X: startX})
-		off := cs.off
-		c.Post(func() { off.Set(ui.Point{}) })
+	} else {
+		cs.exitedByFling = false
+		cs.flung = 0
+		cs.swipe = 0
+		cs.decided = false
+		cs.dragging = ui.NewSignal(false)
+		cs.off = ui.NewSignal(ui.Point{})
+		cs.shown = ui.NewSignal(ui.Point{})
 	}
 	// Another song, not flung to, comes in from the side it is on in the
 	// play order, and the cover before goes off the other way.
 	if order, at := pl.PlayOrder(); cs.track != tr.ID {
 		if cs.track != "" && !entering {
 			dir := float32(stepDir(cs.at, at, len(order)))
-			cs.exitX = -dir * size * 0.5
-			enterX = dir * size * 0.5
+			sz0 := ui.Untrack(curSize)
+			cs.exitX = -dir * sz0 * 0.5
+			enterX = dir * sz0 * 0.5
 		}
 		cs.track, cs.at = tr.ID, at
 	}
@@ -168,23 +187,23 @@ func (a *app) npCoverInner(tr *music.Track, artFn func() *artwork, size float32,
 	}
 
 	tilt := ui.Animation{Spring: ui.SpringOptions{Duration: 500 * time.Millisecond, Bounce: 0.2}}
-	reduce := c.Preferences().ReduceMotion
 	ry := ui.AnimateTo(func() float32 {
-		if reduce {
+		if c.Preferences().ReduceMotion {
 			return 0
 		}
+		sz := curSize()
 		tx := float32(0)
 		if overFn() && !cs.dragging.Get() {
-			tx = clamp1(ptrPos.Get().X/size*2 - 1)
+			tx = clamp1(ptrPos.Get().X/sz*2 - 1)
 		}
-		swing := clamp1(cs.shown.Get().X/size) * 16
+		swing := clamp1(cs.shown.Get().X/sz) * 16
 		return tx*7 + swing
 	}, tilt)
 	rx := ui.AnimateTo(func() float32 {
-		if reduce || !overFn() || cs.dragging.Get() {
+		if c.Preferences().ReduceMotion || !overFn() || cs.dragging.Get() {
 			return 0
 		}
-		ty := clamp1(ptrPos.Get().Y/size*2 - 1)
+		ty := clamp1(ptrPos.Get().Y/curSize()*2 - 1)
 		return -ty * 7
 	}, tilt)
 	shine := ui.AnimateTo(func() float32 {
@@ -197,21 +216,18 @@ func (a *app) npCoverInner(tr *music.Track, artFn func() *artwork, size float32,
 	gy := ui.AnimateTo(func() float32 { return ptrPos.Get().Y }, tilt)
 
 	slideAttrs := []s.Attr{
-		s.Width(size), s.Height(size), s.AlignSelf(s.Start),
+		s.Position(s.Absolute), s.Top(0), s.Left(0), s.Width(sizeFn), s.Height(sizeFn),
 		ui.Animate(&ui.Transition{Pose: true, Colors: true, Opacity: true, Animation: coverSlide}),
+		s.Exit(s.Opacity(0)),
 	}
 	if enterX != 0 {
 		slideAttrs = append(slideAttrs, s.Enter(s.X(enterX), s.Scale(0.92), s.Opacity(0)))
-	}
-	if cs.flung == 0 {
-		exitX := cs.exitX
-		slideAttrs = append(slideAttrs, s.Exit(s.X(exitX), s.Scale(0.92), s.Opacity(0)))
 	}
 
 	var wrap ui.Element
 	ui.Box().Key(coverKey{tr.ID, gen}).Style(slideAttrs...).Children(func() {
 		wrap = ui.Box().Key("drag").Style(
-			s.Width(size), s.Height(size),
+			s.Width(sizeFn), s.Height(sizeFn),
 			s.Cursor(func() s.CursorShape {
 				if overFn() || cs.dragging.Get() {
 					return s.CursorGrab
@@ -219,7 +235,7 @@ func (a *app) npCoverInner(tr *music.Track, artFn func() *artwork, size float32,
 				return s.CursorDefault
 			}),
 			ui.LiveOpacity(func() float32 {
-				f := float32(math.Abs(float64(cs.shown.Get().X))) / far
+				f := float32(math.Abs(float64(cs.shown.Get().X))) / farFn()
 				if f > 0.01 {
 					return 1 - 0.85*min(f, 1)
 				}
@@ -235,10 +251,11 @@ func (a *app) npCoverInner(tr *music.Track, artFn func() *artwork, size float32,
 		Dragging: cs.dragging,
 		Shown:    cs.shown,
 		Snap: func(p ui.Point) ui.Point {
+			sz := ui.Untrack(curSize)
 			switch {
-			case p.X < -size*0.4:
+			case p.X < -sz*0.4:
 				fling(1)
-			case p.X > size*0.4:
+			case p.X > sz*0.4:
 				fling(-1)
 			default:
 				return ui.Point{}
@@ -247,6 +264,18 @@ func (a *app) npCoverInner(tr *music.Track, artFn func() *artwork, size float32,
 		},
 		Animation: coverSwing,
 	})
+	if entering {
+		off := cs.off
+		ui.OnFrame(func(ui.Frame) bool {
+			if wrap.Bounds().W <= 0 {
+				return true
+			}
+			if !cs.dragging.Peek() {
+				off.Set(ui.Point{})
+			}
+			return false
+		})
+	}
 
 	// Two fingers swiping across the trackpad move it as a drag does.
 	var cancelSwipe func()
@@ -260,13 +289,14 @@ func (a *app) npCoverInner(tr *music.Track, artFn func() *artwork, size float32,
 		if !ev.Precise || cs.flung != 0 {
 			return false
 		}
+		sz := ui.Untrack(curSize)
 		if ev.Momentum {
 			if cs.swipe != 0 {
 				if cancelSwipe != nil {
 					cancelSwipe()
 					cancelSwipe = nil
 				}
-				a.letSwipeGo(size, fling)
+				a.letSwipeGo(sz, fling)
 			}
 			return cs.decided
 		}
@@ -276,23 +306,25 @@ func (a *app) npCoverInner(tr *music.Track, artFn func() *artwork, size float32,
 		cs.decided = false
 		cs.swipe -= ev.DX
 		cs.swipeAt = c.Now()
-		cs.off.Set(ui.Point{X: rubber(cs.swipe, size)})
+		cs.off.Set(ui.Point{X: rubber(cs.swipe, sz)})
 		if cancelSwipe != nil {
 			cancelSwipe()
 		}
 		cancelSwipe = c.After(swipeRest, func() {
 			cancelSwipe = nil
 			if cs.swipe != 0 {
-				a.letSwipeGo(size, fling)
+				a.letSwipeGo(ui.Untrack(curSize), fling)
 			}
 		})
 		return true
 	})
 
 	ui.Watch(cs.shown.Get, func(at, _ ui.Point) {
+		far := ui.Untrack(farFn)
 		if cs.flung != 0 && math.Abs(float64(at.X)) >= float64(far)*0.97 {
 			// Gone: the next cover comes in from the other side.
 			dir := cs.flung
+			cs.exitedByFling, cs.flungExitX = true, at.X
 			cs.flung, cs.enter = 0, float32(dir)*far
 			c.Post(func() {
 				cs.gen.Set(cs.gen.Peek() + 1)
@@ -318,7 +350,7 @@ func (a *app) npCoverInner(tr *music.Track, artFn func() *artwork, size float32,
 			return sc
 		}, ui.Animation{Spring: ui.SpringOptions{Duration: 600 * time.Millisecond, Bounce: 0.25}})
 
-		radiusFn := func() float32 { return a.npRadius(16, size) }
+		radiusFn := func() float32 { return a.npRadius(16, curSize()) }
 		getArt := artFn
 		in := artIn(func() *ui.Bitmap { return bitmap(getArt()) })
 		missingFn := func() bool {
@@ -359,7 +391,11 @@ func (a *app) npCoverInner(tr *music.Track, artFn func() *artwork, size float32,
 		)
 		box.Children(func() {
 			ui.Show(missingFn, func() {
-				ui.Icon(iconNote).Style(s.Width(size*0.3), s.Height(size*0.3), s.TextColor(white.Alpha(0.32)))
+				ui.Icon(iconNote).Style(
+					s.Width(func() float32 { return curSize() * 0.3 }),
+					s.Height(func() float32 { return curSize() * 0.3 }),
+					s.TextColor(white.Alpha(0.32)),
+				)
 			})
 			ui.Show(func() bool { return bitmap(getArt()) != nil }, func() {
 				ui.Image(func() ui.ImageSource { return bitmap(getArt()) }).Fit(ui.Cover).Style(
@@ -368,14 +404,16 @@ func (a *app) npCoverInner(tr *music.Track, artFn func() *artwork, size float32,
 					ui.LiveOpacity(in),
 				)
 			})
-			a.motionOver(box, songMoving(tr), size, size, stageMotion(), 16)
+			initSize := max(ui.Untrack(curSize), 440)
+			a.motionOver(box, songMoving(tr), initSize, initSize, stageMotion(), 16)
 			ui.Show(func() bool { return shine.Get() > 0.01 }, func() {
+				var glareRadius float32
 				glare := ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
 					sh := shine.Peek()
 					if sh <= 0.01 {
 						return
 					}
-					glareShader().Draw(p, r, shader.Options{Radius: radiusFn(), Uniforms: map[string]any{
+					glareShader().Draw(p, r, shader.Options{Radius: glareRadius, Uniforms: map[string]any{
 						"Center": [2]float32{gx.Peek(), gy.Peek()}, "Core": r.W * 0.16, "Sigma": r.W * 0.225, "Alpha": 0.26 * sh,
 					}})
 				})
@@ -383,6 +421,7 @@ func (a *app) npCoverInner(tr *music.Track, artFn func() *artwork, size float32,
 					shine.Get()
 					gx.Get()
 					gy.Get()
+					glareRadius = radiusFn()
 					glare.Repaint()
 				})
 			})

@@ -184,6 +184,19 @@ func roundButton(size float32, color style.Color, label string) ui.Element {
 	).Label(label)
 }
 
+// roundButtonDynamic is roundButton with reactive color and accessible label.
+func roundButtonDynamic(size float32, color func() style.Color, label func() string) ui.Element {
+	return ui.ButtonBase().Style(
+		style.Width(size+16), style.Height(size+16),
+		style.Align(style.Center), style.Justify(style.Center),
+		style.Radius(999), style.TextColor(color),
+		style.Background(style.Transparent),
+		style.Hover(style.Background(style.RGBA(128, 128, 128, 0.14))),
+		style.Pressed(style.Scale(0.88)),
+		ui.Animate(&ui.Transition{Colors: true, Pose: true, Animation: ui.Snappy}),
+	).Label(label)
+}
+
 // pillHoverColor derives the hovered fill for pillButton without calling Mix on
 // symbolic LightDark tokens (which would blend against black).
 func pillHoverColor(bg style.Color) style.Color {
@@ -253,6 +266,20 @@ func artIn(bmp func() *ui.Bitmap) *ui.Animated {
 func (a *app) coverAt(url string, px int, size, radius float32, high bool) ui.Element {
 	p := appPalette
 	key := sized(url, px)
+	if key == "" {
+		box := ui.Box().Style(
+			style.Width(size), style.Height(size), style.Radius(radius),
+			style.Align(style.Center), style.Justify(style.Center),
+			style.Background(p.hover),
+		)
+		box.Children(func() {
+			ui.Icon(iconNote).Style(
+				style.Width(size*0.3), style.Height(size*0.3),
+				style.TextColor(p.faint),
+			)
+		})
+		return box
+	}
 	sig := a.art.signal(key)
 	getBmp := func() *ui.Bitmap {
 		if sig != nil {

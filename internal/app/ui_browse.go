@@ -1,6 +1,7 @@
 package app
 
 import (
+	"hash/fnv"
 	"slices"
 	"strings"
 	"time"
@@ -74,6 +75,9 @@ func (a *app) loadBrowse(page string, again bool) {
 		a.post(func() {
 			d.loading = false
 			if d.gen != gen {
+				if d.page == nil && a.library.browses[page] == d {
+					a.loadBrowse(page, true)
+				}
 				return
 			}
 			if err != nil {
@@ -145,7 +149,207 @@ func joinPages(page, next *music.Browse) *music.Browse {
 }
 
 func (a *app) browsePage() {
-	a.browseView(a.route.Peek().id)
+	id := a.route.Peek().id
+	if base, _ := music.ParseLibraryPage(id); libraryWords[base].find != "" {
+		a.sortableBrowseView(base)
+		return
+	}
+	a.browseView(id)
+}
+
+// sortableBrowseView keeps a library Albums or Songs page in one persistent
+// list across sort, filter, loading, error, and empty states so libraryHeader
+// and its filter input stay mounted with keyboard focus intact.
+func (a *app) sortableBrowseView(base string) {
+	c := ui.Current()
+	sz := c.Size()
+	idFn := func() string {
+		r := a.route.Get()
+		if r.page == pageBrowse {
+			if b, _ := music.ParseLibraryPage(r.id); b == base {
+				return r.id
+			}
+		}
+		return a.libraryPage(base)
+	}
+	ui.Watch(idFn, func(cur, prev string) {
+		if prev != "" && cur != prev && a.trackScroll != nil {
+			a.trackScroll.ScrollTo(0, 0)
+		}
+	})
+	var curPage *music.Browse
+	var curSecs []music.Section
+	var curData *browseData
+	var curLoaded int
+	var curRows int
+	var curWidth float32
+
+	itemsFn := func() []browseListItem {
+		id := idFn()
+		a.browseRev.Get()
+		d := a.library.browses[id]
+		w := sz.Get().Width
+		curData, curWidth = d, w
+		if d == nil || d.page == nil {
+			curPage, curSecs, curLoaded = nil, nil, 1
+			if d != nil && !d.loading {
+				curRows = 2
+				return []browseListItem{
+					{key: browseListKey{kind: 0, index: 0}},
+					{key: browseListKey{kind: 5, index: 1}, err: d.err, end: true},
+				}
+			}
+			curRows = 2
+			return []browseListItem{
+				{key: browseListKey{kind: 0, index: 0}},
+				{key: browseListKey{kind: 6, index: 1}, end: true},
+			}
+		}
+		page := d.page
+		secs := page.Sections
+		layout := a.shelfLayoutFor(secs, false, w)
+		pending := 0
+		if d.next.more && d.next.err == "" {
+			pending = a.pendingRowsFor(page, w)
+		}
+		foot := (d.next.more || d.next.err != "") && pending == 0
+		empty := page.Next == "" && len(layout) == 0
+		rows := len(layout) + 1 + pending
+		if empty {
+			rows++
+		}
+		if foot {
+			rows++
+		}
+		curPage, curSecs, curLoaded, curRows = page, secs, len(layout)+1, rows
+
+		items := make([]browseListItem, rows)
+		items[0] = browseListItem{key: browseListKey{kind: 0, index: 0}}
+		pos := 1
+		if empty {
+			items[pos] = browseListItem{key: browseListKey{kind: 4, index: pos}, end: pos == rows-1}
+			pos++
+		}
+		for i, r := range layout {
+			var songTracks []music.Track
+			if r.kind == rowSong && r.section >= 0 && r.section < len(secs) {
+				songTracks = a.sectionTracks(secs, r.section).tracks
+			}
+			items[pos] = browseListItem{
+				key:        browseListKey{kind: 1, index: i + 1},
+				row:        r,
+				contentSig: browseRowSigWith(secs, r, w, songTracks),
+				end:        pos == rows-1,
+			}
+			pos++
+		}
+		for i := range pending {
+			items[pos] = browseListItem{
+				key:        browseListKey{kind: 2, index: i},
+				pendingIdx: i,
+				end:        pos == rows-1,
+			}
+			pos++
+		}
+		if foot {
+			items[pos] = browseListItem{key: browseListKey{kind: 3, index: 0}, end: true}
+		}
+		return items
+	}
+
+	list := ui.List(itemsFn, func(it browseListItem) browseListKey { return it.key }, func(it browseListItem, _ ui.ListRow) {
+		switch it.key.kind {
+		case 0:
+			ui.Column().Style(style.Padding(0, 12, 0, 12)).Children(func() {
+				a.startMark()
+				a.libraryHeader(&music.Browse{}, base)
+			})
+		case 6:
+			ui.Column().Children(func() {
+				a.librarySkeleton(a.pageShimmer(), base)
+				a.endMark()
+			})
+		case 5:
+			errMsg := it.err
+			ui.Column().Children(func() {
+				a.failure(ui.Column().Style(
+					style.Dynamic(func() style.Attr {
+						a.playRev.Get()
+						return style.Padding(a.vacantUnder(browseHead, sz.Get().Height), 12, 40, 12)
+					}),
+				), errMsg, func() { a.loadBrowse(ui.Untrack(idFn), true) })
+				a.endMark()
+			})
+		case 4:
+			ui.Column().Style(style.Padding(0, 12, 0, 12)).Children(func() {
+				a.empty(glyphNote, T("No items"), browseHead)
+				a.endMark()
+			})
+		default:
+			ui.Column().Children(func() {
+				switch it.key.kind {
+				case 3:
+					if curData != nil {
+						d := curData
+						a.pageFoot(&d.next, a.browseRev, func() { a.loadNext(d) })
+					}
+				case 2:
+					if curPage != nil {
+						a.pendingRow(curPage, it.pendingIdx)
+					}
+				default:
+					a.shelfRowLive(curSecs, it.row, curWidth, func() []music.Section { return curSecs })
+				}
+				if it.end {
+					a.endMark()
+				}
+			})
+		}
+	}).Style(
+		style.Grow(1),
+		style.Dynamic(func() style.Attr {
+			a.playRev.Get()
+			top, bottom := a.insets()
+			return style.Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12)
+		}),
+	)
+	top, bottom := a.insets()
+	list.Key(route{page: pageBrowse, id: base}).TrackScroll(a.trackScroll).ScrollbarInsets(style.Pad(top, 0, bottom, 0))
+	a.trackListView = list
+	a.watchPageEdges(a.trackScroll)
+	a.pageBars(list.Element, a.trackScroll, func() int {
+		a.browseRev.Get()
+		_ = idFn()
+		return curRows
+	})
+	checkMore := func() {
+		if curData != nil && curPage != nil && curData.next.more && !curData.next.loading && curData.next.err == "" && a.wantsMore(curPage, curLoaded) {
+			a.loadNext(curData)
+		}
+	}
+	ui.Watch(func() [2]float32 {
+		_ = idFn()
+		return [2]float32{a.trackScroll.Y(), float32(a.browseRev.Get())}
+	}, func(cur, prev [2]float32) {
+		if curData == nil || curPage == nil || !curData.next.more || curData.next.loading || curData.next.err != "" {
+			return
+		}
+		if a.wantsMore(curPage, curLoaded) {
+			a.loadNext(curData)
+			return
+		}
+		if dy := cur[0] - prev[0]; dy > 0 {
+			first, last := a.trackListVisible()
+			if h := list.Bounds().H; h > 0 && last >= first {
+				span := last - first + 1
+				estLast := last + int(dy/(h/float32(span))) + 1
+				if curLoaded-1-estLast <= aheadScreens*span {
+					a.loadNext(curData)
+				}
+			}
+		}
+	})
+	c.Post(checkMore)
 }
 
 // browseView shows the page id of the source's, as it loads.
@@ -155,7 +359,6 @@ func (a *app) browseView(id string) {
 		loaded bool
 		failed bool
 		err    string
-		gen    int
 	}
 	ui.DynamicOn(func() browseViewState {
 		a.browseRev.Get()
@@ -167,7 +370,6 @@ func (a *app) browseView(id string) {
 			loaded: d.page != nil,
 			failed: d.page == nil && !d.loading,
 			err:    d.err,
-			gen:    d.gen,
 		}
 	}, func(st browseViewState) {
 		d := a.library.browses[id]
@@ -319,27 +521,29 @@ func (a *app) wideHeader(page *music.Browse) {
 		return min(shelfMetricsFor(sz.Get().Width).inner*0.36, 320)
 	}
 	wideKey := sized(music.Wide(page.WideURL, wideArt, wideArt*9/16), wideArt)
-	sig := a.art.signal(wideKey)
-	getBmp := func() *ui.Bitmap {
-		if sig != nil {
-			sig.Get()
-		}
-		return bitmap(a.art.get(wideKey, false))
-	}
-	in := artIn(getBmp)
 	ui.Box().Style(
 		style.Height(hFn), style.Radius(artRadius+3), style.Margin(0, 0, 26, 0),
 		style.Background(hexColor(page.Colors.BG, p.hover)),
 	).Children(func() {
-		ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Radius(artRadius+3)).Children(func() {
-			ui.Show(func() bool { return getBmp() != nil }, func() {
-				ui.Image(func() ui.ImageSource { return getBmp() }).Fit(ui.Cover).Style(
-					style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
-					style.Radius(artRadius+3),
-					ui.LiveOpacity(in),
-				)
+		if wideKey != "" {
+			sig := a.art.signal(wideKey)
+			getBmp := func() *ui.Bitmap {
+				if sig != nil {
+					sig.Get()
+				}
+				return bitmap(a.art.get(wideKey, false))
+			}
+			in := artIn(getBmp)
+			ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Radius(artRadius+3)).Children(func() {
+				ui.Show(func() bool { return getBmp() != nil }, func() {
+					ui.Image(func() ui.ImageSource { return getBmp() }).Fit(ui.Cover).Style(
+						style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
+						style.Radius(artRadius+3),
+						ui.LiveOpacity(in),
+					)
+				})
 			})
-		})
+		}
 		ui.Box().Style(
 			style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0),
 			style.Height(func() float32 { return hFn() * 0.55 }),
@@ -481,20 +685,198 @@ func (a *app) pendingRow(page *music.Browse, i int) {
 }
 
 type browseListKey struct {
-	kind  int // 0=header, 1=row, 2=pending, 3=foot
+	kind  int // 0=header, 1=row, 2=pending, 3=foot, 4=empty, 5=failure, 6=skeleton
 	index int
-	width int
-	end   bool
-	empty bool
 }
 
 type browseListItem struct {
 	key        browseListKey
-	page       *music.Browse
-	secs       []music.Section
 	row        browseRow
+	contentSig uint64
 	pendingIdx int
 	end        bool
+	err        string
+}
+
+func browseHeaderSig(page *music.Browse, empty bool) uint64 {
+	if page == nil {
+		return 0
+	}
+	h := fnv.New64a()
+	write := func(s string) {
+		_, _ = h.Write([]byte(s))
+		_, _ = h.Write([]byte{0})
+	}
+	write(page.Title)
+	write(page.Subtitle)
+	write(page.Description)
+	write(page.ImageURL)
+	write(page.WideURL)
+	write(page.Artist)
+	if empty {
+		_, _ = h.Write([]byte{1})
+	}
+	return h.Sum64()
+}
+
+// browseRowSig hashes the visible content and layout parameters of r so
+// in-place updates (playlist renames, cover backfills, section changes) rebuild
+// only the affected row while pagination and unrelated rev bumps preserve
+// unchanged rows.
+func browseRowSig(secs []music.Section, r browseRow, w float32) uint64 {
+	return browseRowSigWith(secs, r, w, nil)
+}
+
+func browseRowSigWith(secs []music.Section, r browseRow, w float32, songTracks []music.Track) uint64 {
+	if r.section < 0 || r.section >= len(secs) {
+		return 0
+	}
+	sec := &secs[r.section]
+	h := fnv.New64a()
+	write := func(s string) {
+		_, _ = h.Write([]byte(s))
+		_, _ = h.Write([]byte{0})
+	}
+	writeInt := func(n int) {
+		var b [8]byte
+		u := uint64(n)
+		for i := range 8 {
+			b[i] = byte(u >> (8 * i))
+		}
+		_, _ = h.Write(b[:])
+	}
+	writeTrack := func(tr *music.Track) {
+		if tr == nil {
+			return
+		}
+		write(tr.ID)
+		write(tr.Name)
+		write(tr.Album.Name)
+		write(tr.Album.ImageURL)
+		writeInt(int(tr.Duration))
+		if tr.Unavailable {
+			writeInt(1)
+		}
+		for i := range tr.Artists {
+			write(tr.Artists[i].Name)
+		}
+	}
+	writeItem := func(it *music.Item) {
+		write(it.ID)
+		write(it.Kind)
+		write(it.Title)
+		write(it.Subtitle)
+		write(it.ImageURL)
+		write(it.Badge)
+		write(it.Note)
+		write(it.Page)
+	}
+	writeInt(int(r.kind))
+	writeInt(r.from)
+	writeInt(r.to)
+	if r.spaced {
+		writeInt(1)
+	}
+	switch r.kind {
+	case rowTitle:
+		write(sec.Title)
+		write(sec.Subtitle)
+		write(sec.Kicker)
+		write(sec.MorePage)
+		if sec.Seed != nil {
+			writeItem(sec.Seed)
+		}
+	case rowShelf, rowGrid, rowTiles:
+		// These rows compute pixel card widths from the window width.
+		writeInt(int(w))
+		write(sec.Title)
+		write(sec.Style)
+		if r.kind == rowShelf {
+			writeInt(len(sec.Items))
+			for i := range sec.Items {
+				writeItem(&sec.Items[i])
+			}
+		} else {
+			for i := max(0, r.from); i < min(r.to, len(sec.Items)); i++ {
+				writeItem(&sec.Items[i])
+			}
+		}
+	case rowFeatured:
+		writeInt(len(sec.Items))
+		for i := range sec.Items {
+			writeItem(&sec.Items[i])
+		}
+	case rowSong:
+		// shelfLayoutFor emits one rowSong per converted track with from == to.
+		if songTracks != nil {
+			if r.from >= 0 && r.from < len(songTracks) {
+				writeTrack(&songTracks[r.from])
+			}
+		} else if r.from >= 0 {
+			seen := 0
+			for i := range sec.Items {
+				if tr := sec.Items[i].Track; tr != nil && (sec.Items[i].Kind == music.ItemSong || sec.Items[i].Kind == music.ItemVideo) {
+					if seen == r.from {
+						writeTrack(tr)
+						break
+					}
+					seen++
+				}
+			}
+		}
+	case rowLink:
+		writeInt(shelfMetricsFor(w).linkColumns())
+		for i := max(0, r.from); i < min(r.to, len(sec.Items)); i++ {
+			writeItem(&sec.Items[i])
+		}
+	case rowText:
+		write(sec.Title)
+		write(sec.Subtitle)
+	case rowTrack:
+		// Legacy track layout emits one rowTrack per track with from == to.
+		if r.from >= 0 && r.from < len(sec.Tracks) {
+			writeTrack(&sec.Tracks[r.from])
+		}
+	case rowEmpty:
+		write(sec.Empty)
+	case rowAlbums:
+		writeInt(columnsFor(w, 156))
+		for i := max(0, r.from); i < min(r.to, len(sec.Albums)); i++ {
+			write(sec.Albums[i].ID)
+			write(sec.Albums[i].Name)
+			write(sec.Albums[i].ImageURL)
+		}
+	case rowArtists:
+		writeInt(columnsFor(w, 156))
+		for i := max(0, r.from); i < min(r.to, len(sec.Artists)); i++ {
+			write(sec.Artists[i].ID)
+			write(sec.Artists[i].Name)
+			write(sec.Artists[i].ImageURL)
+		}
+	case rowPlaylists:
+		writeInt(columnsFor(w, 156))
+		for i := max(0, r.from); i < min(r.to, len(sec.Playlists)); i++ {
+			write(sec.Playlists[i].ID)
+			write(sec.Playlists[i].Name)
+			write(sec.Playlists[i].ImageURL)
+		}
+	case rowStations:
+		writeInt(columnsFor(w, 156))
+		for i := max(0, r.from); i < min(r.to, len(sec.Stations)); i++ {
+			write(sec.Stations[i].ID)
+			write(sec.Stations[i].Name)
+			write(sec.Stations[i].ImageURL)
+		}
+	case rowLinks:
+		writeInt(columnsFor(w, 156))
+		for i := max(0, r.from); i < min(r.to, len(sec.Links)); i++ {
+			write(sec.Links[i].Page)
+			write(sec.Links[i].Title)
+			write(sec.Links[i].Subtitle)
+			write(sec.Links[i].ImageURL)
+		}
+	}
+	return h.Sum64()
 }
 
 // browseRows shows a page under a header, which scrolls with it, and asks
@@ -505,17 +887,18 @@ func (a *app) browseRows(pageFn func() *music.Browse, pageID string, header func
 	c := ui.Current()
 	sz := c.Size()
 	var curPage *music.Browse
+	var curSecs []music.Section
 	var curLoaded int
 	var curRows int
+	var curWidth float32
 
 	itemsFn := func() []browseListItem {
 		page := pageFn()
 		if page == nil {
-			curPage, curLoaded, curRows = nil, 0, 0
+			curPage, curSecs, curLoaded, curRows = nil, nil, 0, 0
 			return nil
 		}
 		w := sz.Get().Width
-		wi := int(w)
 		secs := page.Sections
 		if pageID == music.PageRecentlyAdded {
 			secs = addedSections(secs, c.Now())
@@ -526,40 +909,44 @@ func (a *app) browseRows(pageFn func() *music.Browse, pageID string, header func
 			pending = a.pendingRowsFor(page, w)
 		}
 		foot := d != nil && (d.next.more || d.next.err != "") && pending == 0
+		empty := page.Next == "" && len(layout) == 0
 		rows := len(layout) + 1 + pending
 		if foot {
 			rows++
 		}
-		curPage, curLoaded, curRows = page, len(layout)+1, rows
+		curPage, curSecs, curLoaded, curRows, curWidth = page, secs, len(layout)+1, rows, w
 
 		items := make([]browseListItem, rows)
 		items[0] = browseListItem{
-			key:  browseListKey{kind: 0, index: 0, width: wi, empty: page.Next == "" && len(layout) == 0},
-			page: page,
+			key:        browseListKey{kind: 0, index: 0},
+			contentSig: browseHeaderSig(page, empty),
+			end:        rows == 1,
 		}
 		for i := 1; i < rows; i++ {
 			end := i == rows-1
 			switch {
 			case i > len(layout)+pending:
 				items[i] = browseListItem{
-					key:  browseListKey{kind: 3, index: i, width: wi, end: end},
-					page: page,
-					end:  end,
+					key: browseListKey{kind: 3, index: 0},
+					end: end,
 				}
 			case i > len(layout):
 				items[i] = browseListItem{
-					key:        browseListKey{kind: 2, index: i, width: wi, end: end},
-					page:       page,
+					key:        browseListKey{kind: 2, index: i - len(layout) - 1},
 					pendingIdx: i - len(layout) - 1,
 					end:        end,
 				}
 			default:
+				r := layout[i-1]
+				var songTracks []music.Track
+				if r.kind == rowSong && r.section >= 0 && r.section < len(secs) {
+					songTracks = a.sectionTracks(secs, r.section).tracks
+				}
 				items[i] = browseListItem{
-					key:  browseListKey{kind: 1, index: i, width: wi, end: end},
-					page: page,
-					secs: secs,
-					row:  layout[i-1],
-					end:  end,
+					key:        browseListKey{kind: 1, index: i},
+					row:        r,
+					contentSig: browseRowSigWith(secs, r, w, songTracks),
+					end:        end,
 				}
 			}
 		}
@@ -577,10 +964,14 @@ func (a *app) browseRows(pageFn func() *music.Browse, pageID string, header func
 
 	list := ui.List(itemsFn, func(it browseListItem) browseListKey { return it.key }, func(it browseListItem, _ ui.ListRow) {
 		if it.key.kind == 0 {
+			page := curPage
+			empty := page != nil && page.Next == "" && curLoaded == 1
 			ui.Column().Style(style.Padding(0, 12, 0, 12)).Children(func() {
 				a.startMark()
-				header(it.page)
-				if !it.key.empty {
+				if page != nil {
+					header(page)
+				}
+				if !empty {
 					return
 				}
 				if strings.HasPrefix(pageID, music.PageSearch) {
@@ -603,9 +994,11 @@ func (a *app) browseRows(pageFn func() *music.Browse, pageID string, header func
 			case 3:
 				a.pageFoot(&d.next, a.browseRev, func() { a.loadNext(d) })
 			case 2:
-				a.pendingRow(it.page, it.pendingIdx)
+				if curPage != nil {
+					a.pendingRow(curPage, it.pendingIdx)
+				}
 			default:
-				a.shelfRow(it.secs, it.row)
+				a.shelfRowLive(curSecs, it.row, curWidth, func() []music.Section { return curSecs })
 			}
 			if it.end {
 				a.endMark()
@@ -625,6 +1018,7 @@ func (a *app) browseRows(pageFn func() *music.Browse, pageID string, header func
 	a.watchPageEdges(a.trackScroll)
 	a.pageBars(list.Element, a.trackScroll, func() int {
 		a.browseRev.Get()
+		a.homeRev.Get()
 		return curRows
 	})
 	if checkMore != nil {
