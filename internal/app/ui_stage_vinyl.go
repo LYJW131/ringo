@@ -685,16 +685,14 @@ func paintVinylSpan(p *ui.Painter, x, y, width float32, sp ui.Span, lang string)
 	p.TextSpans(l, spans, x, y, style.Palette.Text)
 }
 
-// vinylStage shows lines on the wheel, in box, the stage, around the deck:
+// vinylStage shows lines on the wheel, in boxSize, the stage, around the deck:
 // with none, as while a song's lyrics are on their way, the deck alone, or
-// with what beside shows to the right of it, from left on.
-func (a *app) vinylStage(box ui.Element, tr *music.Track, lines []lyrics.Line, accentFn func() style.Color, beside func(left float32)) {
+// with what beside shows to the right of it, from leftFn on.
+func (a *app) vinylStage(boxSize ui.Reader[ui.Size], tr *music.Track, lines []lyrics.Line, accentFn func() style.Color, beside func(leftFn func() float32)) {
 	c := ui.Current()
 	pl := a.pl
-	boxSize := box.Size()
 	winSize := c.Size()
 	lang, locale := lyrics.Lang(lines), c.Locale()
-	still := c.Preferences().ReduceMotion
 
 	dims := func() (w, h, unit, size, avail float32) {
 		bs := boxSize.Get()
@@ -724,27 +722,34 @@ func (a *app) vinylStage(box ui.Element, tr *music.Track, lines []lyrics.Line, a
 	// The deck is an element of its own, painted in every frame the record
 	// turns in.
 	deckEl := ui.Box().Key("deck").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
-		_, _, unit, size, avail := dims()
+		var unit, size, avail float32
+		var accent style.Color
+		ui.Untrack(func() int {
+			_, _, unit, size, avail = dims()
+			accent = accentFn()
+			return 0
+		})
 		set := getSet(size, avail)
 		pos := a.vinylPos(p.Now())
-		press := pressingFor(accentFn(), tr)
+		press := pressingFor(accent, tr)
 		a.paintDeck(p, r, unit, tr, press, pos, pl.Duration(), pl.Playing(), set.motionAt(pos).deck)
-		if pl.Playing() && !still {
+		if pl.Playing() && !p.ReduceMotion() {
 			p.AnimationFrame()
 		}
 	})
 	ui.Effect(func() {
 		a.playRev.Get()
+		boxSize.Get()
+		winSize.Get()
 		accentFn()
+		c.Preferences()
 		deckEl.Repaint()
 	})
 
 	if beside != nil {
-		ui.DynamicOn(func() float32 {
+		beside(func() float32 {
 			_, _, unit, _, _ := dims()
 			return (vinylTick + 44) * unit
-		}, func(left float32) {
-			beside(left)
 		})
 		return
 	}
@@ -765,12 +770,16 @@ func (a *app) vinylStage(box ui.Element, tr *music.Track, lines []lyrics.Line, a
 			}
 			return
 		}
-		_, _, _, size, avail := dims()
+		var size, avail float32
+		ui.Untrack(func() int {
+			_, _, _, size, avail = dims()
+			return 0
+		})
 		set := getSet(size, avail)
 		pos := a.vinylPos(c.Now())
 		active, _ := set.wheelAt(pos)
 		switch {
-		case still:
+		case c.Preferences().ReduceMotion:
 			if wheelLoop != nil {
 				wheelLoop.Stop()
 			}
@@ -801,11 +810,15 @@ func (a *app) vinylStage(box ui.Element, tr *music.Track, lines []lyrics.Line, a
 	}
 
 	wheelLoop = ui.OnFrame(func(f ui.Frame) bool {
-		if !pl.Playing() || still {
+		if !pl.Playing() || c.Preferences().ReduceMotion {
 			return false
 		}
 		bump(wheelTick)
-		_, _, _, size, avail := dims()
+		var size, avail float32
+		ui.Untrack(func() int {
+			_, _, _, size, avail = dims()
+			return 0
+		})
 		set := getSet(size, avail)
 		pos := a.vinylPos(f.Now)
 		active, _ := set.wheelAt(pos)
@@ -827,7 +840,13 @@ func (a *app) vinylStage(box ui.Element, tr *music.Track, lines []lyrics.Line, a
 	})
 	wheelLoop.Stop()
 
-	ui.Watch(a.playRev.Get, func(_, _ int) {
+	type wheelWatch struct {
+		play  int
+		still bool
+	}
+	ui.Watch(func() wheelWatch {
+		return wheelWatch{play: a.playRev.Get(), still: c.Preferences().ReduceMotion}
+	}, func(_, _ wheelWatch) {
 		scheduleWheel()
 	})
 	ui.OnCleanup(func() {
@@ -846,6 +865,7 @@ func (a *app) vinylStage(box ui.Element, tr *music.Track, lines []lyrics.Line, a
 		ui.Dynamic(func() {
 			wheelTick.Get()
 			a.playRev.Get()
+			still := c.Preferences().ReduceMotion
 			w, h, unit, size, avail := dims()
 			set := getSet(size, avail)
 			pos := a.vinylPos(c.Now())
@@ -907,7 +927,7 @@ func (a *app) paintVinylLine(p *ui.Painter, r ui.Rect, set *vinylSet, l *vinylLi
 	var m vinylMotion
 	if look.level {
 		m = set.motionAt(pos)
-		if a.pl.Playing() && !look.still {
+		if a.pl.Playing() && !p.ReduceMotion() {
 			p.AnimationFrame()
 		}
 	}

@@ -37,7 +37,7 @@ func (a *app) keepTelemetry(endpoint, headers string) {
 		err := a.plays.Configure(endpoint, headers)
 		a.post(func() {
 			if err != nil {
-				a.toast = Tf("Couldn't keep the setting: %s", err.Error())
+				a.showToast(Tf("Couldn't keep the setting: %s", err.Error()))
 			}
 		})
 	}()

@@ -251,6 +251,7 @@ func (a *app) keepSetting(key, value string) {
 		a.post(func() {
 			if err != nil {
 				a.showToast(Tf("Couldn't keep the setting: %s", err.Error()))
+				a.bumpSettings()
 				return
 			}
 			lib.needsSetup, lib.askedSetup, lib.setupReason = false, false, ""

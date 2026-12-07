@@ -121,7 +121,6 @@ func (a *app) albumPage() {
 	type albumPageKey struct {
 		album   *music.AlbumPage
 		tracks  int
-		width   int
 		loading bool
 		err     string
 	}
@@ -131,15 +130,12 @@ func (a *app) albumPage() {
 		if d == nil {
 			return albumPageKey{loading: true}
 		}
-		tracks, width := 0, 0
+		tracks := 0
 		if d.album != nil {
 			tracks = len(d.album.Tracks)
-			if len(d.album.Sections) > 0 {
-				width = int(sz.Get().Width)
-			}
 		}
-		return albumPageKey{album: d.album, tracks: tracks, width: width, loading: d.loading, err: d.err}
-	}, func(ak albumPageKey) {
+		return albumPageKey{album: d.album, tracks: tracks, loading: d.loading, err: d.err}
+	}, func(_ albumPageKey) {
 		d := a.albums[id]
 		if d == nil || d.album == nil {
 			if d != nil && !d.loading {
@@ -150,15 +146,46 @@ func (a *app) albumPage() {
 			return
 		}
 		page := d.album
-		shelves := a.shelfRowsFor(page.Sections, float32(ak.width))
-		rows := albumRows(page.Tracks, page.Complete != "", len(shelves))
 		various := variousArtists(page)
-		a.detailList(len(rows)+1, page.Album.Colors, func(i int) {
-			if i == 0 {
+		baseRows := albumRows(page.Tracks, page.Complete != "", 0)
+		type alRowKey struct {
+			kind int // 0=header, 1=baseRow, 2=shelf
+			idx  int
+		}
+		type alRowItem struct {
+			key alRowKey
+			row albumRow
+			sig uint64
+		}
+		var curShelves []browseRow
+		var curWidth float32
+		itemsFn := func() []alRowItem {
+			w := sz.Get().Width
+			var shelves []browseRow
+			if len(page.Sections) > 0 {
+				shelves = a.shelfRowsFor(page.Sections, w)
+			}
+			curShelves, curWidth = shelves, w
+			items := make([]alRowItem, 1+len(baseRows)+len(shelves))
+			items[0] = alRowItem{key: alRowKey{kind: 0}}
+			for i, r := range baseRows {
+				items[1+i] = alRowItem{key: alRowKey{kind: 1, idx: i}, row: r}
+			}
+			for i, sr := range shelves {
+				items[1+len(baseRows)+i] = alRowItem{
+					key: alRowKey{kind: 2, idx: i},
+					row: albumRow{kind: albumShelf, i: i},
+					sig: browseRowSig(page.Sections, sr, w),
+				}
+			}
+			return items
+		}
+		detailListDynamic(a, itemsFn, func(it alRowItem) alRowKey { return it.key }, page.Album.Colors, func(it alRowItem, _, _ bool) {
+			if it.key.kind == 0 {
 				a.albumHeader(page)
 				return
 			}
-			r := rows[i-1]
+			r := it.row
 			switch r.kind {
 			case albumDisc:
 				ui.Text(Tf("Disc %d", r.i)).Style(s.FontSize(13), s.FontWeight(700), s.TextColor(appPalette.muted), s.Margin(18, 12, 6, 12))
@@ -169,7 +196,7 @@ func (a *app) albumPage() {
 			case albumComplete:
 				a.albumComplete(page.Complete)
 			case albumShelf:
-				a.sectionsRow(page.Sections, shelves, r.i)
+				a.sectionsRow(page.Sections, curShelves, r.i, curWidth)
 			}
 		})
 	})
@@ -408,16 +435,31 @@ func artistNames(artists []music.Artist) string {
 // albumCard is an album's cover, lifting under the pointer, over its name
 // and the year it came out.
 func (a *app) albumCard(al *music.Album) ui.Element {
+	return a.albumCardSized(al, 0)
+}
+
+// albumCardSized renders an albumCard with an explicit square cover width when
+// w > 0 so virtualized ui.List rows compute exact row heights without relying
+// on CSS grid aspect-ratio sizing.
+func (a *app) albumCardSized(al *music.Album, w float32) ui.Element {
 	p := appPalette
 	hovered := ui.NewSignal(false)
-	card := ui.ButtonBase().Style(s.Direction(s.Vertical), s.Gap(10), s.Align(s.Stretch)).
+	cardStyle := []s.Attr{s.Direction(s.Vertical), s.Gap(10), s.Align(s.Stretch)}
+	if w > 0 {
+		cardStyle = append(cardStyle, s.Width(w), s.NoShrink(true))
+	}
+	card := ui.ButtonBase().Style(cardStyle...).
 		FocusRing(false).Label(al.Name).
 		ContextMenu(a.albumItems(*al)).
 		OnHover(hovered.Set).
 		OnClick(func() { a.open(route{page: pageAlbum, id: al.ID}) })
 	card.Children(func() {
+		artSize := s.AspectRatio(1)
+		if w > 0 {
+			artSize = s.Of(s.Width(w), s.Height(w))
+		}
 		art := ui.Box().Style(
-			s.AspectRatio(1), s.Radius(10),
+			artSize, s.Radius(10),
 			s.Shadow(func() s.BoxShadow {
 				if hovered.Get() {
 					return s.BoxShadow{Y: 12, Blur: 28, Spread: -6, Color: p.cardShade}

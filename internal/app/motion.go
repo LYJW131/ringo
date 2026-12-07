@@ -110,14 +110,22 @@ type motionClip struct {
 	cancel  context.CancelFunc
 }
 
+// motionOpener opens a fetched cover video on the main thread so MyGo's
+// VideoPlayer signal graph is never mutated from a background goroutine.
+type motionOpener func() (*ui.VideoPlayer, error)
+
 // motionArt keeps the covers' players, and starts them as they show. Its
 // methods run on the main thread.
 type motionArt struct {
 	clips map[string]*motionClip
-	// load fetches and opens a cover's video, on a goroutine; post runs
-	// what it found on the main thread, and redraws.
-	load func(ctx context.Context, url string, w, h int, size motionSize) (*ui.VideoPlayer, error)
+	// load fetches a cover's video on a goroutine and returns an opener that
+	// constructs the VideoPlayer on the main thread; post runs completion on
+	// the main thread and bumps motionRev.
+	load func(ctx context.Context, url string, w, h int, size motionSize) (motionOpener, error)
 	post func(func())
+	// onEvict is called on the main thread when a loaded player is evicted so
+	// mounted covers drop references to closed players.
+	onEvict func()
 	// later runs a function on the main thread after a while, without
 	// redrawing, to let go of what stopped showing; nil leaves that to the
 	// next cover asked for.
@@ -175,7 +183,7 @@ var motionHTTP = sync.OnceValue(func() *http.Client {
 // the cache if it's there, and opens it with MyGo's native ui/video player.
 // The cache keeps it by the variant, which places of other sizes may pick
 // too; the master playlist that says which is a few kilobytes.
-func loadMotion(ctx context.Context, url string, w, h int, size motionSize) (*ui.VideoPlayer, error) {
+func loadMotion(ctx context.Context, url string, w, h int, size motionSize) (motionOpener, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 
@@ -193,7 +201,8 @@ func loadMotion(ctx context.Context, url string, w, h int, size motionSize) (*ui
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		return video.OpenData(buf.Bytes())
+		data := buf.Bytes()
+		return func() (*ui.VideoPlayer, error) { return video.OpenData(data) }, nil
 	}
 	path, ok := cache.GetPath(v.URI)
 	if !ok {
@@ -208,7 +217,7 @@ func loadMotion(ctx context.Context, url string, w, h int, size motionSize) (*ui
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return video.OpenFile(path)
+	return func() (*ui.VideoPlayer, error) { return video.OpenFile(path) }, nil
 }
 
 // motionOn reports whether covers move: the listener wants them to, the
@@ -226,6 +235,14 @@ func (a *app) motionArt() *motionArt {
 				a.bumpMotion()
 			})
 		})
+		a.motion.onEvict = func() {
+			if a.uiCtx != nil {
+				if c := a.uiCtx.Load(); c != nil {
+					c.Post(a.bumpMotion)
+					return
+				}
+			}
+		}
 		if a.postFn == nil {
 			a.motion.later = func(d time.Duration, fn func()) {
 				time.AfterFunc(d, func() { mygo.RunOnMain(fn) })
@@ -246,6 +263,7 @@ func (a *app) motionOver(el ui.Element, mv moving, w, h float32, size motionSize
 func (a *app) motionOverDynamic(el ui.Element, mvFn func() moving, w, h float32, size motionSize, radius float32, focus ...float32) {
 	c := ui.Current()
 	inView := el.InView(ui.InViewOptions{})
+	hidden := c.WindowHidden()
 	playerSig := ui.NewSignal[*ui.VideoPlayer](nil)
 	recheck := ui.NewSignal(0)
 	var cancelRecheck func()
@@ -261,6 +279,7 @@ func (a *app) motionOverDynamic(el ui.Element, mvFn func() moving, w, h float32,
 	type motionInput struct {
 		mv      moving
 		shows   bool
+		hidden  bool
 		on      bool
 		rev     int
 		recheck int
@@ -270,6 +289,7 @@ func (a *app) motionOverDynamic(el ui.Element, mvFn func() moving, w, h float32,
 		return motionInput{
 			mv:      mvFn(),
 			shows:   inView.Get(),
+			hidden:  hidden.Get(),
 			on:      a.motionOn(),
 			rev:     a.motionRev.Get(),
 			recheck: recheck.Get(),
@@ -282,12 +302,13 @@ func (a *app) motionOverDynamic(el ui.Element, mvFn func() moving, w, h float32,
 		now := c.Now()
 		var p *ui.VideoPlayer
 		nextKey := ""
-		if in.on {
+		shows := in.shows && !in.hidden
+		if in.on && !in.hidden {
 			if url := a.movingURL(in.mv); url != "" {
 				var again bool
 				// Sharp on a Retina display: twice the place, as far as size goes.
-				p, again = a.motionArt().player(now, url, int(w*2), int(h*2), size, in.shows)
-				if in.shows && !again {
+				p, again = a.motionArt().player(now, url, int(w*2), int(h*2), size, shows)
+				if shows && !again {
 					nextKey = motionKey(url, size)
 				}
 				if again {
@@ -428,25 +449,22 @@ func (m *motionArt) player(now time.Time, url string, w, h int, size motionSize,
 		m.clips[key] = cl
 		m.loads.Add(1)
 		go func() {
-			p, err := m.load(clipCtx, url, min(w, size.w), min(h, size.h), size)
+			open, err := m.load(clipCtx, url, min(w, size.w), min(h, size.h), size)
 			canceled := clipCtx.Err() != nil
 			clipCancel()
 			m.loads.Done()
 			if canceled {
-				if p != nil {
-					p.Close()
-				}
 				return
 			}
 			m.post(func() {
 				cl.loading = false
 				cl.cancel = nil
 				if m.closed || m.clips[key] != cl {
-					// Let go of while it loaded.
-					if p != nil {
-						p.Close()
-					}
 					return
+				}
+				var p *ui.VideoPlayer
+				if err == nil && open != nil {
+					p, err = open()
 				}
 				if errors.Is(err, video.ErrUnsupported) {
 					m.unsupported = true
@@ -460,6 +478,10 @@ func (m *motionArt) player(now time.Time, url string, w, h int, size motionSize,
 					}
 					// A cover that doesn't play shows its still, and isn't
 					// tried again for motionRetry.
+					cl.failed = true
+					return
+				}
+				if p == nil {
 					cl.failed = true
 					return
 				}
@@ -503,6 +525,9 @@ func (m *motionArt) room(now time.Time, prime bool) bool {
 		// That cover shows its still, and finds no player free until one
 		// stops showing.
 		m.drop(minor)
+		if m.onEvict != nil {
+			m.onEvict()
+		}
 	default:
 		return false
 	}

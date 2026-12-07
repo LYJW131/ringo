@@ -71,6 +71,7 @@ type barSet struct {
 	each      map[string]*bar
 	alpha     float32
 	ctx       *ui.Context
+	bindGen   int
 	fadeLoop  *ui.FrameLoop
 	calmLoop  *ui.FrameLoop
 	cancelTmr func()
@@ -92,15 +93,22 @@ func (s *barSet) bar(name string) *bar {
 // initial hidden-scrollbar theme.
 func (s *barSet) bindWindow() {
 	c := ui.Current()
+	if s.cancelTmr != nil {
+		s.cancelTmr()
+		s.cancelTmr = nil
+	}
+	s.bindGen++
+	gen := s.bindGen
 	s.ctx = c
 	s.alpha = 0
 	lt, dt := ringoThemes(0)
 	c.SetThemes(lt, dt)
-	s.fadeLoop = ui.OnFrame(func(_ ui.Frame) bool {
+	fade := ui.OnFrame(func(_ ui.Frame) bool {
 		return s.stepFade()
 	})
-	s.fadeLoop.Stop()
-	s.calmLoop = ui.OnFrame(func(_ ui.Frame) bool {
+	fade.Stop()
+	s.fadeLoop = fade
+	calm := ui.OnFrame(func(_ ui.Frame) bool {
 		more := false
 		for _, b := range s.each {
 			if b.calm > 0 {
@@ -112,17 +120,18 @@ func (s *barSet) bindWindow() {
 		}
 		return more
 	})
-	s.calmLoop.Stop()
+	calm.Stop()
+	s.calmLoop = calm
 	ui.OnCleanup(func() {
-		if s.fadeLoop != nil {
-			s.fadeLoop.Stop()
+		fade.Stop()
+		if s.fadeLoop == fade {
 			s.fadeLoop = nil
 		}
-		if s.calmLoop != nil {
-			s.calmLoop.Stop()
+		calm.Stop()
+		if s.calmLoop == calm {
 			s.calmLoop = nil
 		}
-		if s.cancelTmr != nil {
+		if s.bindGen == gen && s.cancelTmr != nil {
 			s.cancelTmr()
 			s.cancelTmr = nil
 		}
@@ -139,9 +148,15 @@ func (s *barSet) note(name string, place barPlace) {
 	b := s.bar(name)
 	switch {
 	case b.place.of != place.of:
+		wasShown := !b.until.IsZero()
+		b.until = time.Time{}
+		b.overEdge = false
 		b.calm = barCalm
 		if s.calmLoop != nil {
 			s.calmLoop.Start()
+		}
+		if wasShown {
+			s.refresh()
 		}
 	case b.settling:
 		// Programmatic scroll: update place without treating it as listener scrolling.
@@ -174,8 +189,12 @@ func (s *barSet) settle(name string, place barPlace) {
 // for barLinger and then fades them out over barFade without idle frames.
 func (s *barSet) attach(el ui.Element, name string, st *ui.ScrollState, of func() any) {
 	b := s.bar(name)
+	wasShown := b.el != el && !b.until.IsZero()
 	b.el = el
 	b.overEdge = false
+	if b.el != (ui.Element{}) && wasShown {
+		b.until = time.Time{}
+	}
 	el.Scrollbars(false)
 	el.OnPointerMove(func(x, _ float32) {
 		over := x >= el.Bounds().W-barEdge
@@ -185,11 +204,19 @@ func (s *barSet) attach(el ui.Element, name string, st *ui.ScrollState, of func(
 			s.refresh()
 		}
 	})
+	el.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerRelease || ev.Kind == ui.PointerCancel {
+			b.overEdge = ev.Kind == ui.PointerRelease && ev.X >= el.Bounds().W-barEdge
+		}
+	})
 	el.OnHover(func(in bool) {
 		if !in {
 			b.overEdge = false
 		}
 	})
+	if wasShown {
+		s.refresh()
+	}
 	ui.Watch(func() barPlace {
 		var key any
 		if of != nil {

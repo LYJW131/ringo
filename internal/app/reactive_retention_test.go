@@ -212,11 +212,11 @@ func TestBrowseListItemIsComparable(t *testing.T) {
 		Items: []music.Item{{Kind: music.ItemPlaylist, ID: "p1", Title: "Late Cover"}},
 	}}
 	row := browseRow{kind: rowShelf, section: 0}
-	before := browseRowCoverSig(secs, row)
+	before := browseRowSig(secs, row, 1180)
 	secs[0].Items[0].ImageURL = "file:///tmp/late-cover.jpg"
-	after := browseRowCoverSig(secs, row)
+	after := browseRowSig(secs, row, 1180)
 	if before == after {
-		t.Fatal("expected browseRowCoverSig to change when a playlist cover URL is filled in place")
+		t.Fatal("expected browseRowSig to change when a playlist cover URL is filled in place")
 	}
 }
 

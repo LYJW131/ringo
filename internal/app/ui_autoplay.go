@@ -60,7 +60,7 @@ func (a *app) queueFoot() {
 		return a.pl.Current() != nil
 	}, func() {
 		ui.Row().Key("queue-foot").Style(s.Padding(18, 10, 0, 10), s.Gap(8), s.Align(s.Center)).Children(func() {
-			glassPill(nil, T("Clear"), func() bool { return false }, a.npInk).Key("clear").
+			glassPill(nil, T("Clear"), nil, a.npInk).Key("clear").
 				Disabled(func() bool {
 					a.playRev.Get()
 					order, at := a.pl.PlayOrder()

@@ -38,13 +38,14 @@ func (a *app) viewContent() {
 		a.wasBehind = !on
 	})
 
-	// Keep root transparent while vibrancy is active.
+	// Keep root transparent while vibrancy is active, reverting if turned off.
 	vib := c.Vibrancy()
-	ui.Effect(func() {
+	c.Root().Style(s.Dynamic(func() s.Attr {
 		if vib.Get() {
-			c.Root().Style(s.Background(s.Transparent))
+			return s.Background(s.Transparent)
 		}
-	})
+		return s.Attr{}
+	}))
 
 	// Prefetch neighbor covers and sync notch/windows when playback changes.
 	ui.Watch(func() int {
@@ -56,9 +57,10 @@ func (a *app) viewContent() {
 		a.syncWindows()
 	})
 
-	// Drain queued toast messages into the window's toast viewport.
-	ui.Watch(a.toastRev.Get, func(_, _ int) {
-		if a.toast != "" {
+	// Drain queued toast messages into the window's toast viewport once per bump.
+	ui.Watch(a.toastRev.Get, func(rev, _ int) {
+		if rev != a.shownToastRev && a.toast != "" {
+			a.shownToastRev = rev
 			c.Toast(a.toast)
 		}
 	})
@@ -104,10 +106,15 @@ func (a *app) viewContent() {
 
 	npOpen, npSettled := a.npState()
 
+	onboarding := func() bool {
+		a.signInRev.Get()
+		return a.signIn.open.Get() && !a.signIn.here
+	}
+
 	root := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
-	// Space plays and pauses wherever the focus is (except text inputs), as in Music.
+	// Space plays and pauses wherever the focus is (except text inputs and onboarding), as in Music.
 	root.OnKey(func(k ui.KeyEvent) bool {
-		if k.Mods == 0 && k.Key == ui.KeySpace && !a.textInputFocused() {
+		if k.Mods == 0 && k.Key == ui.KeySpace && !c.FocusTakesText() && !a.textInputFocusedPeek() && !(a.signIn.open.Peek() && !a.signIn.here) {
 			a.pl.TogglePlay()
 			return true
 		}
@@ -115,14 +122,10 @@ func (a *app) viewContent() {
 	})
 	root.Children(func() {
 		a.shortcuts()
-		ui.Show(func() bool { return !a.textInputFocused() }, func() {
+		ui.Show(func() bool { return !a.textInputFocused() && !onboarding() }, func() {
 			ui.Shortcut(0, ui.KeySpace, a.pl.TogglePlay)
 		})
 
-		onboarding := func() bool {
-			a.signInRev.Get()
-			return a.signIn.open.Get() && !a.signIn.here
-		}
 		ui.Show(onboarding, func() {
 			a.onboardingPage(appPalette)
 		}, func() {
@@ -161,6 +164,22 @@ func (a *app) viewContent() {
 }
 
 func (a *app) textInputFocused() bool {
+	if a.textFocused != nil && a.textFocused.Get() > 0 {
+		return true
+	}
+	if a.searchBox != nil && a.searchBox.Valid() && a.searchBox.Focused() {
+		return true
+	}
+	if a.libFindBox != nil && a.libFindBox.Valid() && a.libFindBox.Focused() {
+		return true
+	}
+	return false
+}
+
+func (a *app) textInputFocusedPeek() bool {
+	if a.textFocused != nil && a.textFocused.Peek() > 0 {
+		return true
+	}
 	if a.searchBox != nil && a.searchBox.Valid() && a.searchBox.Focused() {
 		return true
 	}
@@ -213,11 +232,20 @@ func (a *app) shortcuts() {
 	ui.Shortcut(0, ui.KeyForward, a.goForward)
 	ui.Shortcut(ui.Cmd, ui.KeyBracketLeft, a.back)
 	ui.Shortcut(ui.Cmd, ui.KeyBracketRight, a.goForward)
+	c := ui.Current()
 	ui.Shortcut(ui.Cmd, ui.KeyF, func() {
 		a.nowPlaying.Set(false)
 		if a.searchBox != nil && a.searchBox.Valid() {
 			a.searchBox.Focus()
+			return
 		}
+		// When Now Playing was settled open, the sidebar was unmounted; focus
+		// search once the sidebar mounts on the next pass.
+		c.Post(func() {
+			if a.searchBox != nil && a.searchBox.Valid() {
+				a.searchBox.Focus()
+			}
+		})
 	})
 	ui.Show(a.nowPlaying.Get, func() {
 		ui.Shortcut(0, ui.KeyEscape, func() { a.nowPlaying.Set(false) })
@@ -422,11 +450,31 @@ func (a *app) endMark() {
 	ui.Box().Key("end-mark").Style(s.Height(0))
 }
 
+// topBarHeightFor returns the reactive strip height for tb.
+func topBarHeightFor(tb ui.Reader[ui.TitleBar]) float32 {
+	if runtime.GOOS != "darwin" {
+		return buttonsHeight
+	}
+	if tb == nil {
+		return topBarHeight
+	}
+	return max(tb.Get().Height, topBarHeight)
+}
+
+// insetsFor returns the reactive top and bottom insets for tb.
+func insetsFor(tb ui.Reader[ui.TitleBar]) (top, bottom float32) {
+	top = topBarHeightFor(tb)
+	if runtime.GOOS == "darwin" {
+		top += topEdgePad
+	}
+	return top, playerBarHeight
+}
+
 // pageTop is the strip over the top of a page, frosting what scrolls under
 // it as macOS 26's hard scroll edge does: it drags the window, and holds
 // the back button once there is a page to go back to.
 func (a *app) pageTop() {
-	top, _ := a.insets()
+	tb := ui.Current().TitleBar()
 	hovered := ui.NewSignal(false)
 	shown := ui.AnimateTo(func() float32 {
 		if a.underTop.Get() || hovered.Get() {
@@ -444,7 +492,11 @@ func (a *app) pageTop() {
 	})
 
 	ui.Box().Key("top-edge").Style(
-		s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Height(top),
+		s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0),
+		s.Height(func() float32 {
+			top, _ := insetsFor(tb)
+			return top
+		}),
 		ui.LiveOpacity(shown),
 	).DragWindow().OnHover(hovered.Set).
 		Material(glass.ScrollEdge{Hard: true, Background: appPalette.bg})
@@ -453,19 +505,18 @@ func (a *app) pageTop() {
 		a.navRev.Get()
 		return len(a.history) > 0 || len(a.forward) > 0
 	}, func() {
-		ui.Row().Style(s.Position(s.Absolute), s.Top(0), s.Left(20), s.Height(topBar()), s.Align(s.Center)).Children(func() {
+		ui.Row().Style(
+			s.Position(s.Absolute), s.Top(0), s.Left(20),
+			s.Height(func() float32 { return topBarHeightFor(tb) }),
+			s.Align(s.Center),
+		).Children(func() {
 			noHistory := func() bool {
 				a.navRev.Get()
 				return len(a.history) == 0
 			}
 			iconButton(iconBack, 18, appPalette.muted, T("Back")).Key("back").
 				Disabled(noHistory).
-				Style(ui.LiveOpacity(func() float32 {
-					if noHistory() {
-						return 0.35
-					}
-					return 1
-				})).
+				Style(s.Disabled(s.Opacity(0.35))).
 				OnClick(func() { a.back() })
 			ui.Show(func() bool {
 				a.navRev.Get()
@@ -518,12 +569,31 @@ func (a *app) turnPage(r route) {
 	}
 }
 
-func (a *app) content() {
-	ui.DynamicOn(a.route.Get, func(r route) {
-		if a.scrolled != r {
-			a.turnPage(r)
+// contentRouteKey collapses sortable library browse views onto their base
+// page so filtering or changing sort order keeps libraryHeader and its text
+// input mounted instead of dropping focus mid-typing.
+func contentRouteKey(r route) route {
+	if r.page == pageBrowse {
+		if base, _ := music.ParseLibraryPage(r.id); libraryWords[base].find != "" {
+			return route{page: pageBrowse, id: base}
 		}
-		a.setEdges(false, false)
+	}
+	return r
+}
+
+func (a *app) content() {
+	// Reset scroll-edge signals outside the DynamicOn view builder to avoid
+	// OwnedWrites diagnostics on route transitions.
+	ui.Watch(a.route.Get, func(r, prev route) {
+		if r != prev {
+			a.setEdges(false, false)
+		}
+	})
+	ui.DynamicOn(func() route { return contentRouteKey(a.route.Get()) }, func(r route) {
+		cur := a.route.Peek()
+		if a.scrolled != cur {
+			a.turnPage(cur)
+		}
 		switch r.page {
 		case pageHome:
 			a.homePage()

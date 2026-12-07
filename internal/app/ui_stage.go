@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/lyrics"
-	"ringo/internal/music"
 )
 
 // The stage shows lyrics as Folia's classic visualizer does: one line at a
@@ -102,20 +101,25 @@ type stageModeKey struct {
 	extra  string
 }
 
-// stage shows the lyrics of tr on the whole stage.
-func (a *app) stage(tr *music.Track, accentFn func() style.Color) {
+// stage shows the lyrics of the playing track on the whole stage.
+func (a *app) stage(accentFn func() style.Color) {
 	c := ui.Current()
 	pl := a.pl
 	sz := c.Size()
 	box := ui.Box().Key("stage").Style(style.Grow(1))
+	boxSize := box.Size()
 	a.npRise(box, 1)
 
 	modeKey := func() stageModeKey {
 		a.playRev.Get()
 		a.settingsRev.Get()
+		id := ""
+		if tr := pl.Current(); tr != nil {
+			id = tr.ID
+		}
 		lines, loaded := pl.Lyrics()
 		return stageModeKey{
-			track:  tr.ID,
+			track:  id,
 			count:  len(lines),
 			loaded: loaded,
 			still:  len(lines) > 0 && lyrics.Still(lines),
@@ -127,20 +131,24 @@ func (a *app) stage(tr *music.Track, accentFn func() style.Color) {
 
 	box.Children(func() {
 		ui.DynamicOn(modeKey, func(k stageModeKey) {
+			tr := pl.Current()
+			if tr == nil || k.track == "" {
+				return
+			}
 			lines, loaded := pl.Lyrics()
 			vinyl := k.style == "vinyl"
 			// Vinyl's deck is there whatever a song's lyrics are, and through the
 			// change from a song to the next.
 			if len(lines) == 0 && vinyl {
-				var beside func(left float32)
+				var beside func(leftFn func() float32)
 				if loaded {
-					beside = func(left float32) {
-						ui.Column().Style(style.Position(style.Absolute), style.Top(0), style.Left(left), style.Right(0), style.Bottom(0), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					beside = func(leftFn func() float32) {
+						ui.Column().Style(style.Position(style.Absolute), style.Top(0), style.Left(leftFn), style.Right(0), style.Bottom(0), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
 							ui.Text(T("No lyrics. Enjoy the music.")).Style(style.FontSize(28), style.FontWeight(800), style.TextColor(white.Alpha(0.4)), style.TextAlign(style.Center))
 						})
 					}
 				}
-				a.vinylStage(box, tr, nil, accentFn, beside)
+				a.vinylStage(boxSize, tr, nil, accentFn, beside)
 				return
 			}
 			if len(lines) == 0 {
@@ -159,10 +167,10 @@ func (a *app) stage(tr *music.Track, accentFn func() style.Color) {
 				// Lyrics without times have no line to set on the stage as it's
 				// sung: they're there to read, in a column in its middle.
 				a.lyricsOf(tr.ID)
-				column := func(left float32) {
-					ui.Column().Style(style.Position(style.Absolute), style.Top(0), style.Left(left), style.Right(0), style.Bottom(0), style.Align(style.Center), style.Padding(npTabsHeight+16, 48, 0, 48)).Children(func() {
+				column := func(leftFn func() float32) {
+					ui.Column().Style(style.Position(style.Absolute), style.Top(0), style.Left(leftFn), style.Right(0), style.Bottom(0), style.Align(style.Center), style.Padding(npTabsHeight+16, 48, 0, 48)).Children(func() {
 						ui.Column().Style(
-							style.Width(func() float32 { return min(sz.Get().Width-left-96, 760) }),
+							style.Width(func() float32 { return min(sz.Get().Width-leftFn()-96, 760) }),
 							style.Grow(1), style.Basis(0), style.MinHeight(0),
 						).Children(func() {
 							a.stillLines(lines, linesStyle{size: 28, weight: 800, lineHeight: 1.3}, 64)
@@ -170,14 +178,14 @@ func (a *app) stage(tr *music.Track, accentFn func() style.Color) {
 					})
 				}
 				if vinyl {
-					a.vinylStage(box, tr, nil, accentFn, column)
+					a.vinylStage(boxSize, tr, nil, accentFn, column)
 					return
 				}
-				column(0)
+				column(func() float32 { return 0 })
 				return
 			}
 			if vinyl {
-				a.vinylStage(box, tr, lines, accentFn, nil)
+				a.vinylStage(boxSize, tr, lines, accentFn, nil)
 				return
 			}
 			a.timedStage(lines, accentFn, sz)

@@ -60,11 +60,20 @@ func (st *scrubState) at(pl *player.Player) time.Duration {
 // while music plays: what has played is a streak brightening to the
 // playhead, which glows and trails smoke that rises and fades, thicker as
 // the music is louder.
-func (a *app) scrubber(st *scrubState, look barLook, height float32, smoke style.Color) ui.Element {
+func (a *app) scrubber(st *scrubState, look barLook, height float32, smokeFn func() style.Color) ui.Element {
 	st.ensure()
 	pl := a.pl
 	hovered := ui.NewSignal(false)
 	pressed := ui.NewSignal(false)
+	var smokeCur style.Color
+
+	ui.OnCleanup(func() {
+		if st.held || st.active {
+			st.held = false
+			st.active = false
+			bump(st.rev)
+		}
+	})
 
 	maxDur := func() float64 {
 		a.playRev.Get()
@@ -151,6 +160,10 @@ func (a *app) scrubber(st *scrubState, look barLook, height float32, smoke style
 		a.playRev.Get()
 		a.settingsRev.Get()
 		st.rev.Get()
+		var smoke style.Color
+		if smokeFn != nil {
+			smoke = smokeFn()
+		}
 		if smoke.A > 0 && a.settings.Smoke && pl.Playing() && !pl.Loading() && !st.active {
 			return 1
 		}
@@ -175,7 +188,7 @@ func (a *app) scrubber(st *scrubState, look barLook, height float32, smoke style
 		head, cy := r.X+r.W*frac, r.Y+r.H/2
 		t := p.Theme()
 		fill := t.Resolve(look.fill).Mix(t.Resolve(look.bright), g)
-		smokeColor := t.Resolve(smoke)
+		smokeColor := t.Resolve(smokeCur)
 		p.Fill(bar, look.track, thick/2)
 		// What fills it is cut straight where it ends, within the track's
 		// round ends.
@@ -218,6 +231,11 @@ func (a *app) scrubber(st *scrubState, look barLook, height float32, smoke style
 		st.rev.Get()
 		grown.Get()
 		smoking.Get()
+		if smokeFn != nil {
+			smokeCur = smokeFn()
+		} else {
+			smokeCur = style.Color{}
+		}
 		s.Repaint()
 	})
 	return s
@@ -543,25 +561,18 @@ func (a *app) playerBar() {
 	).Children(func() {
 		// What plays.
 		ui.Row().Style(style.Width(leftW), style.NoShrink(true)).Children(func() {
-			curID := func() string {
+			hasTrack := func() bool {
 				a.playRev.Get()
-				if tr := pl.Current(); tr != nil {
-					return tr.ID
-				}
-				return ""
+				return pl.Current() != nil
 			}
-			ui.DynamicOn(curID, func(id string) {
-				tr := pl.Current()
-				if tr == nil || id == "" {
-					ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
-						ui.Box().Style(style.Width(48), style.Height(48), style.Radius(8), style.Background(p.hover), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-							ui.Icon(iconNote).Style(style.Width(18), style.Height(18), style.TextColor(p.faint))
-						})
-						ui.Text(T("Not Playing")).Style(style.FontSize(13), style.TextColor(p.muted))
-					})
-					return
+			ui.Show(hasTrack, func() {
+				curID := func() string {
+					a.playRev.Get()
+					if tr := pl.Current(); tr != nil {
+						return tr.ID
+					}
+					return ""
 				}
-				trCopy := *tr
 				hovered := ui.NewSignal(false)
 				info := ui.ButtonBase().Key("info").Style(style.Gap(12), style.Align(style.Center), style.Shrink(1), style.MinWidth(0)).
 					FocusRing(false).Label(T("Open Now Playing")).
@@ -583,9 +594,25 @@ func (a *app) playerBar() {
 							return 1
 						}),
 					)
+					a.npFromEl = mini
+					ui.OnCleanup(func() {
+						if b := mini.Bounds(); b.W > 0 {
+							a.npFrom = b
+							a.npFromWin = sz.Peek()
+						}
+						if a.npFromEl == mini {
+							a.npFromEl = ui.Element{}
+						}
+					})
 					mini.Children(func() {
-						songIn(ui.Box().Key(trCopy.ID).Style(style.Position(style.Absolute), style.Top(0), style.Left(0)), true).Children(func() {
-							a.coverHigh(trCopy.Album.ImageURL, 120, 48, npFromRadius).Style(style.Shadow(style.BoxShadow{X: 0, Y: 2, Blur: 8, Spread: 0, Color: p.cardShade}))
+						ui.DynamicOn(curID, func(id string) {
+							tr := pl.Current()
+							if tr == nil || id == "" {
+								return
+							}
+							songIn(ui.Box().Key(tr.ID).Style(style.Position(style.Absolute), style.Top(0), style.Left(0)), true).Children(func() {
+								a.coverHigh(tr.Album.ImageURL, 120, 48, npFromRadius).Style(style.Shadow(style.BoxShadow{X: 0, Y: 2, Blur: 8, Spread: 0, Color: p.cardShade}))
+							})
 						})
 						shadeAlpha := ui.AnimateTo(func() float32 {
 							if hovered.Get() {
@@ -602,45 +629,84 @@ func (a *app) playerBar() {
 							ui.Icon(iconDown).Style(style.Width(18), style.Height(18), style.Rotate(180))
 						})
 					})
-					ui.Effect(func() {
-						sz.Get()
-						if b := mini.Bounds(); b.W > 0 {
-							a.npFrom = b
+					ui.DynamicOn(curID, func(id string) {
+						tr := pl.Current()
+						if tr == nil || id == "" {
+							return
 						}
-					})
-					ui.Column().Style(style.Shrink(1), style.MinWidth(0), style.Gap(3)).Children(func() {
-						ui.Row().Style(style.Gap(barBadgeGap), style.Align(style.Center), style.MinWidth(0)).Children(func() {
-							songIn(ui.Text(trCopy.Name).Key(trCopy.ID), false).Style(style.FontSize(13.5), style.FontWeight(600), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
-							titleW := ui.ShapeText(trCopy.Name, style.Of(style.FontSize(13.5), style.FontWeight(600)), 0).Width
-							ui.Dynamic(func() {
+						trCopy := *tr
+						ui.Column().Style(style.Shrink(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+							ui.Row().Style(style.Gap(barBadgeGap), style.Align(style.Center), style.MinWidth(0)).Children(func() {
+								songIn(ui.Text(trCopy.Name).Key(trCopy.ID), false).Style(style.FontSize(13.5), style.FontWeight(600), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+								titleW := ui.ShapeText(trCopy.Name, style.Of(style.FontSize(13.5), style.FontWeight(600)), 0).Width
+								type badgeKey struct {
+									label string
+									spec  string
+									fits  bool
+								}
+								ui.DynamicOn(func() badgeKey {
+									a.playRev.Get()
+									st := pl.Stream()
+									label := qualityLabel(st)
+									if label == "" {
+										return badgeKey{}
+									}
+									l, _ := barLayout(sz.Get().Width - sidebarWidth - 2*barPad - 2*barGap)
+									room := l - 48 - 12 - barLikeWidth
+									if room-traitBadgeWidth(label)-barBadgeGap < min(titleW, barTitleKept) {
+										return badgeKey{}
+									}
+									return badgeKey{label: label, spec: streamSpec(st), fits: true}
+								}, func(k badgeKey) {
+									if k.fits {
+										qualityBadge(pl.Stream(), p.muted)
+									}
+								})
+							})
+							// What it is waiting on shows in place of the artists.
+							type subKey struct {
+								sub   string
+								isErr bool
+							}
+							ui.DynamicOn(func() subKey {
 								a.playRev.Get()
-								l, _ := barLayout(sz.Get().Width - sidebarWidth - 2*barPad - 2*barGap)
-								room := l - 48 - 12 - barLikeWidth
-								if label := qualityLabel(pl.Stream()); label != "" && room-traitBadgeWidth(label)-barBadgeGap >= min(titleW, barTitleKept) {
-									qualityBadge(pl.Stream(), p.muted)
+								switch {
+								case pl.Loading():
+									return subKey{sub: T("Buffering…")}
+								case pl.Err() != "":
+									return subKey{sub: pl.Err(), isErr: true}
+								default:
+									return subKey{}
+								}
+							}, func(k subKey) {
+								if k.sub == "" {
+									a.artistLinks(&trCopy, p.muted, p.text).Style(style.FontSize(12), style.SingleLine(true))
+								} else {
+									color := p.muted
+									if k.isErr {
+										color = p.accent
+									}
+									ui.Text(k.sub).Style(style.FontSize(12), style.TextColor(color), style.SingleLine(true))
 								}
 							})
 						})
-						// What it is waiting on shows in place of the artists.
-						ui.Dynamic(func() {
-							a.playRev.Get()
-							var sub string
-							color := p.muted
-							switch {
-							case pl.Loading():
-								sub = T("Buffering…")
-							case pl.Err() != "":
-								sub, color = pl.Err(), p.accent
-							}
-							if sub == "" {
-								a.artistLinks(&trCopy, p.muted, p.text).Style(style.FontSize(12), style.SingleLine(true))
-							} else {
-								ui.Text(sub).Style(style.FontSize(12), style.TextColor(color), style.SingleLine(true))
-							}
-						})
 					})
 				})
-				a.likeButton(&trCopy, 16, p.muted).Key("bar-like").Style(style.Margin(0, 0, 0, 4), style.NoShrink(true))
+				ui.DynamicOn(curID, func(id string) {
+					tr := pl.Current()
+					if tr == nil || id == "" {
+						return
+					}
+					trCopy := *tr
+					a.likeButton(&trCopy, 16, p.muted).Key("bar-like").Style(style.Margin(0, 0, 0, 4), style.NoShrink(true))
+				})
+			}, func() {
+				ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+					ui.Box().Style(style.Width(48), style.Height(48), style.Radius(8), style.Background(p.hover), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+						ui.Icon(iconNote).Style(style.Width(18), style.Height(18), style.TextColor(p.faint))
+					})
+					ui.Text(T("Not Playing")).Style(style.FontSize(13), style.TextColor(p.muted))
+				})
 			})
 		})
 
@@ -655,7 +721,7 @@ func (a *app) playerBar() {
 					a.barScrub.rev.Get()
 					return clock(a.barScrub.at(pl))
 				}).Style(style.FontSize(10.5), style.FontFeatures("tnum"), style.TextColor(p.faint), style.Width(34), style.TextAlign(style.End))
-				a.scrubber(&a.barScrub, barLook{track: p.press, fill: textSoftColor, bright: p.text, thin: 4, thick: 7}, 14, p.accent).Key("bar-scrub").Style(style.Grow(1))
+				a.scrubber(&a.barScrub, barLook{track: p.press, fill: textSoftColor, bright: p.text, thin: 4, thick: 7}, 14, func() style.Color { return p.accent }).Key("bar-scrub").Style(style.Grow(1))
 				ui.Text(func() string {
 					a.playRev.Get()
 					return clock(pl.Duration())
