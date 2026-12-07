@@ -54,3 +54,37 @@ func TestScrubSeeksOnRelease(t *testing.T) {
 		t.Errorf("let go at 60%%, at %v", pos)
 	}
 }
+
+// Pressing Right or Left on a focused scrubber steps from the live playhead
+// position, not from zero or a previous manual drag.
+func TestScrubArrowKeysSeekFromPlayhead(t *testing.T) {
+	a := newTestApp()
+	tr := song("7", "宝船")
+	tr.Duration = 240_000
+	a.pl.Cue([]music.Track{tr})
+	a.pl.SetLyrics(nil)
+	a.pl.Hold(120 * time.Second)
+	a.nowPlaying.Set(true)
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Advance(time.Second)
+	tt.Frame()
+	for range 30 {
+		if tt.Focused("Playback Progress") {
+			break
+		}
+		tt.Key(0, ui.KeyTab)
+	}
+	if !tt.Focused("Playback Progress") {
+		t.Fatal("could not focus Playback Progress")
+	}
+	tt.Key(0, ui.KeyRight)
+	tt.Frame()
+	if pos := a.pl.Position(); pos < 121*time.Second || pos > 125*time.Second {
+		t.Fatalf("Right from 120s sought to %v, want ~122.4s", pos)
+	}
+	tt.Key(0, ui.KeyLeft)
+	tt.Frame()
+	if pos := a.pl.Position(); pos < 119*time.Second || pos > 121*time.Second {
+		t.Fatalf("Left back sought to %v, want ~120s", pos)
+	}
+}

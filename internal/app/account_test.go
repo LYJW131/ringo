@@ -1113,3 +1113,37 @@ func TestAccountListButtonsAndFrames(t *testing.T) {
 		t.Fatalf("unexpected switched account %q", got)
 	}
 }
+
+// Opening Account settings with a stale account list refreshes it once:
+// rebuilding the card for the loading state must not queue another pass.
+func TestAccountSettingsDoesNotRepeatRefresh(t *testing.T) {
+	a := newTestApp()
+	ch := posts(a)
+	var calls int
+	release := make(chan struct{})
+	fake(a).accounts = func(bool) ([]music.AccountChoice, error) {
+		calls++
+		if calls == 1 {
+			<-release
+		}
+		return []music.AccountChoice{{ID: "own:1", Name: "Alex", Current: true}}, nil
+	}
+	a.library.choicesAt = time.Now().Add(-2 * choicesKept)
+	a.settingsPage.Set("account")
+	tt := ui.NewTester(a.settingsView, 780, 620)
+	tt.Frame()
+	tt.Frame()
+	if !a.library.choicesBusy {
+		t.Fatal("account refresh did not start")
+	}
+	if a.library.choicesAgain {
+		t.Fatal("loading-state rebuild queued a repeat refresh")
+	}
+	close(release)
+	runPost(t, ch)
+	tt.Frame()
+	tt.Frame()
+	if calls != 1 {
+		t.Errorf("Accounts called %d times, want 1", calls)
+	}
+}

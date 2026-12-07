@@ -70,7 +70,34 @@ func (a *app) scrubber(st *scrubState, look barLook, height float32, smoke style
 		a.playRev.Get()
 		return max(pl.Duration().Seconds(), 1)
 	}
+	syncPos := func() {
+		if st.held || st.active {
+			return
+		}
+		pos := pl.Position().Seconds()
+		if dur := pl.Duration().Seconds(); dur > 0 {
+			pos = min(max(pos, 0), dur)
+		} else {
+			pos = 0
+		}
+		st.v.Set(pos)
+	}
+	ui.Current().Post(syncPos)
+	ui.Watch(func() [2]int {
+		return [2]int{a.playRev.Get(), a.playPosRev.Get()}
+	}, func(_, _ [2]int) {
+		syncPos()
+	})
 	s := ui.SliderBase(st.v, 0.0, maxDur).Style(style.Height(height), style.Cursor(style.CursorPointer)).FocusRing(false).Label(T("Playback Progress"))
+	s.OnKey(func(k ui.KeyEvent) bool {
+		if k.Mods == 0 {
+			switch k.Key {
+			case ui.KeyLeft, ui.KeyRight, ui.KeyUp, ui.KeyDown, ui.KeyPageUp, ui.KeyPageDown, ui.KeyHome, ui.KeyEnd:
+				syncPos()
+			}
+		}
+		return false
+	})
 	s.OnHover(hovered.Set)
 	setAt := func(x float32) {
 		dur := pl.Duration().Seconds()

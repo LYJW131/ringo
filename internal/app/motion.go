@@ -127,6 +127,9 @@ type motionArt struct {
 	players int
 	// sighted is when each cover last said it shows, by its clip's key.
 	sighted map[string]time.Time
+	// visible counts mounted covers currently showing each clip key so
+	// reactive views keep their players alive without per-frame rebuilds.
+	visible map[string]int
 	// unsupported is set once the system media framework reports ErrUnsupported.
 	unsupported bool
 	// closed is set by close() during shutdown so no further loads start.
@@ -246,6 +249,14 @@ func (a *app) motionOverDynamic(el ui.Element, mvFn func() moving, w, h float32,
 	playerSig := ui.NewSignal[*ui.VideoPlayer](nil)
 	recheck := ui.NewSignal(0)
 	var cancelRecheck func()
+	activeKey := ""
+	updateVisible := func(nextKey string, now time.Time) {
+		if nextKey == activeKey {
+			return
+		}
+		a.motionArt().setVisible(activeKey, nextKey, now)
+		activeKey = nextKey
+	}
 
 	type motionInput struct {
 		mv      moving
@@ -268,12 +279,17 @@ func (a *app) motionOverDynamic(el ui.Element, mvFn func() moving, w, h float32,
 			cancelRecheck()
 			cancelRecheck = nil
 		}
+		now := c.Now()
 		var p *ui.VideoPlayer
+		nextKey := ""
 		if in.on {
 			if url := a.movingURL(in.mv); url != "" {
 				var again bool
 				// Sharp on a Retina display: twice the place, as far as size goes.
-				p, again = a.motionArt().player(c.Now(), url, int(w*2), int(h*2), size, in.shows)
+				p, again = a.motionArt().player(now, url, int(w*2), int(h*2), size, in.shows)
+				if in.shows && !again {
+					nextKey = motionKey(url, size)
+				}
 				if again {
 					// Seen once: check again on the next frame to confirm it stays in view.
 					cancelRecheck = c.After(16*time.Millisecond, func() {
@@ -283,12 +299,16 @@ func (a *app) motionOverDynamic(el ui.Element, mvFn func() moving, w, h float32,
 				}
 			}
 		}
+		updateVisible(nextKey, now)
 		playerSig.Set(p)
 	})
 	ui.OnCleanup(func() {
 		if cancelRecheck != nil {
 			cancelRecheck()
 			cancelRecheck = nil
+		}
+		if activeKey != "" {
+			updateVisible("", c.Now())
 		}
 	})
 
@@ -319,6 +339,43 @@ func (a *app) motionOverDynamic(el ui.Element, mvFn func() moving, w, h float32,
 	})
 }
 
+func motionKey(url string, size motionSize) string {
+	return fmt.Sprintf("%s|%dx%d", url, size.w, size.h)
+}
+
+func (m *motionArt) isVisible(key string) bool {
+	return m.visible[key] > 0
+}
+
+// setVisible updates active visibility refcounts for a mounted cover. When the
+// last visible cover using a clip leaves view or unmounts, its grace period
+// begins from now.
+func (m *motionArt) setVisible(prevKey, nextKey string, now time.Time) {
+	if prevKey == nextKey {
+		return
+	}
+	if prevKey != "" {
+		if n := m.visible[prevKey] - 1; n > 0 {
+			m.visible[prevKey] = n
+		} else {
+			delete(m.visible, prevKey)
+			if cl := m.clips[prevKey]; cl != nil {
+				cl.seen = now
+				m.sweepLater()
+			}
+		}
+	}
+	if nextKey != "" {
+		if m.visible == nil {
+			m.visible = map[string]int{}
+		}
+		m.visible[nextKey]++
+		if cl := m.clips[nextKey]; cl != nil {
+			cl.seen = now
+		}
+	}
+}
+
 // player is the player of the video at url for a place of w×h pixels, nil
 // until it opens. Only a cover that shows is played, or takes a player of
 // those that stopped showing; and one shows only when two frames running
@@ -330,14 +387,14 @@ func (m *motionArt) player(now time.Time, url string, w, h int, size motionSize,
 	if m.closed || m.unsupported {
 		return nil, false
 	}
-	key := fmt.Sprintf("%s|%dx%d", url, size.w, size.h)
+	key := motionKey(url, size)
 	if shows {
 		last, seen := m.sighted[key]
 		if m.sighted == nil {
 			m.sighted = map[string]time.Time{}
 		}
 		m.sighted[key] = now
-		if !seen || now.Sub(last) > motionStale {
+		if !m.isVisible(key) && (!seen || now.Sub(last) > motionStale) {
 			shows, again = false, true
 		}
 	}
@@ -429,7 +486,7 @@ func (m *motionArt) room(now time.Time, prime bool) bool {
 			continue
 		}
 		busy++
-		if now.Sub(cl.seen) >= motionStale && (oldest == "" || cl.seen.Before(m.clips[oldest].seen)) {
+		if !m.isVisible(key) && now.Sub(cl.seen) >= motionStale && (oldest == "" || cl.seen.Before(m.clips[oldest].seen)) {
 			oldest = key
 		}
 		if !cl.prime && !cl.loading && (minor == "" || cl.seen.Before(m.clips[minor].seen)) {
@@ -489,12 +546,12 @@ func (m *motionArt) sweep(now time.Time) {
 			}
 			cl.failed = true
 			cl.seen = now
-		case !cl.failed && !cl.loading && now.Sub(cl.seen) >= motionKeep:
+		case !cl.failed && !cl.loading && !m.isVisible(key) && now.Sub(cl.seen) >= motionKeep:
 			m.drop(key)
 		}
 	}
 	for key, at := range m.sighted {
-		if now.Sub(at) >= motionKeep {
+		if !m.isVisible(key) && now.Sub(at) >= motionKeep {
 			delete(m.sighted, key)
 		}
 	}
@@ -556,4 +613,5 @@ func (m *motionArt) close() {
 		m.drop(key)
 	}
 	clear(m.sighted)
+	clear(m.visible)
 }

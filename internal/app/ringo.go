@@ -161,7 +161,7 @@ func (a *app) accountCard(p palette) {
 	if lib.account == nil && lib.accountUnknown() {
 		c.Post(func() { a.loadAccount() })
 	}
-	c.Post(func() { a.loadAccounts(false) })
+	c.Post(func() { a.freshenAccounts() })
 	acc := lib.account
 	name, status := T("Apple Account"), T("Sign in to play music and see your library")
 	if acc != nil {

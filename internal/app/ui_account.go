@@ -287,6 +287,15 @@ func (l *library) remoteConnector() music.RemoteWrapperConnector {
 // asked for again, as the settings or the account menu show.
 const choicesKept = time.Minute
 
+// freshenAccounts asks the source for the accounts list if it is missing or
+// stale, without queueing another pass while a request is already in flight.
+func (a *app) freshenAccounts() {
+	if a.library.choicesBusy {
+		return
+	}
+	a.loadAccounts(false)
+}
+
 // loadAccounts asks the source for the accounts to switch to, again only
 // after a while unless fresh, which also asks whoever lends them anew.
 func (a *app) loadAccounts(fresh bool) {
@@ -803,7 +812,7 @@ func (a *app) accountMenu(row ui.Element) {
 		lib := a.library
 		// Listed as the account loads; here only asked again once it's been a while.
 		if !lib.choicesAt.IsZero() {
-			ui.Current().Post(func() { a.loadAccounts(false) })
+			ui.Current().Post(func() { a.freshenAccounts() })
 		}
 		ui.Dynamic(func() {
 			a.accountRev.Get()

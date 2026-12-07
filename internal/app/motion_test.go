@@ -128,6 +128,49 @@ func TestMotionStillWhenAsked(t *testing.T) {
 	a.motion.close()
 }
 
+// An animated cover that stays visible in a reactive view keeps its player
+// alive across sweeps and capacity checks, and releases it once hidden for
+// motionKeep.
+func TestMotionStaysAliveWhileVisible(t *testing.T) {
+	if !video.Supported() {
+		t.Skip("no decoder on this machine")
+	}
+	a := newTestApp()
+	ch := posts(a)
+	tt, shown, loads := motionView(a)
+	a.motion.players = 1
+	shown.Set(true)
+	tt.Frame()
+	tt.Advance(time.Second / 60)
+	tt.Frame()
+	runPost(t, ch)
+	tt.Frame()
+
+	key := motionKey("https://example.test/hls/master.m3u8", motionHead)
+	cl := a.motion.clips[key]
+	if loads.Load() != 1 || cl == nil || cl.player == nil {
+		t.Fatalf("loaded %d, clip %+v", loads.Load(), cl)
+	}
+	// Long after motionKeep with no rebuilds, sweep must keep the visible player.
+	later := cl.seen.Add(2 * motionKeep)
+	a.motion.sweep(later)
+	if a.motion.clips[key] != cl {
+		t.Fatal("sweep dropped a cover that is still visible")
+	}
+	// Another non-prime cover must not evict it as stale either.
+	if a.motion.room(later, false) {
+		t.Fatal("room evicted a cover that is still visible")
+	}
+	// Hiding the cover starts the grace period, after which sweep drops it.
+	shown.Set(false)
+	tt.Frame()
+	a.motion.sweep(cl.seen.Add(motionKeep))
+	if _, ok := a.motion.clips[key]; ok {
+		t.Fatal("sweep kept a cover after it left view")
+	}
+	a.motion.close()
+}
+
 // No more covers than motionPlayers decode at once: one more that shows
 // waits with its still, until one of those stops showing and lets go of
 // its player.
