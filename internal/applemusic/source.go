@@ -1,14 +1,10 @@
 // Package applemusic is Apple Music, the app's source: the catalog, the
 // listener's library and playlists, charts, recommendations, stations and
-// word-timed lyrics, from the same API the web player at music.apple.com
-// uses.
+// word-timed lyrics.
 //
-// Songs play whole, as the 256 kbps AAC the web player plays. Apple encrypts
-// it with Widevine: the source asks Apple's license server for the key as the
-// web player would (package widevine), and amhelper takes the encryption
-// off, copying the audio as it is into an .m4a the app plays itself. Nothing
-// is re-encoded. With the listener's wrapper, songs play lossless as ALAC
-// instead (lossless.go).
+// Catalog tracks and live radio stations play through the in-process native
+// FairPlay engine (amcore-hiro-go) served locally by amhelper; iCloud library
+// uploads play via Apple's upload asset URLs.
 //
 // It began as the MyGo Music plugin of the same name, written in TypeScript;
 // each file here is the module of that name there, and what it keeps on disk
@@ -142,11 +138,7 @@ type Source struct {
 	qualityMu sync.Mutex
 	quality   *string
 
-	llMu   sync.Mutex
-	wokeAt time.Time
-
 	pfMu      sync.Mutex
-	playedAt  time.Time
 	warmed    time.Time
 	lists     *omap[*songList]
 	runs      *omap[[]string]
@@ -430,12 +422,8 @@ func (s *Source) StationNext(id string) ([]music.Track, error) {
 	return s.stationNext(id)
 }
 
-// Lyrics is asked for as a song starts, even one the app plays from its
-// cache, without asking for its audio: a song plays, and the wrapper is left
-// to sleep.
 func (s *Source) Lyrics(id string) (*music.Lyrics, error) {
 	defer s.asked(false)()
-	s.heard()
 	return s.lyrics(id)
 }
 

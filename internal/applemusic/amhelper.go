@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"time"
 
 	amcore "github.com/SyngUp/amcore-hiro-go"
 	"github.com/SyngUp/amcore-hiro-go/amhelper"
@@ -37,10 +38,23 @@ func (s *Source) nativeEngine() (*amcore.Manager, error) {
 	if s.engine != nil {
 		return s.engine, nil
 	}
-	client := *s.client
+	// Let amcore use its own pooled Store HTTP client in production (avoiding
+	// Ringo's AMP-only redirect policy and default 2-conn idle pool). Preserve
+	// a test-injected Transport when present.
+	var nativeHTTP *http.Client
+	if s.client != nil && s.client.Transport != nil {
+		timeout := s.client.Timeout
+		if timeout <= 0 {
+			timeout = 30 * time.Second
+		}
+		nativeHTTP = &http.Client{
+			Transport: s.client.Transport,
+			Timeout:   timeout,
+		}
+	}
 	mgr, err := amcore.Open(filepath.Join(s.dataDir, "native"), amcore.ManagerOptions{
 		KeyCacheDir: filepath.Join(s.dataDir, "lossless", "keys"),
-		HTTPClient:  &client,
+		HTTPClient:  nativeHTTP,
 	})
 	if err != nil {
 		return nil, err

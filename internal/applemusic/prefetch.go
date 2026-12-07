@@ -27,36 +27,12 @@ func (s *Source) throughWrapper() bool {
 	return ok
 }
 
-// While the listener browses, the wrapper is woken ahead of the song they'll
-// pick (lossless.go). While songs play it's left alone: the songs coming up
-// are worked out ahead, after which nothing asks it anything, and a wrapper
-// on Cloudflare can go to sleep, which costs nothing, instead of being kept
-// up for as long as the app is open. A song played within playingFor counts
-// as playing: few are longer.
-const playingFor = 10 * time.Minute
-
-// wake wakes the wrapper while the listener is about, when songs play through it and none is playing.
-func (s *Source) wake() {
-	if !s.throughWrapper() {
-		return
-	}
-	s.pfMu.Lock()
-	idle := s.clk.Now().Sub(s.playedAt) > playingFor
-	s.pfMu.Unlock()
-	if idle {
-		s.wakeWrapper()
-	}
-}
-
-// So the songs coming up are worked out as one plays: the app doesn't say
-// what it plays next, but it's most likely what follows the song on the page
-// it was played from, an album or a playlist. When one of the next soon isn't
-// worked out, the next comingUp are, one after the other, which takes the
-// wrapper half a minute or so; then it's left alone for most of an album, and
-// goes to sleep. Asking for the next one each song would keep it up.
+// While songs play, the next few tracks on the same page are prepared ahead
+// in small batches so playback starts seamlessly without issuing oversized
+// bursts of native subPlaybackDispatch or /music/fps requests.
 const (
-	soon     = 3
-	comingUp = 12
+	soon     = 2
+	comingUp = 4
 )
 
 // songList is the songs of a page opened, in their order. aside marks a
@@ -147,20 +123,8 @@ func (s *Source) listed(tracks []music.Track, r *run) []string {
 	return fresh
 }
 
-// The app asks for the lyrics of every song it plays, as it starts, but for
-// the audio only of a song it doesn't keep: a song played before plays from
-// its cache, and says it plays by its lyrics only.
-
-// heard is the app asking for a song's lyrics, which it does as the song starts.
-func (s *Source) heard() {
-	s.pfMu.Lock()
-	s.playedAt = s.clk.Now()
-	s.pfMu.Unlock()
-}
-
 // playing is the app asking for a song to play.
 func (s *Source) playing(id string) {
-	s.heard()
 	if !s.throughWrapper() {
 		return
 	}
@@ -212,19 +176,13 @@ func (s *Source) warm() {
 }
 
 // Songs on the page the listener opened are worked out before they pick
-// one: the first few of an album, a playlist, an artist's top songs or a
-// search. It's what Apple, or the wrapper, would be asked anyway once they
-// play, but not more than perMinute songs a minute, one at a time, so that
-// the account isn't asking for keys faster than a listener would: more wait
-// for the minute to pass.
+// one: the first couple of an album, a playlist, an artist's top songs or a
+// search, paced to at most perMinute songs a minute, one at a time, so
+// speculative warming stays gentle on Apple's Store/FPS endpoints.
 const (
-	firstFew   = 3
-	perMinute  = 15
-	queuedMost = comingUp + firstFew
-	// For lossless, more of the page goes further, for nothing from the
-	// wrapper: what the catalog says of the first foundOnPage songs' audio,
-	// in one request, and their playlists from Apple's CDN, a few at a time.
-	// The one picked then waits for its keys only.
+	firstFew   = 2
+	perMinute  = 12
+	queuedMost = 10
 )
 
 func (s *Source) ready(id string) bool {

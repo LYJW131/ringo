@@ -187,8 +187,9 @@ func TestSourcesPlayOn(t *testing.T) {
 			clk.minutes(t, each/2)
 		}
 	}
-	// playsOn opens nothing more, plays the song at, and checks the twelve
-	// after are worked out, then nothing more.
+	// playsOn opens nothing more, plays the song at, and checks the comingUp
+	// tracks after are worked out, then nothing more while the prepared window
+	// still covers soon tracks ahead.
 	playsOn := func(name string, list []string, at int) {
 		t.Helper()
 		clk.minutes(t, 11) // nothing played for a while, and the minute's limit is clear
@@ -205,7 +206,7 @@ func TestSourcesPlayOn(t *testing.T) {
 		if !before[list[at]] {
 			want = append(want, prep{list[at], false})
 		}
-		for _, id := range list[at+1 : min(at+13, len(list))] {
+		for _, id := range list[at+1 : min(at+1+comingUp, len(list))] {
 			if !before[id] {
 				want = append(want, prep{id, true})
 			}
@@ -214,7 +215,7 @@ func TestSourcesPlayOn(t *testing.T) {
 			t.Errorf("%s: worked out %v, want %v", name, got, want)
 		}
 		rec.clear()
-		play(list, at+1, 8, 3.5)
+		play(list, at+1, max(comingUp-soon-1, 1), 3.5)
 		if got := rec.toWrapper(); len(got) != 0 {
 			t.Errorf("%s: asked the wrapper while the songs worked out play: %v", name, got)
 		}
@@ -266,7 +267,7 @@ func TestSourcesPlayOn(t *testing.T) {
 	for _, p := range prepared() {
 		ids = append(ids, p.id)
 	}
-	if !reflect.DeepEqual(ids, idRange(1505, 13)) {
+	if !reflect.DeepEqual(ids, idRange(1505, 1+comingUp)) {
 		t.Errorf("a song on a page opened: %v", ids)
 	}
 
