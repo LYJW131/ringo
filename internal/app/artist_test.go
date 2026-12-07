@@ -23,7 +23,7 @@ func TestArtistNameOpensTheirPage(t *testing.T) {
 		Tracks: []music.Track{{ID: "2", Name: "起风了", Artists: []music.Artist{{ID: "13", Name: "丙"}}, Duration: 200000}},
 	}}
 	tt := ui.NewTester(a.view, 1200, 800)
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -33,8 +33,8 @@ func TestArtistNameOpensTheirPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.nowPlaying || a.route != (route{page: pageArtist, id: "12"}) {
-		t.Fatalf("after the click: Now Playing open %v, page %+v", a.nowPlaying, a.route)
+	if a.nowPlaying.Peek() || a.route.Peek() != (route{page: pageArtist, id: "12"}) {
+		t.Fatalf("after the click: Now Playing open %v, page %+v", a.nowPlaying.Peek(), a.route.Peek())
 	}
 
 	tt.Advance(time.Second)
@@ -44,10 +44,10 @@ func TestArtistNameOpensTheirPage(t *testing.T) {
 	if !ok {
 		t.Fatal("no artist in the row")
 	}
-	tt.ClickAt(r.X+4, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + 4, Y: r.Y + r.H/2})
 	tt.Frame()
-	if a.route != (route{page: pageArtist, id: "13"}) {
-		t.Fatalf("a row's artist opened %+v", a.route)
+	if a.route.Peek() != (route{page: pageArtist, id: "13"}) {
+		t.Fatalf("a row's artist opened %+v", a.route.Peek())
 	}
 	if cur := a.pl.Current(); cur == nil || cur.ID != duet.ID {
 		t.Errorf("a click on a row's artist played %+v", cur)
@@ -56,8 +56,8 @@ func TestArtistNameOpensTheirPage(t *testing.T) {
 	// Back goes to the artist before.
 	tt.Key(0, ui.KeyBack)
 	tt.Frame()
-	if a.route.id != "12" {
-		t.Errorf("back went to %+v", a.route)
+	if a.route.Peek().id != "12" {
+		t.Errorf("back went to %+v", a.route.Peek())
 	}
 }
 
@@ -83,8 +83,8 @@ func TestArtistAlbums(t *testing.T) {
 	if err := tt.Click("迷跡波"); err != nil {
 		t.Fatal(err)
 	}
-	if a.route != (route{page: pageAlbum, id: "8"}) {
-		t.Fatalf("the album opened %+v", a.route)
+	if a.route.Peek() != (route{page: pageAlbum, id: "8"}) {
+		t.Fatalf("the album opened %+v", a.route.Peek())
 	}
 	tt.Key(0, ui.KeyBack)
 	tt.Frame()
@@ -107,7 +107,7 @@ func TestArtistBiography(t *testing.T) {
 		}
 		tt.Click("About")
 		settled(tt)
-		if !a.bioOpen {
+		if !a.bioOpen.Peek() {
 			t.Fatal("About didn't open the biography")
 		}
 		if _, ok := tt.Find("She began in country music, in Nashville, at fourteen."); !ok {
@@ -118,7 +118,7 @@ func TestArtistBiography(t *testing.T) {
 		}
 		tt.Click("Close")
 		settled(tt)
-		if a.bioOpen {
+		if a.bioOpen.Peek() {
 			t.Error("Close left the biography open")
 		}
 	}
@@ -148,15 +148,15 @@ func TestLatestReleaseAdds(t *testing.T) {
 	}
 	until(t, ch, func() bool { _, known := a.albumInLibrary("pz"); return known })
 	settled(tt)
-	before := a.route
+	before := a.route.Peek()
 	if err := tt.Click("Add to Library"); err != nil {
 		t.Fatalf("no plus: %v", err)
 	}
 	if got := wait(t, added, "the album added"); got != "album:pz" {
 		t.Errorf("added %s", got)
 	}
-	if a.route != before {
-		t.Errorf("the plus opened %+v", a.route)
+	if a.route.Peek() != before {
+		t.Errorf("the plus opened %+v", a.route.Peek())
 	}
 	until(t, ch, func() bool { return a.library.inLibrary(music.ItemAlbum, "pz", false) })
 	settled(tt)
@@ -215,7 +215,7 @@ func TestArtistFrames(t *testing.T) {
 		}
 		a.browses["library-artist:r.1"] = &browseData{at: time.Now(), page: &music.Browse{Title: "The Polar Lights", ImageURL: "cover:1", Artist: "7",
 			Sections: []music.Section{{Style: music.ShelfGrid, Items: albums}}}}
-		a.route = route{page: pageBrowse, id: "library-artist:r.1"}
+		a.route.Set(route{page: pageBrowse, id: "library-artist:r.1"})
 		shelfArt(a)
 		tt := ui.NewTester(a.view, 1180, 780)
 		tt.SetDark(dark)
@@ -236,7 +236,7 @@ func TestArtistFrames(t *testing.T) {
 		tt := ui.NewTester(a.view, 1180, 900)
 		tt.SetDark(dark)
 		settled(tt)
-		a.bioOpen = true
+		a.bioOpen.Set(true)
 		settled(tt)
 		name := "artist-bio"
 		if dark {
@@ -252,7 +252,7 @@ func TestArtistFrames(t *testing.T) {
 				// Its still: a test fetches no video.
 				a.settings.AnimatedArt = false
 				shelfArt(a)
-				tt := ui.NewTester(a.view, w, 900)
+				tt := ui.NewTester(a.view, float32(w), 900)
 				tt.SetDark(dark)
 				settled(tt)
 				name := fmt.Sprintf("artist-%s-%d", head.name, w)

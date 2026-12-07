@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/player"
@@ -12,25 +13,79 @@ import (
 // palette holds the app's colors, for the light and the dark appearance.
 type palette struct {
 	dark      bool
-	bg        ui.Color // the content's background
-	sidebar   ui.Color // under the sidebar where no material shows
-	text      ui.Color
-	muted     ui.Color
-	faint     ui.Color
-	hairline  ui.Color
-	hover     ui.Color
-	press     ui.Color
-	blank     ui.Color // where a picture hasn't come or there is none
-	accent    ui.Color
-	onAccent  ui.Color
-	cardShade ui.Color
+	bg        style.Color // the content's background
+	sidebar   style.Color // under the sidebar where no material shows
+	text      style.Color
+	muted     style.Color
+	faint     style.Color
+	hairline  style.Color
+	hover     style.Color
+	press     style.Color
+	blank     style.Color // where a picture hasn't come or there is none
+	accent    style.Color
+	onAccent  style.Color
+	cardShade style.Color
 }
+
+var (
+	lightPalette = palette{
+		bg:        style.Hex("#ffffff"),
+		sidebar:   style.Hex("#f4f4f6"),
+		text:      style.Hex("#1d1d1f"),
+		muted:     style.RGBA(60, 60, 67, 0.62),
+		faint:     style.RGBA(60, 60, 67, 0.32),
+		hairline:  style.RGBA(0, 0, 0, 0.07),
+		hover:     style.RGBA(0, 0, 0, 0.04),
+		press:     style.RGBA(0, 0, 0, 0.08),
+		blank:     style.RGBA(0, 0, 0, 0.075),
+		accent:    style.Oklch(0.57, 0.215, 14),
+		onAccent:  style.Hex("#ffffff"),
+		cardShade: style.RGBA(0, 0, 0, 0.16),
+	}
+	darkPalette = palette{
+		dark:      true,
+		bg:        style.Hex("#141416"),
+		sidebar:   style.Hex("#1c1c1f"),
+		text:      style.Hex("#f5f5f7"),
+		muted:     style.RGBA(235, 235, 245, 0.56),
+		faint:     style.RGBA(235, 235, 245, 0.3),
+		hairline:  style.RGBA(255, 255, 255, 0.07),
+		hover:     style.RGBA(255, 255, 255, 0.06),
+		press:     style.RGBA(255, 255, 255, 0.1),
+		blank:     style.RGBA(255, 255, 255, 0.1),
+		accent:    style.Oklch(0.66, 0.2, 14),
+		onAccent:  style.Hex("#ffffff"),
+		cardShade: style.RGBA(0, 0, 0, 0.45),
+	}
+	// appPalette resolves light or dark at paint time so styles follow theme
+	// changes without reactive bindings.
+	appPalette = palette{
+		bg:        style.LightDark(lightPalette.bg, darkPalette.bg),
+		sidebar:   style.LightDark(lightPalette.sidebar, darkPalette.sidebar),
+		text:      style.LightDark(lightPalette.text, darkPalette.text),
+		muted:     style.LightDark(lightPalette.muted, darkPalette.muted),
+		faint:     style.LightDark(lightPalette.faint, darkPalette.faint),
+		hairline:  style.LightDark(lightPalette.hairline, darkPalette.hairline),
+		hover:     style.LightDark(lightPalette.hover, darkPalette.hover),
+		press:     style.LightDark(lightPalette.press, darkPalette.press),
+		blank:     style.LightDark(lightPalette.blank, darkPalette.blank),
+		accent:    style.LightDark(lightPalette.accent, darkPalette.accent),
+		onAccent:  style.Hex("#ffffff"),
+		cardShade: style.LightDark(lightPalette.cardShade, darkPalette.cardShade),
+	}
+	// Static alpha variants of appPalette tokens: calling .Alpha on a LightDark
+	// color blends against black rather than the resolved palette color.
+	accentRingColor   = style.LightDark(lightPalette.accent.Alpha(0.25), darkPalette.accent.Alpha(0.25))
+	accentBorderColor = style.LightDark(lightPalette.accent.Alpha(0.6), darkPalette.accent.Alpha(0.6))
+	accentPlayingTint = style.LightDark(lightPalette.accent.Alpha(0.09), darkPalette.accent.Alpha(0.09))
+	textSoftColor     = style.LightDark(lightPalette.text.Alpha(0.75), darkPalette.text.Alpha(0.75))
+)
 
 // useAccent makes the app's accent the theme's, with its hover and press: left
 // alone, those stay MyGo's blue, which primary buttons turned under the pointer.
 // They go darker in light mode; in dark mode hover goes lighter, as MyGo's do.
 func useAccent(t *ui.Theme, p palette) {
-	black, white := ui.Hex("#000000"), ui.Hex("#ffffff")
+	black, white := style.Hex("#000000"), style.Hex("#ffffff")
 	t.Accent, t.AccentText = p.accent, p.onAccent
 	t.AccentHover, t.AccentPressed = p.accent.MixOklab(black, 0.1), p.accent.MixOklab(black, 0.2)
 	if p.dark {
@@ -39,128 +94,134 @@ func useAccent(t *ui.Theme, p palette) {
 }
 
 func paletteFor(t *ui.Theme) palette {
-	if t.Dark {
-		return palette{
-			dark:      true,
-			bg:        ui.Hex("#141416"),
-			sidebar:   ui.Hex("#1c1c1f"),
-			text:      ui.Hex("#f5f5f7"),
-			muted:     ui.RGBA(235, 235, 245, 0.56),
-			faint:     ui.RGBA(235, 235, 245, 0.3),
-			hairline:  ui.RGBA(255, 255, 255, 0.07),
-			hover:     ui.RGBA(255, 255, 255, 0.06),
-			press:     ui.RGBA(255, 255, 255, 0.1),
-			blank:     ui.RGBA(255, 255, 255, 0.1),
-			accent:    ui.Oklch(0.66, 0.2, 14),
-			onAccent:  ui.Hex("#ffffff"),
-			cardShade: ui.RGBA(0, 0, 0, 0.45),
-		}
+	if t != nil && t.Dark {
+		return darkPalette
 	}
-	return palette{
-		bg:        ui.Hex("#ffffff"),
-		sidebar:   ui.Hex("#f4f4f6"),
-		text:      ui.Hex("#1d1d1f"),
-		muted:     ui.RGBA(60, 60, 67, 0.62),
-		faint:     ui.RGBA(60, 60, 67, 0.32),
-		hairline:  ui.RGBA(0, 0, 0, 0.07),
-		hover:     ui.RGBA(0, 0, 0, 0.04),
-		press:     ui.RGBA(0, 0, 0, 0.08),
-		blank:     ui.RGBA(0, 0, 0, 0.075),
-		accent:    ui.Oklch(0.57, 0.215, 14),
-		onAccent:  ui.Hex("#ffffff"),
-		cardShade: ui.RGBA(0, 0, 0, 0.16),
-	}
+	return lightPalette
+}
+
+// ringoThemes builds the app's light and dark themes with scrollbars scaled by
+// scrollAlpha (0..1).
+func ringoThemes(scrollAlpha float32) (light, dark *ui.Theme) {
+	lt := *ui.LightTheme()
+	useAccent(&lt, lightPalette)
+	lt.Selection = lightPalette.accent.Alpha(0.3)
+	lt.Scrollbar = lt.Scrollbar.Alpha(scrollAlpha)
+
+	dt := *ui.DarkTheme()
+	useAccent(&dt, darkPalette)
+	dt.Selection = darkPalette.accent.Alpha(0.3)
+	dt.Scrollbar = dt.Scrollbar.Alpha(scrollAlpha)
+	return &lt, &dt
 }
 
 // iconButton is a borderless button showing an icon, which a soft circle
 // marks under the pointer and which gives a little as it is pressed. With
 // no words of its own, it says what it does in a tip once the pointer rests
 // on it, as the buttons of a toolbar do.
-func iconButton(c *ui.Context, icon *ui.SVG, size float32, color ui.Color, label string) ui.Element {
-	return bareIconButton(c, icon, size, color, label).Tooltip(label)
+func iconButton(icon *ui.SVG, size float32, color style.Color, label string) ui.Element {
+	return bareIconButton(icon, size, color, label).Tooltip(label)
 }
 
 // bareIconButton is iconButton without its tip, for where one has no room
 // to show, as in the notch, or would cover what the button opened.
-func bareIconButton(c *ui.Context, icon *ui.SVG, size float32, color ui.Color, label string) ui.Element {
-	b := roundButton(c, size, color, label)
-	b.Children(func() { ui.Icon(c, icon).Size(size, size) })
+func bareIconButton(icon *ui.SVG, size float32, color style.Color, label string) ui.Element {
+	b := roundButton(size, color, label)
+	b.Children(func() { ui.Icon(icon).Style(style.Width(size), style.Height(size)) })
 	return b
 }
 
 // playButton is the icon button that plays and pauses, its icon turning
 // from one into the other.
-func playButton(c *ui.Context, playing bool, size float32, color ui.Color) ui.Element {
-	b := roundButton(c, size, color, T("Play/Pause"))
-	b.Children(func() { playPause(c, b, playing, size) })
+func playButton(playing func() bool, size float32, color style.Color) ui.Element {
+	b := roundButton(size, color, T("Play/Pause"))
+	b.Children(func() { playPause(playing, size) })
 	return b
 }
 
-// playPause draws the icon of b, a button that plays and pauses: as it
+// playPause draws the icon of a button that plays and pauses: as it
 // goes from one to the other, the icon going shrinks and fades as the one
 // coming grows in, with a little spring.
-func playPause(c *ui.Context, b ui.Element, playing bool, size float32) {
-	to := float32(0)
-	if playing {
-		to = 1
-	}
-	v := b.AnimateTo("playing", to, ui.Animation{Spring: ui.SpringOptions{Duration: 340 * time.Millisecond, Bounce: 0.3}})
-	ui.Box(c).Size(size, size).Children(func() {
-		for _, icon := range []struct {
-			svg   *ui.SVG
-			shown float32
-		}{{iconPlay, 1 - v}, {iconPause, v}} {
-			if icon.shown <= 0.01 {
-				continue
-			}
-			s := 0.4 + 0.6*icon.shown
-			ui.Icon(c, icon.svg).Absolute().Top(0).Left(0).Size(size, size).Scale(s, s).Opacity(min(icon.shown, 1))
+func playPause(playing func() bool, size float32) {
+	v := ui.AnimateTo(func() float32 {
+		if playing() {
+			return 1
 		}
+		return 0
+	}, ui.Animation{Spring: ui.SpringOptions{Duration: 340 * time.Millisecond, Bounce: 0.3}})
+	ui.Box().Style(style.Width(size), style.Height(size)).Children(func() {
+		ui.Icon(iconPlay).Style(
+			style.Position(style.Absolute), style.Top(0), style.Left(0),
+			style.Width(size), style.Height(size),
+			ui.LiveOpacity(func() float32 { return clamp01(1 - v.Get()) }),
+			ui.LivePose(func() style.Transform {
+				s := 0.4 + 0.6*clamp01(1-v.Get())
+				return style.Transform{Scale: s}
+			}),
+		)
+		ui.Icon(iconPause).Style(
+			style.Position(style.Absolute), style.Top(0), style.Left(0),
+			style.Width(size), style.Height(size),
+			ui.LiveOpacity(func() float32 { return clamp01(v.Get()) }),
+			ui.LivePose(func() style.Transform {
+				s := 0.4 + 0.6*clamp01(v.Get())
+				return style.Transform{Scale: s}
+			}),
+		)
 	})
 }
 
 // roundButton is the button of iconButton, without its icon.
-func roundButton(c *ui.Context, size float32, color ui.Color, label string) ui.Element {
-	b := ui.ButtonBase(c).Size(size+16, size+16).Center().Radius(999).Label(label).TextColor(color)
-	bg := ui.Transparent
-	if b.Hovered() {
-		bg = ui.RGBA(128, 128, 128, 0.14)
+func roundButton(size float32, color style.Color, label string) ui.Element {
+	return ui.ButtonBase().Style(
+		style.Width(size+16), style.Height(size+16),
+		style.Align(style.Center), style.Justify(style.Center),
+		style.Radius(999), style.TextColor(color),
+		style.Background(style.Transparent),
+		style.Hover(style.Background(style.RGBA(128, 128, 128, 0.14))),
+		style.Pressed(style.Scale(0.88)),
+		ui.Animate(&ui.Transition{Colors: true, Pose: true, Animation: ui.Snappy}),
+	).Label(label)
+}
+
+// pillHoverColor derives the hovered fill for pillButton without calling Mix on
+// symbolic LightDark tokens (which would blend against black).
+func pillHoverColor(bg style.Color) style.Color {
+	w := style.RGB(255, 255, 255)
+	switch bg {
+	case appPalette.accent:
+		return style.LightDark(lightPalette.accent.Mix(w, 0.12), darkPalette.accent.Mix(w, 0.12))
+	case appPalette.hover:
+		return style.LightDark(lightPalette.press, darkPalette.press)
+	case appPalette.press:
+		return style.LightDark(style.RGBA(0, 0, 0, 0.12), style.RGBA(255, 255, 255, 0.16))
+	default:
+		return bg.Mix(w, 0.12)
 	}
-	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
-	pose := ui.Pose{}
-	if b.Pressed() {
-		pose.Scale = 0.88
-	}
-	b.AnimatePose(pose, ui.Snappy)
-	return b
 }
 
 // pillButton is a rounded button with an icon and a label.
-func pillButton(c *ui.Context, icon *ui.SVG, label string, bg, fg ui.Color) ui.Element {
-	b := ui.ButtonBase(c).Height(36).PaddingX(18).Gap(8).Radius(999).AlignItems(ui.Center).TextColor(fg)
-	fill := bg
-	if b.Hovered() {
-		fill = bg.Mix(ui.RGB(255, 255, 255), 0.12)
-	}
-	b.Background(b.AnimateColor("bg", fill, ui.Animation{Duration: 120 * time.Millisecond}))
-	pose := ui.Pose{}
-	if b.Pressed() {
-		pose.Scale = 0.96
-	}
-	b.AnimatePose(pose, ui.Snappy)
+func pillButton(icon *ui.SVG, label string, bg, fg style.Color) ui.Element {
+	b := ui.ButtonBase().Style(
+		style.Height(36), style.Padding(0, 18, 0, 18), style.Gap(8), style.Radius(999),
+		style.Align(style.Center), style.TextColor(fg), style.Background(bg),
+		style.Hover(style.Background(pillHoverColor(bg))),
+		style.Pressed(style.Scale(0.96)),
+		ui.Animate(&ui.Transition{Colors: true, Pose: true, Animation: ui.Snappy}),
+	)
 	b.Children(func() {
 		if icon != nil {
-			ui.Icon(c, icon).Size(14, 14)
+			ui.Icon(icon).Style(style.Width(14), style.Height(14))
 		}
-		ui.Text(c, label).FontSize(14).FontWeight(600).SingleLine()
+		ui.Text(label).Style(style.FontSize(14), style.FontWeight(600), style.SingleLine(true))
 	})
 	return b
 }
 
 // pillWidth is how wide pillButton draws label, with an icon if icon.
-func pillWidth(c *ui.Context, label string, icon bool) float32 {
-	w, _ := c.MeasureText(0, ui.Span{Text: label, Size: 14, Weight: 600})
-	w += 2 * 18
+func pillWidth(label string, icon bool) float32 {
+	l := ui.ShapeText(label, style.Of(style.FontSize(14), style.FontWeight(600)), 0)
+	w := l.Width + 2*18
 	if icon {
 		w += 14 + 8
 	}
@@ -169,34 +230,117 @@ func pillWidth(c *ui.Context, label string, icon bool) float32 {
 
 // cover shows an artwork, or a placeholder of the same size while it loads.
 // It is a small one, in a row or a bar, which doesn't move.
-func (a *app) cover(c *ui.Context, url string, px int, size, radius float32) ui.Element {
-	return a.coverAt(c, url, px, size, radius, false)
+func (a *app) cover(url string, px int, size, radius float32) ui.Element {
+	return a.coverAt(url, px, size, radius, false)
 }
 
 // coverHigh is cover on the priority lane (player bar).
-func (a *app) coverHigh(c *ui.Context, url string, px int, size, radius float32) ui.Element {
-	return a.coverAt(c, url, px, size, radius, true)
+func (a *app) coverHigh(url string, px int, size, radius float32) ui.Element {
+	return a.coverAt(url, px, size, radius, true)
 }
 
-func (a *app) coverAt(c *ui.Context, url string, px int, size, radius float32, high bool) ui.Element {
-	p := a.pal
-	box := ui.Box(c).Size(size, size).Radius(radius).Center()
-	var art *artwork
-	if high {
-		art = a.art.getHigh(sized(url, px), false)
-	} else {
-		art = a.art.get(sized(url, px), false)
-	}
-	bmp := bitmap(art)
-	in := artIn(box, bmp)
-	if in < 1 {
-		box.Background(p.hover)
-	}
-	box.Children(func() {
-		if in < 1 {
-			ui.Icon(c, iconNote).Size(size*0.3, size*0.3).TextColor(p.faint).Opacity(1 - in)
+// artIn fades artwork in once its bitmap arrives; a bitmap already ready when
+// the slot mounts starts at 1 without a flash.
+func artIn(bmp func() *ui.Bitmap) *ui.Animated {
+	return ui.AnimateTo(func() float32 {
+		if bmp() != nil {
+			return 1
 		}
-		artImage(c, bmp, radius, in)
+		return 0
+	}, artFade)
+}
+
+func (a *app) coverAt(url string, px int, size, radius float32, high bool) ui.Element {
+	p := appPalette
+	key := sized(url, px)
+	sig := a.art.signal(key)
+	getBmp := func() *ui.Bitmap {
+		if sig != nil {
+			sig.Get()
+		}
+		if high {
+			return bitmap(a.art.getHigh(key, false))
+		}
+		return bitmap(a.art.get(key, false))
+	}
+	in := artIn(getBmp)
+	box := ui.Box().Style(
+		style.Width(size), style.Height(size), style.Radius(radius),
+		style.Align(style.Center), style.Justify(style.Center),
+		style.Background(func() style.Color {
+			if in.Get() < 1 {
+				return p.hover
+			}
+			return style.Transparent
+		}),
+	)
+	box.Children(func() {
+		ui.Show(func() bool { return in.Get() < 1 }, func() {
+			ui.Icon(iconNote).Style(
+				style.Width(size*0.3), style.Height(size*0.3),
+				style.TextColor(p.faint),
+				ui.LiveOpacity(func() float32 { return clamp01(1 - in.Get()) }),
+			)
+		})
+		ui.Show(func() bool { return getBmp() != nil }, func() {
+			ui.Image(func() ui.ImageSource { return getBmp() }).Fit(ui.Cover).Style(
+				style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
+				style.Radius(radius),
+				ui.LiveOpacity(in),
+			)
+		})
+	})
+	return box
+}
+
+// coverDynamic shows an artwork whose URL comes from urlFn (for player bar,
+// Now Playing, or any slot whose track changes in place).
+func (a *app) coverDynamic(urlFn func() string, px int, size, radius float32, high bool) ui.Element {
+	p := appPalette
+	getBmp := func() *ui.Bitmap {
+		if a.art != nil {
+			a.art.rev.Get()
+		}
+		u := urlFn()
+		if u == "" {
+			return nil
+		}
+		if high {
+			return bitmap(a.art.getHigh(sized(u, px), false))
+		}
+		return bitmap(a.art.get(sized(u, px), false))
+	}
+	in := ui.AnimateTo(func() float32 {
+		if getBmp() != nil {
+			return 1
+		}
+		return 0
+	}, artFade)
+	box := ui.Box().Style(
+		style.Width(size), style.Height(size), style.Radius(radius),
+		style.Align(style.Center), style.Justify(style.Center),
+		style.Background(func() style.Color {
+			if in.Get() < 1 {
+				return p.hover
+			}
+			return style.Transparent
+		}),
+	)
+	box.Children(func() {
+		ui.Show(func() bool { return in.Get() < 1 }, func() {
+			ui.Icon(iconNote).Style(
+				style.Width(size*0.3), style.Height(size*0.3),
+				style.TextColor(p.faint),
+				ui.LiveOpacity(func() float32 { return clamp01(1 - in.Get()) }),
+			)
+		})
+		ui.Show(func() bool { return getBmp() != nil }, func() {
+			ui.Image(func() ui.ImageSource { return getBmp() }).Fit(ui.Cover).Style(
+				style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
+				style.Radius(radius),
+				ui.LiveOpacity(in),
+			)
+		})
 	})
 	return box
 }
@@ -215,28 +359,6 @@ const hoverFade = 120 * time.Millisecond
 
 // artFade is how an artwork fades in over its placeholder.
 var artFade = ui.Animation{Duration: 320 * time.Millisecond}
-
-// artIn returns how far bmp has faded in on el, the element that shows it
-// or its blank: over a moment once it loads while el shows, and at
-// once if it was ready as el first showed.
-func artIn(el ui.Element, bmp *ui.Bitmap) float32 {
-	if bmp == nil {
-		return el.Jump("art", 0)
-	}
-	return el.AnimateTo("art", 1, artFade)
-}
-
-// artImage fills its parent with bmp, its corners rounded by radius, as
-// far faded in as in.
-func artImage(c *ui.Context, bmp *ui.Bitmap, radius, in float32) {
-	if bmp == nil || in <= 0 {
-		return
-	}
-	img := ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Radius(radius)
-	if in < 1 {
-		img.Opacity(in)
-	}
-}
 
 // clock formats a duration as minutes and seconds.
 func clock(d time.Duration) string {
@@ -289,7 +411,7 @@ func (st *barState) group(from, to int) float32 {
 	return s / float32(to-from)
 }
 
-func drawBars(p *ui.Painter, r ui.Rect, st *barState, n int, color ui.Color, minH float32) {
+func drawBars(p *ui.Painter, r ui.Rect, st *barState, n int, color style.Color, minH float32) {
 	gap := r.W / float32(n) * 0.38
 	w := (r.W - gap*float32(n-1)) / float32(n)
 	per := player.Bands / n
@@ -305,73 +427,90 @@ func drawBars(p *ui.Painter, r ui.Rect, st *barState, n int, color ui.Color, min
 
 // segmented is a segmented control as AppKit draws one: segments of one
 // width in a small gray track, divided by hairlines, the one chosen raised
-// on a capsule that slides to the next as it changes. It reports whether
-// the user chose another.
-func segmented(c *ui.Context, selected *int, labels ...string) bool {
-	return segmentedLayout(c, selected, false, labels...)
+// on a capsule that slides to the next as it changes.
+func segmented(selected *ui.Signal[int], onChange func(int), labels ...string) {
+	segmentedLayout(selected, false, onChange, labels...)
 }
 
-func segmentedFull(c *ui.Context, selected *int, labels ...string) bool {
-	return segmentedLayout(c, selected, true, labels...)
+func segmentedFull(selected *ui.Signal[int], onChange func(int), labels ...string) {
+	segmentedLayout(selected, true, onChange, labels...)
 }
 
-func segmentedLayout(c *ui.Context, selected *int, stretch bool, labels ...string) bool {
-	t := c.Theme()
+func segmentedLayout(selected *ui.Signal[int], stretch bool, onChange func(int), labels ...string) {
 	const height, inset, radius = 24, 2, 6
 	width := float32(0)
 	if !stretch {
 		for _, l := range labels {
-			w, _ := c.MeasureText(0, ui.Span{Text: l, Size: 13})
-			width = max(width, w+26)
+			tl := ui.ShapeText(l, style.FontSize(13), 0)
+			width = max(width, tl.Width+26)
 		}
 	}
-	track, capsule, divider := ui.RGBA(0, 0, 0, 0.06), ui.RGB(255, 255, 255), ui.RGBA(0, 0, 0, 0.13)
-	if t.Dark {
-		track, capsule, divider = ui.RGBA(255, 255, 255, 0.08), ui.RGBA(255, 255, 255, 0.24), ui.RGBA(255, 255, 255, 0.13)
+	track := style.LightDark(style.RGBA(0, 0, 0, 0.06), style.RGBA(255, 255, 255, 0.08))
+	capsule := style.LightDark(style.RGB(255, 255, 255), style.RGBA(255, 255, 255, 0.24))
+	divider := style.LightDark(style.RGBA(0, 0, 0, 0.13), style.RGBA(255, 255, 255, 0.13))
+
+	parts := ui.SegmentedBase(selected)
+	at := ui.AnimateTo(func() float32 { return float32(selected.Get()) },
+		ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.08}})
+	if onChange != nil {
+		first := true
+		ui.Watch(selected.Get, func(v, _ int) {
+			if first {
+				first = false
+				return
+			}
+			onChange(v)
+		})
 	}
-	before := *selected
-	parts := ui.SegmentedBase(c, selected, len(labels))
-	at := parts.Track.AnimateTo("at", float32(*selected), ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.08}})
 	n := len(labels)
-	dark := t.Dark
-	trackEl := parts.Track.Height(height).Padding(inset).Radius(radius).Background(track)
+	groupAttrs := []style.Attr{style.Height(height), style.Padding(inset), style.Radius(radius), style.Background(track)}
 	if stretch {
-		trackEl.AlignSelf(ui.Stretch)
+		groupAttrs = append(groupAttrs, style.AlignSelf(style.Stretch))
 	}
-	trackEl.Draw(func(p *ui.Painter, r ui.Rect) {
+	trackEl := parts.Group.Style(groupAttrs...).Draw(func(p *ui.Painter, r ui.Rect) {
+		cur := at.Peek()
 		segW := width
 		if stretch && n > 0 {
 			segW = (r.W - 2*inset) / float32(n)
 		}
+		dark := p.Theme().Dark
 		// Hairlines between segments, but beside the capsule.
 		for i := 1; i < n; i++ {
-			if d := float32(i) - at; d > -1 && d < 2 {
+			if d := float32(i) - cur; d > -1 && d < 2 {
 				continue
 			}
 			x := r.X + inset + float32(i)*segW
 			p.Fill(ui.Rect{X: x - 0.5, Y: r.Y + 6, W: 1, H: r.H - 12}, divider, 0)
 		}
-		pill := ui.Rect{X: r.X + inset + at*segW, Y: r.Y + inset, W: segW, H: r.H - 2*inset}
+		pill := ui.Rect{X: r.X + inset + cur*segW, Y: r.Y + inset, W: segW, H: r.H - 2*inset}
 		if !dark {
-			p.Shadow(pill, radius-1, 0, 0.5, 1, 0, ui.RGBA(0, 0, 0, 0.2))
-			p.Shadow(pill, radius-1, 0, 1, 3, 0, ui.RGBA(0, 0, 0, 0.06))
+			p.Shadow(pill, radius-1, 0, 0.5, 1, 0, style.RGBA(0, 0, 0, 0.2))
+			p.Shadow(pill, radius-1, 0, 1, 3, 0, style.RGBA(0, 0, 0, 0.06))
 		}
 		p.Fill(pill, capsule, radius-1)
-	}).Children(func() {
-		for i, l := range labels {
-			seg := parts.Segment(i).Height(height - 2*inset).Center().Radius(radius - 1)
+	})
+	ui.Effect(func() {
+		at.Get()
+		trackEl.Repaint()
+	})
+	trackEl.Children(func() {
+		for _, l := range labels {
+			attrs := []style.Attr{
+				style.Height(height - 2*inset),
+				style.Align(style.Center), style.Justify(style.Center),
+				style.Radius(radius - 1),
+				style.Pressed(style.Background(divider)),
+			}
 			if stretch {
-				seg.Grow(1).MinWidth(0)
+				attrs = append(attrs, style.Grow(1), style.MinWidth(0))
 			} else {
-				seg.Width(width)
+				attrs = append(attrs, style.Width(width))
 			}
-			if seg.Pressed() && i != *selected {
-				seg.Background(divider)
-			}
-			seg.Children(func() { ui.Text(c, l).FontSize(13).TextColor(t.Text).SingleLine() })
+			parts.Segment().Style(attrs...).Children(func() {
+				ui.Text(l).Style(style.FontSize(13), style.TextColor(style.Palette.Text), style.SingleLine(true))
+			})
 		}
 	})
-	return *selected != before
 }
 
 // paged is how a list loaded a page at a time is coming along.
@@ -385,21 +524,33 @@ type paged struct {
 // pageFoot ends a list loaded a page at a time, asking next for the next
 // page once it is within a screen of coming into view: where the last
 // failed, it says so, with a button to try again.
-func (a *app) pageFoot(c *ui.Context, pg *paged, next func()) {
-	foot := ui.Row(c.Key("foot")).Height(56).Gap(12).Center()
+func (a *app) pageFoot(pg *paged, rev *ui.Signal[int], next func()) {
+	foot := ui.Row().Key("foot").Style(style.Height(56), style.Gap(12), style.Align(style.Center), style.Justify(style.Center))
 	foot.Children(func() {
-		switch {
-		case pg.loading:
-			ui.Text(c, T("Loading…")).FontSize(12.5).TextColor(a.pal.muted)
-		case pg.err != "":
-			ui.Text(c, pg.err).FontSize(12.5).TextColor(a.pal.muted)
-			if ui.Button(c.Key("retry"), T("Try Again")).Clicked() {
-				next()
+		ui.Dynamic(func() {
+			if rev != nil {
+				rev.Get()
 			}
+			switch {
+			case pg.loading:
+				ui.Text(T("Loading…")).Style(style.FontSize(12.5), style.TextColor(appPalette.muted))
+			case pg.err != "":
+				ui.Text(pg.err).Style(style.FontSize(12.5), style.TextColor(appPalette.muted))
+				ui.Button(T("Try Again")).Key("retry").OnClick(func() {
+					next()
+				})
+			}
+		})
+	})
+	inView := foot.InView(ui.InViewOptions{Margin: style.Pad(400)})
+	ui.Watch(func() bool {
+		if rev != nil {
+			rev.Get()
+		}
+		return inView.Get() && pg.more && !pg.loading && pg.err == ""
+	}, func(want, _ bool) {
+		if want {
+			next()
 		}
 	})
-	_, h := c.Size()
-	if b := foot.Bounds(); pg.more && !pg.loading && pg.err == "" && b.W > 0 && b.Y < 2*h {
-		next()
-	}
 }

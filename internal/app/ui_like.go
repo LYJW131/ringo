@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/music"
@@ -23,6 +24,7 @@ func (a *app) wantLike(tr *music.Track) {
 		lib.liked = map[string]bool{}
 	}
 	lib.wantLikes = append(lib.wantLikes, tr.ID)
+	a.scheduleAsk()
 }
 
 // askLikes asks the source about the hearts this frame showed, as it ends,
@@ -74,6 +76,7 @@ func (a *app) askLiked(ids []string) {
 					lib.liked[id] = true
 				}
 			}
+			a.bumpLikes()
 		})
 	}()
 }
@@ -133,6 +136,10 @@ func (a *app) toggleLike(tr *music.Track) {
 		undos = append(undos, a.dropSongRows([]string{id}, nil, true))
 		a.markLibraryBrowsesDirty(music.PageLibrarySongs)
 	}
+	a.bumpLikes()
+	a.bumpInLib()
+	a.bumpDetail()
+	a.bumpBrowse()
 	undo := chainUndo(undos...)
 	go func() {
 		err := lib.src.Like(id, like)
@@ -146,6 +153,10 @@ func (a *app) toggleLike(tr *music.Track) {
 					}
 					undo()
 				}
+				a.bumpLikes()
+				a.bumpInLib()
+				a.bumpDetail()
+				a.bumpBrowse()
 				a.actionFailed(err, T("That didn't work. Try again later."))
 				return
 			}
@@ -195,9 +206,9 @@ func (a *app) likeCurrent() {
 	case lib.signedOut():
 		return // asked to sign in
 	case !a.isLiked(tr):
-		a.toast = T("Removed from Favorites")
+		a.showToast(T("Removed from Favorites"))
 	default:
-		a.toast = T("Added to Favorites")
+		a.showToast(T("Added to Favorites"))
 	}
 }
 
@@ -209,73 +220,84 @@ func (a *app) likeCurrent() {
 // adds it, as Apple Music has it: a song is added before it's a favorite,
 // and the plus turns into its star as it is. Until its source says which it
 // is, the button holds its place empty (addsFirst).
-func (a *app) likeButton(c *ui.Context, tr *music.Track, size float32, color ui.Color) ui.Element {
-	return a.likeButtonAs(c, tr, size, color, plainLook)
+func (a *app) likeButton(tr *music.Track, size float32, color s.Color) ui.Element {
+	return a.likeButtonAs(tr, size, color, plainLook)
 }
 
 // likeButtonAs is likeButton as look draws its buttons.
-func (a *app) likeButtonAs(c *ui.Context, tr *music.Track, size float32, color ui.Color, look buttonLook) ui.Element {
+func (a *app) likeButtonAs(tr *music.Track, size float32, color s.Color, look buttonLook) ui.Element {
+	c := ui.Current()
 	lib := a.library
 	a.wantLike(tr)
-	liked := a.isLiked(tr)
-	add, known := a.addsFirst(tr, liked)
-	icon, label := iconStar, T("Favorite")
-	switch {
-	case liked:
-		icon, color, label = iconStarFill, a.pal.accent, T("Undo Favorite")
-	case add:
-		icon, label = iconPlus, T("Add to Library")
-	}
+	pop := ui.NewAnimated(1, ui.Animation{Spring: ui.SpringOptions{Duration: 550 * time.Millisecond, Bounce: 0.55}})
+	var burstStart time.Time
 	// The burst goes on a wrapper, which the star's pop does not scale.
-	wrap := ui.Box(c).Center()
-	if !known {
-		// A place of the button's size, and nothing in it to press.
-		wrap.Size(size+2*look.pad, size+2*look.pad)
-		return wrap
-	}
-	var b ui.Element
-	wrap.Children(func() { b = look.icon(c, icon, size, color, label) })
-	scale := b.AnimateTo("pop", 1, ui.Animation{Spring: ui.SpringOptions{Duration: 550 * time.Millisecond, Bounce: 0.55}})
-	b.Scale(scale, scale)
-	burst := ui.Local(wrap, "burst", func() time.Time { return time.Time{} })
-	if b.Clicked() {
-		switch {
-		case add:
-			// The star it turns into comes up from a little smaller.
-			b.Jump("pop", 0.6)
-			a.setInLibrary(trackKind(tr), tr.ID, true)
-			return wrap
-		case lib.signedOut():
-		case liked:
-			b.Jump("pop", 0.8)
-		default:
-			b.Jump("pop", 0.2)
-			*burst = c.Now()
+	wrap := ui.Box().Style(s.Align(s.Center), s.Justify(s.Center))
+	wrap.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		if burstStart.IsZero() {
+			return
 		}
-		a.toggleLike(tr)
-	}
-	if !burst.IsZero() {
-		start, accent := *burst, a.pal.accent
-		wrap.DrawOver(func(p *ui.Painter, r ui.Rect) {
-			if drawBurst(p, r, size, p.Now().Sub(start), accent) {
-				p.AnimationFrame()
+		if drawBurst(p, r, size, p.Now().Sub(burstStart), appPalette.accent) {
+			p.RepaintNext()
+		} else {
+			burstStart = time.Time{}
+		}
+	})
+	wrap.Children(func() {
+		ui.Dynamic(func() {
+			a.likesRev.Get()
+			a.inLibRev.Get()
+			liked := a.isLiked(tr)
+			add, known := a.addsFirst(tr, liked)
+			if !known {
+				// A place of the button's size, and nothing in it to press.
+				ui.Box().Style(s.Width(size+2*look.pad), s.Height(size+2*look.pad))
+				return
 			}
+			icon, col, label := iconStar, color, T("Favorite")
+			switch {
+			case liked:
+				icon, col, label = iconStarFill, appPalette.accent, T("Undo Favorite")
+			case add:
+				icon, label = iconPlus, T("Add to Library")
+			}
+			b := look.icon(icon, size, col, label).Style(ui.LivePose(ui.AnimatedPose{Scale: pop}))
+			b.OnClick(func() {
+				switch {
+				case add:
+					// The star it turns into comes up from a little smaller.
+					pop.Jump(0.6)
+					pop.Set(1)
+					a.setInLibrary(trackKind(tr), tr.ID, true)
+					return
+				case lib.signedOut():
+				case liked:
+					pop.Jump(0.8)
+					pop.Set(1)
+				default:
+					pop.Jump(0.2)
+					pop.Set(1)
+					burstStart = c.Now()
+					wrap.Repaint()
+				}
+				a.toggleLike(tr)
+			})
 		})
-	}
+	})
 	return wrap
 }
 
 // burstColors are the confetti's colors, around the heart's red.
-var burstColors = []ui.Color{
-	ui.Hex("#ff4d6d"), ui.Hex("#ff9f1c"), ui.Hex("#ffd166"),
-	ui.Hex("#c77dff"), ui.Hex("#4cc9f0"), ui.Hex("#ff70a6"),
+var burstColors = []s.Color{
+	s.Hex("#ff4d6d"), s.Hex("#ff9f1c"), s.Hex("#ffd166"),
+	s.Hex("#c77dff"), s.Hex("#4cc9f0"), s.Hex("#ff70a6"),
 }
 
 const burstTime = 750 * time.Millisecond
 
 // drawBurst draws the burst of a heart of size in r, at elapsed since the
 // like, and reports whether it goes on.
-func drawBurst(p *ui.Painter, r ui.Rect, size float32, elapsed time.Duration, accent ui.Color) bool {
+func drawBurst(p *ui.Painter, r ui.Rect, size float32, elapsed time.Duration, accent s.Color) bool {
 	t := float32(elapsed) / float32(burstTime)
 	if t >= 1 || t < 0 {
 		return false

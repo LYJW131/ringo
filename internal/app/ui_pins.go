@@ -59,9 +59,9 @@ func (a *app) pinItem(m *ui.Menu, kind, id string) {
 	if on {
 		label = labels[0]
 	}
-	if m.Item(T(label)).Chosen() {
+	m.Item(T(label)).OnClick(func() {
 		a.setPinned(kind, id, on)
-	}
+	})
 }
 
 // setPinned pins what kind and id name, or unpins it: at once in the sidebar
@@ -79,12 +79,14 @@ func (a *app) setPinned(kind, id string, on bool) {
 			lib.pins = append(slices.Clone(before), *it)
 		}
 	}
+	a.bumpPins()
 	go func() {
 		err := lib.src.Pin(kind, id, on)
 		a.post(func() {
 			if err != nil {
 				lib.pins = before
 				lib.pinGen++
+				a.bumpPins()
 				a.actionFailed(err, T("Couldn't change your pins. Try again later."))
 			}
 			a.loadPins()
@@ -115,12 +117,14 @@ func (a *app) movePin(from, to int) {
 	}
 	lib.pins = moved
 	lib.pinGen++
+	a.bumpPins()
 	go func() {
 		err := lib.src.MovePin(it.Pin.ID, after)
 		a.post(func() {
 			if err != nil {
 				lib.pins = before
 				lib.pinGen++
+				a.bumpPins()
 				a.actionFailed(err, T("Couldn't change your pins. Try again later."))
 			}
 			// Its place has a new mark, which the next move after it needs.

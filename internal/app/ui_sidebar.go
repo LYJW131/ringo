@@ -1,8 +1,7 @@
 package app
 
 import (
-	"time"
-
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/music"
@@ -46,41 +45,42 @@ func (a *app) hasLibrary() bool {
 	return lib.account != nil
 }
 
-func (a *app) sidebar(c *ui.Context) {
+func (a *app) sidebar() {
 	// Under the window buttons where they sit over the sidebar, as the
 	// traffic lights do; elsewhere, as close to the top as to the sides.
+	c := ui.Current()
 	top := float32(14)
-	if c.TitleBar().Left > 0 {
-		top = topBar(c) + 4
+	if c.TitleBar().Peek().Left > 0 {
+		top = topBar() + 4
 	}
 	// Where nothing in it takes the press, the sidebar moves the window, as
 	// the title bar it reaches up into would.
-	ui.Column(c).Fill().Padding(top, 14, 14, 14).Gap(4).DragWindow().Children(func() {
-		a.searchField(c)
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(top, 14, 14, 14), s.Gap(4)).DragWindow().Children(func() {
+		a.searchField()
 
-		nav := ui.Scroll(c.Key("nav")).TrackScroll(&a.navScroll).Grow(1).Margin(0, -6).Padding(0, 6).Gap(2)
-		a.bars.quiet(c, nav, "nav", barPlace{y: a.navScroll.Y, last: -1})
+		nav := ui.ScrollView().Key("nav").TrackScroll(a.navScroll).Style(s.Grow(1), s.Margin(0, -6), s.Padding(0, 6), s.Gap(2))
+		a.bars.attach(nav, "nav", a.navScroll, nil)
 		a.navFade(nav)
 		nav.Children(func() {
 			for _, n := range a.storeItems() {
-				a.navItem(c, n.icon, n.label, n.route)
+				a.navItem(n.icon, n.label, n.route)
 			}
-			if !a.hasLibrary() {
-				return
-			}
-			if items := a.libraryItems(); len(items) > 0 {
-				a.sidebarGroup(c.Key("library"), T("Library"), &a.libraryCollapsed, nil)
-				if !a.libraryCollapsed {
-					a.sidebarPins(c.Key("pins"))
-					for _, n := range items {
-						a.navItem(c, n.icon, n.label, n.route)
+			ui.Show(func() bool {
+				a.accountRev.Get()
+				return a.hasLibrary()
+			}, func() {
+				a.sidebarGroup(T("Library"), a.libraryCollapsed, nil).Key("group-library")
+				ui.Show(func() bool { return !a.libraryCollapsed.Get() }, func() {
+					a.sidebarPins()
+					for _, n := range a.libraryItems() {
+						a.navItem(n.icon, n.label, n.route)
 					}
-				}
-			}
-			a.sidebarPlaylists(c)
+				})
+				a.sidebarPlaylists()
+			})
 		})
 
-		a.accountRow(c)
+		a.accountRow()
 	})
 }
 
@@ -91,79 +91,109 @@ const navFadeHeight = 12
 // navFade fades nav, the sidebar's list, out at its edges where there is
 // more of it beyond, rather than cut a row in half there.
 func (a *app) navFade(nav ui.Element) {
-	st := &a.navScroll
-	h := nav.Bounds().H
-	if h <= 2*navFadeHeight || st.MaxY <= 0.5 {
-		return
-	}
-	black := ui.RGB(0, 0, 0)
-	edge := navFadeHeight / h
-	top, bottom := black, black
-	if st.Y > 0.5 {
-		top = ui.Transparent
-	}
-	if st.Y < st.MaxY-0.5 {
-		bottom = ui.Transparent
-	}
-	nav.MaskLinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-		{Color: top, At: 0}, {Color: black, At: edge}, {Color: black, At: 1 - edge}, {Color: bottom, At: 1},
-	}})
+	st := a.navScroll
+	sz := nav.Size()
+	ui.Effect(func() {
+		h := sz.Get().Height
+		y, maxY := st.Y(), st.MaxY()
+		if h <= 2*navFadeHeight || maxY <= 0.5 {
+			nav.Mask()
+			return
+		}
+		black := s.RGB(0, 0, 0)
+		edge := navFadeHeight / h
+		top, bottom := black, black
+		if y > 0.5 {
+			top = s.Transparent
+		}
+		if y < maxY-0.5 {
+			bottom = s.Transparent
+		}
+		nav.Mask(ui.Mask{Image: ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+			{Color: top, At: 0}, {Color: black, At: edge}, {Color: black, At: 1 - edge}, {Color: bottom, At: 1},
+		}}})
+	})
 }
 
-func (a *app) navItem(c *ui.Context, icon *ui.SVG, label string, r route) {
-	p := a.pal
+func (a *app) navItem(icon *ui.SVG, label string, r route) {
+	p := appPalette
 	// A list of the library is itself however it's sorted.
-	selected := !a.nowPlaying && a.route.page == r.page && (a.route.id == r.id || r.page == pageBrowse && sameLibraryPage(a.route.id, r.id))
-	b := ui.ButtonBase(c.Key(label)).Height(32).PaddingX(10).Gap(10).Radius(8).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false)
-	bg := ui.Transparent
-	switch {
-	case selected:
-		bg = p.press
-	case b.Hovered():
-		bg = p.hover
-	}
-	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: 120 * time.Millisecond}))
-	b.Children(func() {
-		ui.Icon(c, icon).Size(17, 17).TextColor(p.accent)
-		weight := 500
-		if selected {
-			weight = 600
+	selected := func() bool {
+		if a.nowPlaying.Get() {
+			return false
 		}
-		ui.Text(c, label).FontSize(13.5).FontWeight(weight).TextColor(p.text).SingleLine().Shrink(1).MinWidth(0)
-	})
-	if b.Clicked() {
-		a.open(r)
+		cur := a.route.Get()
+		return cur.page == r.page && (cur.id == r.id || r.page == pageBrowse && sameLibraryPage(cur.id, r.id))
 	}
+	b := ui.ButtonBase().Key(label).Style(
+		s.Height(32), s.Padding(0, 10, 0, 10), s.Gap(10), s.Radius(8),
+		s.Align(s.Center), s.Justify(s.Start),
+		s.Background(func() s.Color {
+			if selected() {
+				return p.press
+			}
+			return s.Transparent
+		}),
+		s.Hover(s.Background(p.hover)),
+		ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: hoverFade}}),
+	).FocusRing(false)
+	b.Children(func() {
+		ui.Icon(icon).Style(s.Width(17), s.Height(17), s.TextColor(p.accent))
+		ui.Text(label).Style(
+			s.FontSize(13.5),
+			s.FontWeight(func() s.Weight {
+				if selected() {
+					return s.Semibold
+				}
+				return s.Medium
+			}),
+			s.TextColor(p.text), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+		)
+	})
+	b.OnClick(func() {
+		// Re-resolve library page route dynamically in case sort view changed.
+		target := r
+		if target.page == pageBrowse {
+			if base, _ := music.ParseLibraryPage(target.id); base == music.PageLibraryAlbums || base == music.PageLibrarySongs {
+				target.id = a.libraryPage(base)
+			}
+		}
+		a.open(target)
+	})
 }
 
 // sidebarGroup heads a group of the sidebar, as Music's do: its title opens
 // and closes it, and add, if set, is a button beside it that makes one more.
-func (a *app) sidebarGroup(c *ui.Context, title string, collapsed *bool, add func()) {
-	p := a.pal
-	ui.Row(c).AlignItems(ui.Center).Margin(16, 4, 4, 6).Children(func() {
-		b := ui.ButtonBase(c.Key("toggle")).Grow(1).Height(24).PaddingX(4).Gap(6).Radius(6).
-			AlignItems(ui.Center).Justify(ui.Start).Role(ui.RoleDisclosure).Label(title)
-		if b.Clicked() {
-			*collapsed = !*collapsed
-		}
-		b.Expanded(!*collapsed)
-		hovered := b.Hovered()
-		if hovered {
-			b.Background(p.hover)
-		}
+func (a *app) sidebarGroup(title string, collapsed *ui.Signal[bool], add func()) ui.Element {
+	p := appPalette
+	return ui.Row().Style(s.Align(s.Center), s.Margin(16, 4, 4, 6)).Children(func() {
+		hovered := ui.NewSignal(false)
+		b := ui.ButtonBase().Key("toggle").Style(
+			s.Grow(1), s.Height(24), s.Padding(0, 4, 0, 4), s.Gap(6), s.Radius(6),
+			s.Align(s.Center), s.Justify(s.Start),
+			s.Hover(s.Background(p.hover)),
+		).Role(ui.RoleDisclosure).Label(title).
+			Expanded(func() bool { return !collapsed.Get() }).
+			OnHover(hovered.Set).
+			OnClick(func() {
+				collapsed.Set(!collapsed.Peek())
+			})
 		b.Children(func() {
-			ui.Text(c, title).FontSize(11.5).FontWeight(600).TextColor(p.faint).Grow(1)
+			ui.Text(title).Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(p.faint), s.Grow(1))
 			// The arrow shows under the pointer or closed, as Music's does.
-			if hovered || *collapsed {
-				arrow := iconDown
-				if *collapsed {
-					arrow = iconForward
-				}
-				ui.Icon(c, arrow).Size(12, 12).TextColor(p.faint)
-			}
+			ui.Show(func() bool { return hovered.Get() || collapsed.Get() }, func() {
+				ui.Icon(func() *ui.SVG {
+					if collapsed.Get() {
+						return iconForward
+					}
+					return iconDown
+				}).Style(s.Width(12), s.Height(12), s.TextColor(p.faint))
+			})
 		})
-		if add != nil && iconButton(c.Key("new"), iconPlus, 13, p.faint, T("New Playlist")).Size(26, 26).Radius(6).Clicked() {
-			add()
+		if add != nil {
+			iconButton(iconPlus, 13, p.faint, T("New Playlist")).Key("add").
+				Style(s.Width(26), s.Height(26), s.Radius(6)).
+				OnClick(add)
 		}
 	})
 }
@@ -172,135 +202,173 @@ func (a *app) sidebarGroup(c *ui.Context, title string, collapsed *bool, add fun
 // a page, their favorite songs, then each of those they made, with a button
 // to make one and a menu to rename them, and those they saved, with a menu
 // to unsave them.
-func (a *app) sidebarPlaylists(c *ui.Context) {
-	a.sidebarGroup(c.Key("playlists"), T("Playlists"), &a.mineCollapsed, func() { a.newPlaylist(nil) })
-	if a.mineCollapsed {
-		return
-	}
-	a.navItem(c, iconGrid, T("All Playlists"), route{page: pageBrowse, id: music.PageAllPlaylists})
-	a.navItem(c, iconStar, T("Favorite Songs"), route{page: pageLiked})
-	a.playlistRows(c.Key("mine"), a.mine, true)
-	a.playlistRows(c.Key("saved"), a.saved, false)
+func (a *app) sidebarPlaylists() {
+	a.sidebarGroup(T("Playlists"), a.mineCollapsed, func() { a.newPlaylist(nil) }).Key("group-playlists")
+	ui.Show(func() bool { return !a.mineCollapsed.Get() }, func() {
+		a.navItem(iconGrid, T("All Playlists"), route{page: pageBrowse, id: music.PageAllPlaylists})
+		a.navItem(iconStar, T("Favorite Songs"), route{page: pageLiked})
+		a.playlistRows(true)
+		a.playlistRows(false)
+	})
 }
 
 // playlistRows are the sidebar's rows of lists, the listener's own if mine.
-func (a *app) playlistRows(c *ui.Context, lists []music.Playlist, mine bool) {
-	p := a.pal
-	for i := range lists {
-		pl := &lists[i]
-		if !mine && !a.isSaved(pl) {
-			// Deleted from the library, and on its way out.
-			continue
+func (a *app) playlistRows(mine bool) {
+	p := appPalette
+	items := func() []music.Playlist {
+		a.mineRev.Get()
+		a.inLibRev.Get()
+		if mine {
+			return a.mine
 		}
-		selected := a.route.page == pagePlaylist && a.route.id == pl.ID && !a.nowPlaying
+		var out []music.Playlist
+		for i := range a.saved {
+			pl := &a.saved[i]
+			if a.isSaved(pl) {
+				out = append(out, *pl)
+			}
+		}
+		return out
+	}
+	ui.For(items, func(pl music.Playlist) string { return pl.ID }, func(pl music.Playlist) {
+		plCopy := pl
+		selected := func() bool {
+			if a.nowPlaying.Get() {
+				return false
+			}
+			cur := a.route.Get()
+			return cur.page == pagePlaylist && cur.id == plCopy.ID
+		}
 		// Its name starts where the pages' names above do: 8+22+7 is
 		// navItem's 10+17+10.
-		b := ui.ButtonBase(c.Key(pl.ID)).Height(32).PaddingX(8).Gap(7).Radius(8).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(pl.Name)
-		bg := ui.Transparent
-		switch {
-		case selected:
-			bg = p.press
-		case b.Hovered():
-			bg = p.hover
-		}
-		// As the pages' rows above it fade theirs.
-		b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: hoverFade}))
+		b := ui.ButtonBase().Key(plCopy.ID).Style(
+			s.Height(32), s.Padding(0, 8, 0, 8), s.Gap(7), s.Radius(8),
+			s.Align(s.Center), s.Justify(s.Start),
+			s.Background(func() s.Color {
+				if selected() {
+					return p.press
+				}
+				return s.Transparent
+			}),
+			s.Hover(s.Background(p.hover)),
+			ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: hoverFade}}),
+		).FocusRing(false).Label(plCopy.Name)
 		b.Children(func() {
-			a.cover(c, pl.ImageURL, 80, 22, 4)
-			ui.Text(c, pl.Name).FontSize(13).SingleLine().Shrink(1).MinWidth(0)
+			a.cover(plCopy.ImageURL, 80, 22, 4)
+			ui.Text(plCopy.Name).Style(s.FontSize(13), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 		})
 		switch {
-		case mine && pl.Fixed:
+		case mine && plCopy.Fixed:
 		case mine:
-			b.ContextMenu(func(m *ui.Menu) { a.playlistMenu(m, pl) })
+			b.ContextMenu(func(m *ui.Menu) { a.playlistMenu(m, &plCopy) })
 		case !mine:
 			b.ContextMenu(func(m *ui.Menu) {
-				if m.Item(T("Delete From Library")).Chosen() {
-					a.setInLibrary(music.ItemPlaylist, pl.ID, false)
-				}
+				m.Item(T("Delete From Library")).OnClick(func() {
+					a.setInLibrary(music.ItemPlaylist, plCopy.ID, false)
+				})
 			})
 		}
-		if b.Clicked() {
-			a.open(route{page: pagePlaylist, id: pl.ID})
-		}
-	}
+		b.OnClick(func() {
+			a.open(route{page: pagePlaylist, id: plCopy.ID})
+		})
+	})
 }
 
 // sidebarPins heads the library with what the listener pinned: a row that
 // opens and closes them, using the same trailing disclosure chevron as
 // sidebarGroup, and under it a row of each, set in from the pages' rows.
-func (a *app) sidebarPins(c *ui.Context) {
-	pins := a.library.pins
-	if len(pins) == 0 {
-		return
+func (a *app) sidebarPins() {
+	p := appPalette
+	hasPins := func() bool {
+		a.pinsRev.Get()
+		return len(a.library.pins) > 0
 	}
-	p := a.pal
-	b := ui.ButtonBase(c.Key("toggle")).Height(32).PaddingX(10).Gap(10).Radius(8).AlignItems(ui.Center).Justify(ui.Start).
-		FocusRing(false).Role(ui.RoleDisclosure).Label(T("Pinned"))
-	b.Expanded(!a.pinsCollapsed)
-	hovered := b.Hovered()
-	bg := ui.Transparent
-	if hovered {
-		bg = p.hover
-	}
-	b.Background(b.AnimateColor("bg", bg, ui.Animation{Duration: hoverFade}))
-	b.Children(func() {
-		ui.Icon(c, iconPin).Size(17, 17).TextColor(p.accent)
-		ui.Text(c, T("Pinned")).FontSize(13.5).FontWeight(500).TextColor(p.text).SingleLine().Grow(1).Shrink(1).MinWidth(0)
-		// Match sidebarGroup: show the trailing chevron on hover or while closed.
-		if hovered || a.pinsCollapsed {
-			arrow := iconDown
-			if a.pinsCollapsed {
-				arrow = iconForward
-			}
-			ui.Icon(c, arrow).Size(12, 12).TextColor(p.faint)
-		}
-	})
-	if b.Clicked() {
-		a.pinsCollapsed = !a.pinsCollapsed
-	}
-	if a.pinsCollapsed {
-		return
-	}
-	// A list, for the pins to be dragged to another place, as Music's are.
-	a.pinList.Reorder = func(rows []int, to int) {
-		if len(rows) == 1 {
-			a.movePin(rows[0], to)
-		}
-	}
-	a.pinList.Key = func(i int) any { return pinKey(&pins[i]) }
-	n := len(pins)
-	ui.List(c.Key("list"), &a.pinList, n, func(i int) {
-		it := &pins[i]
-		r, ok := pinRoute(it)
-		selected := ok && !a.nowPlaying && a.route.page == r.page && a.route.id == r.id
-		// Set in from the pages' rows above, as Music's are: the cover
-		// where their icons end, the name a little past theirs.
-		row := ui.ButtonBase(c.Key(pinKey(it))).Height(32).PaddingX(18).Gap(8).Radius(8).AlignItems(ui.Center).Justify(ui.Start).
-			FocusRing(false).Label(it.Title)
-		bg := ui.Transparent
-		switch {
-		case selected:
-			bg = p.press
-		case row.Hovered():
-			bg = p.hover
-		}
-		row.Background(row.AnimateColor("bg", bg, ui.Animation{Duration: hoverFade}))
-		row.Children(func() {
-			radius := float32(4)
-			if it.Kind == music.ItemArtist {
-				radius = 11
-			}
-			a.cover(c, it.ImageURL, 80, 22, radius)
-			ui.Text(c, it.Title).FontSize(13).SingleLine().Shrink(1).MinWidth(0)
+	ui.Show(hasPins, func() {
+		hovered := ui.NewSignal(false)
+		b := ui.ButtonBase().Key("toggle-pins").Style(
+			s.Height(32), s.Padding(0, 10, 0, 10), s.Gap(10), s.Radius(8),
+			s.Align(s.Center), s.Justify(s.Start),
+			s.Background(s.Transparent),
+			s.Hover(s.Background(p.hover)),
+			ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: hoverFade}}),
+		).FocusRing(false).Role(ui.RoleDisclosure).Label(T("Pinned")).
+			Expanded(func() bool { return !a.pinsCollapsed.Get() }).
+			OnHover(hovered.Set).
+			OnClick(func() {
+				a.pinsCollapsed.Set(!a.pinsCollapsed.Peek())
+			})
+		b.Children(func() {
+			ui.Icon(iconPin).Style(s.Width(17), s.Height(17), s.TextColor(p.accent))
+			ui.Text(T("Pinned")).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(p.text), s.SingleLine(true), s.Grow(1), s.Shrink(1), s.MinWidth(0))
+			// Match sidebarGroup: show the trailing chevron on hover or while closed.
+			ui.Show(func() bool { return hovered.Get() || a.pinsCollapsed.Get() }, func() {
+				ui.Icon(func() *ui.SVG {
+					if a.pinsCollapsed.Get() {
+						return iconForward
+					}
+					return iconDown
+				}).Style(s.Width(12), s.Height(12), s.TextColor(p.faint))
+			})
 		})
-		if menu := a.itemMenu(it); menu != nil {
-			row.ContextMenu(menu)
-		}
-		if ok && row.Clicked() {
-			a.open(r)
-		}
-	}).Height(float32(n)*32 + float32(max(n-1, 0))*2).Gap(2).Shrink(0)
+
+		ui.Show(func() bool { return !a.pinsCollapsed.Get() }, func() {
+			// A list, for the pins to be dragged to another place, as Music's are.
+			pinsFn := func() []music.Item {
+				a.pinsRev.Get()
+				return a.library.pins
+			}
+			ui.List(pinsFn, func(it music.Item) string { return pinKey(&it) }, func(it music.Item, _ ui.ListRow) {
+				itCopy := it
+				r, ok := pinRoute(&itCopy)
+				selected := func() bool {
+					if !ok || a.nowPlaying.Get() {
+						return false
+					}
+					cur := a.route.Get()
+					return cur.page == r.page && cur.id == r.id
+				}
+				// Set in from the pages' rows above, as Music's are: the cover
+				// where their icons end, the name a little past theirs.
+				row := ui.ButtonBase().Key(pinKey(&itCopy)).Style(
+					s.Height(32), s.Padding(0, 18, 0, 18), s.Gap(8), s.Radius(8),
+					s.Align(s.Center), s.Justify(s.Start),
+					s.Background(func() s.Color {
+						if selected() {
+							return p.press
+						}
+						return s.Transparent
+					}),
+					s.Hover(s.Background(p.hover)),
+					ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: hoverFade}}),
+				).FocusRing(false).Label(itCopy.Title)
+				row.Children(func() {
+					radius := float32(4)
+					if itCopy.Kind == music.ItemArtist {
+						radius = 11
+					}
+					a.cover(itCopy.ImageURL, 80, 22, radius)
+					ui.Text(itCopy.Title).Style(s.FontSize(13), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
+				})
+				if menu := a.itemMenu(&itCopy); menu != nil {
+					row.ContextMenu(menu)
+				}
+				if ok {
+					row.OnClick(func() { a.open(r) })
+				}
+			}).Reorder(func(rows []int, to int) {
+				if len(rows) == 1 {
+					a.movePin(rows[0], to)
+				}
+			}).RowHeight(32).Style(
+				s.Height(func() s.Length {
+					a.pinsRev.Get()
+					n := len(a.library.pins)
+					return s.Px(float32(n)*32 + float32(max(n-1, 0))*2)
+				}),
+				s.Gap(2), s.NoShrink(true),
+			).Key("list").TrackScroll(a.pinScroll)
+		})
+	})
 }
 
 // pinKey is what a pin is known by among them, as it moves.

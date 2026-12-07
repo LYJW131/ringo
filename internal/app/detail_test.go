@@ -48,7 +48,7 @@ func albumApp() *app {
 	a.account = &music.Account{ID: "1", Name: "Alex"}
 	page := speakNow()
 	a.albums[page.Album.ID] = &albumData{album: page}
-	a.route = route{page: pageAlbum, id: page.Album.ID}
+	a.route.Set(route{page: pageAlbum, id: page.Album.ID})
 	return a
 }
 
@@ -62,10 +62,10 @@ func TestAlbumArtistOpensTheirPage(t *testing.T) {
 	if !ok {
 		t.Fatal("no artist")
 	}
-	tt.ClickAt(r.X+4, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + 4, Y: r.Y + r.H/2})
 	tt.Frame()
-	if a.route != (route{page: pageArtist, id: "159260351"}) {
-		t.Fatalf("opened %+v", a.route)
+	if a.route.Peek() != (route{page: pageArtist, id: "159260351"}) {
+		t.Fatalf("opened %+v", a.route.Peek())
 	}
 }
 
@@ -136,8 +136,8 @@ func TestAlbumLabelOpensItsPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.route.page != pageBrowse || a.route.id != "label:1" {
-		t.Fatalf("opened %+v", a.route)
+	if a.route.Peek().page != pageBrowse || a.route.Peek().id != "label:1" {
+		t.Fatalf("opened %+v", a.route.Peek())
 	}
 }
 
@@ -149,7 +149,7 @@ func TestShowCompleteAlbum(t *testing.T) {
 	page.Album.ID, page.Complete = "l.part", "1440755169"
 	a.albums["l.part"] = a.albums["1440755169"]
 	delete(a.albums, "1440755169")
-	a.route = route{page: pageAlbum, id: "l.part"}
+	a.route.Set(route{page: pageAlbum, id: "l.part"})
 	fake(a).album = func(string) (*music.AlbumPage, error) { return nil, errors.New("not now") }
 	tt := ui.NewTester(a.view, 1180, 1200)
 	tt.Frame()
@@ -157,8 +157,8 @@ func TestShowCompleteAlbum(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.route != (route{page: pageAlbum, id: "1440755169"}) {
-		t.Fatalf("opened %+v", a.route)
+	if a.route.Peek() != (route{page: pageAlbum, id: "1440755169"}) {
+		t.Fatalf("opened %+v", a.route.Peek())
 	}
 
 	b := albumApp()
@@ -242,7 +242,7 @@ func TestAlbumAddToLibrary(t *testing.T) {
 // is down to its icon too.
 func TestNarrowHeaderKeepsItsButtons(t *testing.T) {
 	for _, w := range []int{840, 880} {
-		tt := ui.NewTester(albumApp().view, w, 580)
+		tt := ui.NewTester(albumApp().view, float32(w), 580)
 		tt.Frame()
 		for _, label := range []string{"Play", "Shuffle", "Add to Library", "More"} {
 			r, ok := tt.Find(label)
@@ -278,7 +278,7 @@ func TestToastClearsThePlayer(t *testing.T) {
 	const h = 580
 	tt := ui.NewTester(a.view, 880, h)
 	tt.Frame()
-	a.toast = "Link Copied"
+	a.showToast("Link Copied")
 	tt.Frame()
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
@@ -486,7 +486,7 @@ func artistApp(wide bool) *app {
 	}
 	d := a.artists[ar.ID]
 	d.secs = artistSections(d.page)
-	a.route = route{page: pageArtist, id: ar.ID}
+	a.route.Set(route{page: pageArtist, id: ar.ID})
 	return a
 }
 
@@ -513,17 +513,17 @@ func TestPlaylistOwnerOpensTheirPage(t *testing.T) {
 	fake(a).browse = func(string) (*music.Browse, error) { return &music.Browse{}, nil }
 	a.playlists["pl.1"] = &music.Playlist{ID: "pl.1", Name: "Today's Hits", Owner: "Apple Music Hits", OwnerPage: "curator:976439548",
 		Tracks: []music.Track{song("1", "Hong Kong")}}
-	a.route = route{page: pagePlaylist, id: "pl.1"}
+	a.route.Set(route{page: pagePlaylist, id: "pl.1"})
 	tt := ui.NewTester(a.view, 1180, 900)
 	tt.Frame()
 	r, ok := tt.Find("Apple Music Hits")
 	if !ok {
 		t.Fatal("no maker")
 	}
-	tt.ClickAt(r.X+4, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + 4, Y: r.Y + r.H/2})
 	tt.Frame()
-	if a.route != (route{page: pageBrowse, id: "curator:976439548"}) {
-		t.Fatalf("opened %+v", a.route)
+	if a.route.Peek() != (route{page: pageBrowse, id: "curator:976439548"}) {
+		t.Fatalf("opened %+v", a.route.Peek())
 	}
 }
 
@@ -613,7 +613,7 @@ func TestDetailFrames(t *testing.T) {
 			a.account = &music.Account{ID: "1", Name: "Alex"}
 			pl := todaysHits()
 			a.playlists[pl.ID] = pl
-			a.route = route{page: pagePlaylist, id: pl.ID}
+			a.route.Set(route{page: pagePlaylist, id: pl.ID})
 			return a
 		}},
 	} {
@@ -629,7 +629,7 @@ func TestDetailFrames(t *testing.T) {
 				// Down to the artist's biography.
 				h = 1700
 			}
-			tt := ui.NewTester(a.view, 1180, h)
+			tt := ui.NewTester(a.view, 1180, float32(h))
 			tt.SetDark(dark)
 			settled(tt)
 			name := c.name

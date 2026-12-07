@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/lyrics"
@@ -29,7 +30,8 @@ func lyricsAppFrom(first, pos time.Duration) (*app, *ui.Tester) {
 	a.pl.Cue([]music.Track{song("1", "改变", "与非门")})
 	a.pl.SetLyrics(lines)
 	a.pl.Hold(pos)
-	a.nowPlaying, a.npPane = true, paneLyrics
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneLyrics)
 	tt := ui.NewTester(a.view, 1200, 800)
 	settled(tt)
 	settled(tt)
@@ -76,8 +78,8 @@ func TestLyricFocus(t *testing.T) {
 func TestLyricWordsFound(t *testing.T) {
 	text := "夜明けの 駅で"
 	words := lyrics.SpreadWords(text, 0, 6*time.Second)
-	font := ui.Font{Size: 30, Weight: 800, Lang: "ja"}
-	set := setLyric(text, words, false, font, 0, 600, ui.Start)
+	fontStyle := style.Of(style.FontSize(30), style.FontWeight(800))
+	set := setLyric(text, words, false, fontStyle, 30, 0, 600, style.Start)
 	if len(set.words) != len(words) {
 		t.Fatalf("%d words set, of %d", len(set.words), len(words))
 	}
@@ -90,11 +92,11 @@ func TestLyricWordsFound(t *testing.T) {
 		}
 	}
 	held := []lyrics.Word{{Text: "あ", Start: 0, End: 300 * time.Millisecond}, {Text: "あ", Start: 300 * time.Millisecond, End: 2 * time.Second}}
-	if set := setLyric("", held, true, font, 0, 600, ui.Start); len(set.words) != 2 || set.words[0].long || !set.words[1].long {
+	if set := setLyric("", held, true, fontStyle, 30, 0, 600, style.Start); len(set.words) != 2 || set.words[0].long || !set.words[1].long {
 		t.Errorf("a short note and a long one: %+v", set.words)
 	}
 	// Words that aren't the text's are shown as they are.
-	if set := setLyric("Another line", held, true, font, 0, 600, ui.Start); len(set.words) != 2 {
+	if set := setLyric("Another line", held, true, fontStyle, 30, 0, 600, style.Start); len(set.words) != 2 {
 		t.Errorf("words of another text: %+v", set.words)
 	}
 }
@@ -108,7 +110,7 @@ func TestLyricsFollowAsAWave(t *testing.T) {
 	tt.Frame()
 	tt.Advance(120 * time.Millisecond)
 	held := func(i int) float64 {
-		x, _ := a.lyricFlow.rows[i].value(tt.Now())
+		x, _ := a.lyricFlow.rows[i].value(a.clockNow())
 		return x
 	}
 	if a.lyricFlow.focus.line != 11 {
@@ -134,12 +136,12 @@ func TestLyricsFollowAtOnceWithLessMotion(t *testing.T) {
 	a, tt := lyricsApp(52 * time.Second)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
 	tt.Frame()
-	before := a.lyricScroll.Y
+	before := a.lyricScroll.Y()
 	a.pl.Seek(55100 * time.Millisecond)
 	tt.Frame()
 	tt.Frame()
-	if a.lyricScroll.Y <= before {
-		t.Fatalf("the lyrics didn't follow: at %v, were at %v", a.lyricScroll.Y, before)
+	if a.lyricScroll.Y() <= before {
+		t.Fatalf("the lyrics didn't follow: at %v, were at %v", a.lyricScroll.Y(), before)
 	}
 	for i := range a.lyricFlow.rows {
 		if a.lyricFlow.rows[i].on {
@@ -153,11 +155,11 @@ func TestLyricsFollowAtOnceWithLessMotion(t *testing.T) {
 // click on a line seeks to it, and they follow there at once.
 func TestLyricsStayWhereScrolled(t *testing.T) {
 	a, tt := lyricsApp(52 * time.Second)
-	following := a.lyricScroll.Y
+	following := a.lyricScroll.Y()
 	wheel(tt, 900, 400, 160)
 	tt.Advance(400 * time.Millisecond)
 	tt.Frame()
-	put := a.lyricScroll.Y
+	put := a.lyricScroll.Y()
 	if put == following {
 		t.Fatal("the wheel didn't scroll the lyrics")
 	}
@@ -165,15 +167,15 @@ func TestLyricsStayWhereScrolled(t *testing.T) {
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
-	if a.lyricScroll.Y != put {
-		t.Errorf("a second after the listener scrolled them, the lyrics went from %v to %v", put, a.lyricScroll.Y)
+	if a.lyricScroll.Y() != put {
+		t.Errorf("a second after the listener scrolled them, the lyrics went from %v to %v", put, a.lyricScroll.Y())
 	}
 	tt.Advance(lyricBrowse)
 	tt.Frame()
 	tt.Advance(2 * time.Second)
 	tt.Frame()
-	if a.lyricFlow.focus.line != 11 || a.lyricScroll.Y <= following {
-		t.Errorf("left alone, the lyrics are on line %d at %v, were at %v on line 10", a.lyricFlow.focus.line, a.lyricScroll.Y, following)
+	if a.lyricFlow.focus.line != 11 || a.lyricScroll.Y() <= following {
+		t.Errorf("left alone, the lyrics are on line %d at %v, were at %v on line 10", a.lyricFlow.focus.line, a.lyricScroll.Y(), following)
 	}
 	// Scrolled again, and a line clicked.
 	wheel(tt, 900, 400, 60)
@@ -198,12 +200,12 @@ func TestLyricsScrolledOnTheirWay(t *testing.T) {
 	a.pl.Seek(55100 * time.Millisecond)
 	tt.Frame()
 	tt.Advance(100 * time.Millisecond)
-	going := a.lyricScroll.Y
+	going := a.lyricScroll.Y()
 	wheel(tt, 900, 400, -300)
 	tt.Advance(time.Second)
 	tt.Frame()
-	if a.lyricScroll.Y >= going-100 {
-		t.Errorf("scrolled up on their way to %v, the lyrics are at %v", going, a.lyricScroll.Y)
+	if a.lyricScroll.Y() >= going-100 {
+		t.Errorf("scrolled up on their way to %v, the lyrics are at %v", going, a.lyricScroll.Y())
 	}
 }
 

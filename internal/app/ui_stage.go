@@ -4,6 +4,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/lyrics"
@@ -51,12 +52,13 @@ func easeOutCubic(t float32) float32 {
 }
 
 // stageShapes lays out the words of a line at font size f.
-func stageShapes(c *ui.Context, l *lyrics.Line, f float32) []wordShape {
+func stageShapes(l *lyrics.Line, f float32) []wordShape {
 	seed := float64(l.At / time.Millisecond)
 	shapes := make([]wordShape, len(l.Words))
 	widths := make([]float32, len(l.Words))
+	st := style.Of(style.FontSize(f), style.FontWeight(800))
 	for i, w := range l.Words {
-		widths[i], _ = c.MeasureText(0, ui.Span{Text: w.Text, Size: f, Weight: 800})
+		widths[i] = ui.ShapeText(w.Text, st, 0).Width
 	}
 	for i := range l.Words {
 		ws := seed + float64(i)
@@ -90,125 +92,233 @@ func spaceWords(shapes []wordShape, widths []float32, gap float32) {
 	}
 }
 
+type stageModeKey struct {
+	track  string
+	count  int
+	loaded bool
+	still  bool
+	style  string
+	sparks bool
+	extra  string
+}
+
 // stage shows the lyrics of tr on the whole stage.
-func (a *app) stage(c *ui.Context, tr *music.Track, accent ui.Color) {
+func (a *app) stage(tr *music.Track, accentFn func() style.Color) {
+	c := ui.Current()
 	pl := a.pl
-	lines, loaded := pl.Lyrics()
-	w, h := c.Size()
-	f := min(64, max(36, w*0.045))
-	box := ui.Box(c.Key("stage")).Grow(1)
+	sz := c.Size()
+	box := ui.Box().Key("stage").Style(style.Grow(1))
 	a.npRise(box, 1)
-	// Vinyl's deck is there whatever a song's lyrics are, and through the
-	// change from a song to the next: while the lyrics are on their way
-	// the record turns with no lines yet, and a song without lyrics, or
-	// with lyrics without times, shows beside the deck what the other
-	// styles show alone.
-	vinyl := a.settings.StageStyle == "vinyl"
-	if len(lines) == 0 && vinyl {
-		var beside func(left float32)
-		if loaded {
-			beside = func(left float32) {
-				ui.Column(c).Absolute().Top(0).Left(left).Right(0).Bottom(0).Center().Children(func() {
-					ui.Text(c, T("No lyrics. Enjoy the music.")).FontSize(28).FontWeight(800).TextColor(white.Alpha(0.4)).TextAlign(ui.Center)
-				})
-			}
+
+	modeKey := func() stageModeKey {
+		a.playRev.Get()
+		a.settingsRev.Get()
+		lines, loaded := pl.Lyrics()
+		return stageModeKey{
+			track:  tr.ID,
+			count:  len(lines),
+			loaded: loaded,
+			still:  len(lines) > 0 && lyrics.Still(lines),
+			style:  a.settings.StageStyle,
+			sparks: a.settings.StageSparks,
+			extra:  a.settings.lyricsExtra(),
 		}
-		a.vinylStage(c, box, tr, nil, accent, beside)
-		return
-	}
-	if len(lines) == 0 {
-		box.Children(func() {
-			ui.Column(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Children(func() {
-				if !loaded {
-					stageSkeleton(c, npShimmer(c), f, w)
-					return
-				}
-				ui.Text(c, T("No lyrics. Enjoy the music.")).FontSize(28).FontWeight(800).TextColor(white.Alpha(0.4))
-			})
-		})
-		return
-	}
-	if lyrics.Still(lines) {
-		// Lyrics without times have no line to set on the stage as it's
-		// sung: they're there to read, in a column in its middle.
-		a.lyricsOf(tr.ID)
-		column := func(left float32) {
-			ui.Column(c).Absolute().Top(0).Left(left).Right(0).Bottom(0).AlignItems(ui.Center).Padding(npTabsHeight+16, 48, 0, 48).Children(func() {
-				ui.Column(c).Width(min(w-left-96, 760)).Grow(1).Basis(0).MinHeight(0).Children(func() {
-					a.stillLines(c, lines, linesStyle{size: 28, weight: 800, lineHeight: 1.3}, 64)
-				})
-			})
-		}
-		if vinyl {
-			a.vinylStage(c, box, tr, nil, accent, column)
-			return
-		}
-		box.Children(func() { column(0) })
-		return
-	}
-	if vinyl {
-		a.vinylStage(c, box, tr, lines, accent, nil)
-		return
-	}
-	pos := pl.Position()
-	cur := lyrics.Index(lines, pos)
-	if pl.Playing() {
-		// Tilt shows a part of a line a little before it is sung.
-		lead := 80 * time.Millisecond
-		if a.settings.StageStyle == "tilt" {
-			lead = tiltLead
-		}
-		stageNextFrame(c, lines, cur, pos, lead)
 	}
 
-	// Japanese lyrics are drawn in a Japanese font, kanji and kana alike;
-	// their translations in the app's language.
-	lang := lyrics.Lang(lines)
 	box.Children(func() {
-		ui.Box(c.Key("sung")).Lang(lang).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough().Children(func() {
+		ui.DynamicOn(modeKey, func(k stageModeKey) {
+			lines, loaded := pl.Lyrics()
+			vinyl := k.style == "vinyl"
+			// Vinyl's deck is there whatever a song's lyrics are, and through the
+			// change from a song to the next.
+			if len(lines) == 0 && vinyl {
+				var beside func(left float32)
+				if loaded {
+					beside = func(left float32) {
+						ui.Column().Style(style.Position(style.Absolute), style.Top(0), style.Left(left), style.Right(0), style.Bottom(0), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+							ui.Text(T("No lyrics. Enjoy the music.")).Style(style.FontSize(28), style.FontWeight(800), style.TextColor(white.Alpha(0.4)), style.TextAlign(style.Center))
+						})
+					}
+				}
+				a.vinylStage(box, tr, nil, accentFn, beside)
+				return
+			}
+			if len(lines) == 0 {
+				ui.Column().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+					if !loaded {
+						s := sz.Peek()
+						f := min(64, max(36, s.Width*0.045))
+						stageSkeleton(npShimmer(), f, s.Width)
+						return
+					}
+					ui.Text(T("No lyrics. Enjoy the music.")).Style(style.FontSize(28), style.FontWeight(800), style.TextColor(white.Alpha(0.4)))
+				})
+				return
+			}
+			if k.still {
+				// Lyrics without times have no line to set on the stage as it's
+				// sung: they're there to read, in a column in its middle.
+				a.lyricsOf(tr.ID)
+				column := func(left float32) {
+					ui.Column().Style(style.Position(style.Absolute), style.Top(0), style.Left(left), style.Right(0), style.Bottom(0), style.Align(style.Center), style.Padding(npTabsHeight+16, 48, 0, 48)).Children(func() {
+						ui.Column().Style(
+							style.Width(func() float32 { return min(sz.Get().Width-left-96, 760) }),
+							style.Grow(1), style.Basis(0), style.MinHeight(0),
+						).Children(func() {
+							a.stillLines(lines, linesStyle{size: 28, weight: 800, lineHeight: 1.3}, 64)
+						})
+					})
+				}
+				if vinyl {
+					a.vinylStage(box, tr, nil, accentFn, column)
+					return
+				}
+				column(0)
+				return
+			}
+			if vinyl {
+				a.vinylStage(box, tr, lines, accentFn, nil)
+				return
+			}
+			a.timedStage(lines, accentFn, sz)
+		})
+	})
+}
+
+func (a *app) timedStage(lines []lyrics.Line, accentFn func() style.Color, sz ui.Reader[ui.Size]) {
+	c := ui.Current()
+	pl := a.pl
+	tick := ui.NewSignal(0)
+	var cancelTimer func()
+	var frameLoop *ui.FrameLoop
+
+	lead := 80 * time.Millisecond
+	if a.settings.StageStyle == "tilt" {
+		lead = tiltLead
+	}
+
+	var schedule func()
+	schedule = func() {
+		if cancelTimer != nil {
+			cancelTimer()
+			cancelTimer = nil
+		}
+		if !pl.Playing() {
+			if frameLoop != nil {
+				frameLoop.Stop()
+			}
+			return
+		}
+		pos := pl.Position()
+		cur := lyrics.Index(lines, pos)
+		wait, everyFrame := stageNextWait(lines, cur, pos, lead)
+		if everyFrame {
+			if frameLoop != nil {
+				frameLoop.Start()
+			}
+			return
+		}
+		if frameLoop != nil {
+			frameLoop.Stop()
+		}
+		if wait > 0 {
+			cancelTimer = c.After(wait, func() {
+				cancelTimer = nil
+				bump(tick)
+				schedule()
+			})
+		}
+	}
+
+	frameLoop = ui.OnFrame(func(_ ui.Frame) bool {
+		if !pl.Playing() {
+			return false
+		}
+		bump(tick)
+		pos := pl.Position()
+		cur := lyrics.Index(lines, pos)
+		wait, everyFrame := stageNextWait(lines, cur, pos, lead)
+		if everyFrame {
+			return true
+		}
+		if wait > 0 {
+			if cancelTimer != nil {
+				cancelTimer()
+			}
+			cancelTimer = c.After(wait, func() {
+				cancelTimer = nil
+				bump(tick)
+				schedule()
+			})
+		}
+		return false
+	})
+	frameLoop.Stop()
+
+	ui.Watch(a.playRev.Get, func(_, _ int) {
+		schedule()
+	})
+	ui.OnCleanup(func() {
+		if cancelTimer != nil {
+			cancelTimer()
+			cancelTimer = nil
+		}
+	})
+
+	lang := lyrics.Lang(lines)
+	ui.Box().Key("sung").Lang(lang).Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).PassThrough(true).Children(func() {
+		ui.Dynamic(func() {
+			tick.Get()
+			a.playRev.Get()
+			s := sz.Get()
+			w, h := s.Width, s.Height
+			f := min(64, max(36, w*0.045))
+			accent := accentFn()
+			pos := pl.Position()
+			cur := lyrics.Index(lines, pos)
+
 			// The line before goes as the new one comes.
 			if cur > 0 {
 				gone := float32((pos - lines[cur].At).Seconds()) / 0.4
 				if gone < 1 {
-					a.stageLine(c, &lines[cur-1], pos, f, w, h, 1-easeOutCubic(gone), accent)
+					a.stageLine(&lines[cur-1], pos, f, w, h, 1-easeOutCubic(gone), accent)
 				}
 			}
 			switch {
 			case cur < 0:
-				a.interlude(c, pos, 0, lines[0].At)
+				a.interlude(pos, 0, lines[0].At)
 			case cur+1 < len(lines) && pos > lines[cur].End+time.Second && lines[cur+1].At-lines[cur].End > 4*time.Second:
 				// A long break before the next line.
-				a.interlude(c, pos, lines[cur].End, lines[cur+1].At)
+				a.interlude(pos, lines[cur].End, lines[cur+1].At)
 			default:
-				a.stageLine(c, &lines[cur], pos, f, w, h, 1, accent)
+				a.stageLine(&lines[cur], pos, f, w, h, 1, accent)
 			}
 
 			// The line's translation or how it is said, as the listener chose,
 			// and the line coming next, along the foot.
-			ui.Column(c).Absolute().Left(0).Right(0).Bottom(24).AlignItems(ui.Center).Gap(8).PassThrough().Children(func() {
+			ui.Column().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(24), style.Align(style.Center), style.Gap(8)).PassThrough(true).Children(func() {
 				if cur >= 0 {
 					if under := a.under(&lines[cur]); under != "" {
-						ui.Text(c.Key("under"), under).Lang(c.Locale()).FontSize(18).FontWeight(600).TextColor(white.Alpha(0.72)).TextAlign(ui.Center)
+						ui.Text(under).Key("under").Lang(c.Locale()).Style(style.FontSize(18), style.FontWeight(600), style.TextColor(white.Alpha(0.72)), style.TextAlign(style.Center))
 					}
 				}
 				if cur+1 < len(lines) {
-					ui.Text(c.Key("next"), lines[cur+1].Text).FontSize(14).TextColor(white.Alpha(0.32)).TextAlign(ui.Center).SingleLine()
+					ui.Text(lines[cur+1].Text).Key("next").Style(style.FontSize(14), style.TextColor(white.Alpha(0.32)), style.TextAlign(style.Center), style.SingleLine(true))
 				}
 			})
 		})
 	})
 }
 
-// stageNextFrame asks for the next frame of the stage as soon as it
-// changes: at once while a word springs in or its glow changes, a few
-// times a second while words only drift, and else when the next word is
-// due, lead before it. Most of a song is the slow kind.
-func stageNextFrame(c *ui.Context, lines []lyrics.Line, cur int, pos, lead time.Duration) {
+// stageNextWait says when the stage next changes: everyFrame is true while a
+// word springs in or its glow changes, else wait is how long until the next
+// drift step or due word.
+func stageNextWait(lines []lyrics.Line, cur int, pos, lead time.Duration) (wait time.Duration, everyFrame bool) {
 	if cur < 0 {
 		if len(lines) > 0 {
-			c.After(min(100*time.Millisecond, lines[0].At-pos))
+			return max(16*time.Millisecond, min(100*time.Millisecond, lines[0].At-pos)), false
 		}
-		return
+		return 0, false
 	}
 	next, drifting := time.Duration(-1), false
 	for i := max(cur-1, 0); i <= min(cur+1, len(lines)-1); i++ {
@@ -217,8 +327,7 @@ func stageNextFrame(c *ui.Context, lines []lyrics.Line, cur int, pos, lead time.
 			switch {
 			case pos >= start && pos < max(start+700*time.Millisecond, end+900*time.Millisecond):
 				// Springing in, filling, or its glow fading.
-				c.AnimationFrame()
-				return
+				return 0, true
 			case pos >= end && pos < end+5*time.Second:
 				drifting = true
 			case pos < start && (next < 0 || start-pos < next):
@@ -226,42 +335,44 @@ func stageNextFrame(c *ui.Context, lines []lyrics.Line, cur int, pos, lead time.
 			}
 		}
 	}
-	wait := 100 * time.Millisecond // the drift, and the breathing of a break
+	wait = 100 * time.Millisecond // the drift, and the breathing of a break
 	if !drifting && next > 0 {
 		wait = min(next, 250*time.Millisecond)
 	}
-	c.After(wait)
+	return wait, false
 }
 
 // stageLine shows the words of l as they are at pos, the whole line at
 // opacity fade.
-func (a *app) stageLine(c *ui.Context, l *lyrics.Line, pos time.Duration, f, w, h, fade float32, accent ui.Color) {
+func (a *app) stageLine(l *lyrics.Line, pos time.Duration, f, w, h, fade float32, accent style.Color) {
 	switch a.settings.StageStyle {
 	case "partita":
-		a.partitaLine(c, l, pos, f, h, fade, accent)
+		a.partitaLine(l, pos, f, h, fade, accent)
 		return
 	case "tilt":
-		tiltLine(c, l, pos, w, fade, accent, a.settings.StageSparks)
+		tiltLine(l, pos, w, fade, accent, a.settings.StageSparks)
 		return
 	}
 	seed := float64(l.At / time.Millisecond)
-	shapes := stageShapes(c, l, f)
+	shapes := stageShapes(l, f)
 	// Where the line sits: to one side or the middle, a little up or down.
-	justify := []ui.Align{ui.Start, ui.Center, ui.End}[int(seed)%3]
+	justify := []style.Alignment{style.Start, style.Center, style.End}[int(seed)%3]
 	lift := []float32{-0.14, 0, 0.12}[int(seed*2)%3] * h
 
-	ui.Row(c.Key(l.At)).Absolute().Top(0).Left(0).Right(0).Bottom(0).Padding(0, w*0.1).
-		Wrap().Justify(justify).AlignContent(ui.Center).AlignItems(ui.Center).Translate(0, lift).
-		Opacity(fade).PassThrough().Children(func() {
+	ui.Row().Key(l.At).Style(
+		style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
+		style.Padding(0, w*0.1), style.Wrap(true), style.Justify(justify), style.AlignContent(style.Center),
+		style.Align(style.Center), style.Opacity(fade), style.Y(lift),
+	).PassThrough(true).Children(func() {
 		for i, word := range l.Words {
-			a.stageWord(c.Key(i), word, shapes[i], pos, f, accent)
+			a.stageWord(word, shapes[i], pos, f, accent).Key(i)
 		}
 	})
 }
 
 // stageWord shows a word as it is at pos: waiting to be sung, being sung,
 // or sung.
-func (a *app) stageWord(c *ui.Context, word lyrics.Word, s wordShape, pos time.Duration, f float32, accent ui.Color) {
+func (a *app) stageWord(word lyrics.Word, s wordShape, pos time.Duration, f float32, accent style.Color) ui.Element {
 	const lookahead = 80 * time.Millisecond
 	start := word.Start - lookahead
 	end := max(word.End, word.Start+150*time.Millisecond)
@@ -295,32 +406,40 @@ func (a *app) stageWord(c *ui.Context, word lyrics.Word, s wordShape, pos time.D
 		glow = 1 - clamp01(after/0.9)
 	}
 
-	box := ui.Box(c).MarginEnd(s.margin).Translate(x, y).Rotate(rotate).Scale(scale, scale).Opacity(opacity)
+	box := ui.Box().Style(
+		style.MarginEnd(s.margin), style.Opacity(opacity),
+		style.Pose(style.Transform{X: x, Y: y, Rotate: rotate, Scale: scale}),
+	)
 	box.Children(func() {
-		text := ui.Text(c.Key("body"), word.Text).FontSize(f).FontWeight(800).NoWrap().TextColor(color)
+		text := ui.Text(word.Text).Key("body").Style(style.FontSize(f), style.FontWeight(800), style.NoWrap(true), style.TextColor(color))
 		if blur > 0.3 {
-			text.Blur(blur)
+			text.Blur(float64(blur))
 		}
 		if glow > 0.01 {
 			// The glow: the word again, in light, blurred around it.
-			ui.Text(c.Key("glow"), word.Text).Absolute().Top(0).Left(0).FontSize(f).FontWeight(800).NoWrap().
-				TextColor(accent.Alpha(0.85 * glow)).Blur(f * 0.2).PassThrough()
+			ui.Text(word.Text).Key("glow").Style(
+				style.Position(style.Absolute), style.Top(0), style.Left(0),
+				style.FontSize(f), style.FontWeight(800), style.NoWrap(true),
+				style.TextColor(accent.Alpha(0.85*glow)),
+			).Blur(float64(f * 0.2)).PassThrough(true)
 		}
 	})
 	if a.settings.StageSparks {
 		stageSparks(box, float32((pos - word.Start).Seconds()), float64(word.Start/time.Millisecond), s.last, accent)
 	}
+	return box
 }
 
 // interlude shows three dots breathing through a break, filling as the
 // next line nears.
-func (a *app) interlude(c *ui.Context, pos, from, to time.Duration) {
+func (a *app) interlude(pos, from, to time.Duration) {
+	c := ui.Current()
 	progress := clamp01(float32((pos - from).Seconds() / max(0.1, (to-from).Seconds())))
 	breath := 1 + 0.12*float32(math.Sin(float64(c.Now().UnixMilli())/420))
-	ui.Row(c.Key("interlude")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Gap(18).PassThrough().Children(func() {
+	ui.Row().Key("interlude").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Align(style.Center), style.Justify(style.Center), style.Gap(18)).PassThrough(true).Children(func() {
 		for i := range 3 {
 			lit := clamp01(progress*3 - float32(i))
-			ui.Box(c.Key(i)).Size(16, 16).Radius(8).Background(white.Alpha(0.2+0.7*lit)).Scale(breath, breath)
+			ui.Box().Key(i).Style(style.Width(16), style.Height(16), style.Radius(8), style.Background(white.Alpha(0.2+0.7*lit)), style.Scale(breath))
 		}
 	})
 }

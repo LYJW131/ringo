@@ -55,8 +55,8 @@ func TestSearchHistoryChoice(t *testing.T) {
 			t.Fatal(err)
 		}
 		tt.Frame()
-		if got := wait(t, asked, "the search"); got.query != "壱雫空" || a.query != "壱雫空" {
-			t.Fatalf("keys %v: searched %+v, field %q", keys, got, a.query)
+		if got := wait(t, asked, "the search"); got.query != "壱雫空" || a.query.Peek() != "壱雫空" {
+			t.Fatalf("keys %v: searched %+v, field %q", keys, got, a.query.Peek())
 		}
 		if !slices.Equal(a.settings.SearchHistory, []string{"壱雫空", "迷星叫"}) {
 			t.Errorf("keys %v: history %q", keys, a.settings.SearchHistory)
@@ -83,11 +83,11 @@ func TestSearchFieldClickFocuses(t *testing.T) {
 		if !ok {
 			t.Fatal("no search field")
 		}
-		tt.ClickAt(sidebarWidth/2+at.dx, r.Y+r.H/2+at.dy)
+		tt.ClickAt(ui.Point{X: sidebarWidth/2 + at.dx, Y: r.Y + r.H/2 + at.dy})
 		tt.Frame()
 		tt.Type("迷星叫")
 		tt.Frame()
-		if a.query != "迷星叫" {
+		if a.query.Peek() != "迷星叫" {
 			t.Errorf("a click on the field's %s left it unfocused", at.name)
 		}
 	}
@@ -108,21 +108,21 @@ func TestClearSearch(t *testing.T) {
 		if !onPage {
 			a.open(route{page: pageLiked})
 		}
-		before := a.route
+		before := a.route.Peek()
 		tt.Frame()
 		if err := tt.Click("Clear"); err != nil {
 			t.Fatal(err)
 		}
 		tt.Frame()
-		if a.query != "" || a.searched.query != "" {
-			t.Errorf("on page %v: field %q, search kept %+v", onPage, a.query, a.searched)
+		if a.query.Peek() != "" || a.searched.query != "" {
+			t.Errorf("on page %v: field %q, search kept %+v", onPage, a.query.Peek(), a.searched)
 		}
 		want := before
 		if onPage {
 			want = route{page: pageSearch}
 		}
-		if a.route != want {
-			t.Errorf("on page %v: showing %+v, want %+v", onPage, a.route, want)
+		if a.route.Peek() != want {
+			t.Errorf("on page %v: showing %+v, want %+v", onPage, a.route.Peek(), want)
 		}
 	}
 }
@@ -215,8 +215,8 @@ func TestSuggestionSearches(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.route.page != pageSearch || a.route.query != "迷跡波 Live" || !slices.Equal(a.settings.SearchHistory, []string{"迷跡波 Live"}) {
-		t.Fatalf("opened %+v, history %q", a.route, a.settings.SearchHistory)
+	if a.route.Peek().page != pageSearch || a.route.Peek().query != "迷跡波 Live" || !slices.Equal(a.settings.SearchHistory, []string{"迷跡波 Live"}) {
+		t.Fatalf("opened %+v, history %q", a.route.Peek(), a.settings.SearchHistory)
 	}
 }
 
@@ -234,10 +234,10 @@ func TestAlbumLinkInRow(t *testing.T) {
 	if !ok {
 		t.Fatal("no album")
 	}
-	tt.ClickAt(r.X+8, r.Y+r.H/2)
+	tt.ClickAt(ui.Point{X: r.X + 8, Y: r.Y + r.H/2})
 	tt.Frame()
-	if a.route != (route{page: pageAlbum, id: "8"}) || a.pl.Current() != nil {
-		t.Fatalf("opened %+v, playing %+v", a.route, a.pl.Current())
+	if a.route.Peek() != (route{page: pageAlbum, id: "8"}) || a.pl.Current() != nil {
+		t.Fatalf("opened %+v, playing %+v", a.route.Peek(), a.pl.Current())
 	}
 }
 
@@ -281,7 +281,7 @@ func TestCatalogFrames(t *testing.T) {
 	for _, s := range catalogScenes {
 		for _, dark := range []bool{false, true} {
 			a := catalogApp()
-			a.artists["7"].tab = s.tab
+			a.artists["7"].tab = ui.NewSignal(s.tab)
 			a.open(s.r)
 			tt := ui.NewTester(a.view, 1200, 800)
 			tt.SetDark(dark)
@@ -301,13 +301,13 @@ func TestCatalogFrames(t *testing.T) {
 func TestCatalogFrameBudget(t *testing.T) {
 	for _, s := range catalogScenes {
 		a := catalogApp()
-		a.artists["7"].tab = s.tab
+		a.artists["7"].tab = ui.NewSignal(s.tab)
 		a.open(s.r)
 		tt := ui.NewTester(a.view, 1200, 800)
 		tt.Advance(time.Second)
 		tt.Frame()
 		tt.Advance(time.Second)
-		if tt.FramePending() {
+		if tt.FrameRequested() {
 			t.Errorf("%s asks for frames while idle", s.name)
 		}
 	}

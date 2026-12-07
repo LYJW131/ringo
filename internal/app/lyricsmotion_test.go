@@ -99,12 +99,13 @@ func motionApp(lines []music.LyricLine, pos time.Duration) (*app, *ui.Tester, *i
 	a.pl.Cue([]music.Track{tr})
 	a.pl.SetLyrics(lyrics.FromSource(&music.Lyrics{Lines: lines}))
 	a.pl.Hold(pos)
-	a.nowPlaying, a.npPane = true, paneLyrics
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneLyrics)
 	builds := 0
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTester(func() {
 		builds++
 		start := time.Now()
-		a.view(c)
+		a.view()
 		motionBuilt += time.Since(start)
 	}, 1180, 780)
 	tt.SetDark(true)
@@ -122,7 +123,7 @@ func playFrames(a *app, tt *ui.Tester, from, step time.Duration, n int, seen fun
 	for i := range n {
 		a.pl.Seek(from + time.Duration(i)*step)
 		tt.Advance(step)
-		if !tt.FramePending() {
+		if !tt.FrameRequested() {
 			tt.Frame()
 		}
 		seen(i)
@@ -288,7 +289,8 @@ func TestLyricsEdgesFrames(t *testing.T) {
 		pos := time.Duration(lines[16].Start+1500) * time.Millisecond
 		a, tt, _ := motionApp(lines, pos)
 		a.settings.LyricsExtra = extra
-		tt.SetSize(w, h)
+		a.bumpSettings()
+		tt.Resize(w, h)
 		tt.Frame()
 		playFrames(a, tt, pos, time.Second/30, 45, func(int) {})
 		return a, tt, pos
@@ -311,7 +313,8 @@ func TestLyricsEdgesFrames(t *testing.T) {
 	a.pl.Cue([]music.Track{coveredSong(a)})
 	a.pl.SetLyrics(stillWords(40))
 	a.pl.Hold(pos)
-	a.nowPlaying, a.npPane = true, paneLyrics
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneLyrics)
 	tt = ui.NewTester(a.view, w, h)
 	tt.SetDark(true)
 	tt.Advance(2 * time.Second)

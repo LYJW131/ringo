@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/music"
@@ -368,16 +369,19 @@ var (
 // it had answered. AutoPlay is off: it asks the source as soon as a queue
 // nears its end, which a test of something else doesn't expect.
 func newTestApp() *app {
-	a := &app{signInOver: new(atomic.Pointer[mygo.Window]), settings: defaultSettings(), settingText: map[string]*string{}, queueAt: -1}
+	a := &app{signInOver: new(atomic.Pointer[mygo.Window]), settings: defaultSettings(), queueAt: -1}
+	a.initSignals()
 	a.settings.Autoplay = false
 	a.library = newLibrary(newFakeSource())
 	a.started, a.accountAsked = true, true
-	a.route = route{page: pageHome}
+	a.route.Set(route{page: pageHome})
 	a.art = newArtCache(func(func()) {})
 	a.pl = player.New(func(func()) {})
+	a.pl.OnUI = a.bumpPlay
 	a.pl.Source = a.src
 	a.pl.More = a.autoplay
 	a.pl.SetVolume(0.5)
+	a.volume.Set(0.5)
 	return a
 }
 
@@ -455,6 +459,16 @@ func saveFrame(t *testing.T, dir, name string, img image.Image) {
 	}
 }
 
+// clockNow returns the current UI frame clock of a's window.
+func (a *app) clockNow() time.Time {
+	if a.uiCtx != nil {
+		if c := a.uiCtx.Load(); c != nil {
+			return c.Now()
+		}
+	}
+	return time.Now()
+}
+
 // settled shows the view of tt at rest, whatever is on its way in.
 func settled(tt *ui.Tester) {
 	tt.Frame()
@@ -463,7 +477,7 @@ func settled(tt *ui.Tester) {
 }
 
 // coverImage is a cover of its own, top to bottom from one color to another.
-func coverImage(from, to ui.Color) *image.RGBA {
+func coverImage(from, to style.Color) *image.RGBA {
 	const size = 96
 	img := image.NewRGBA(image.Rect(0, 0, size, size))
 	for y := range size {
@@ -481,9 +495,13 @@ func coverImage(from, to ui.Color) *image.RGBA {
 func giveCover(a *app, url string, img *image.RGBA) {
 	art := &artwork{bmp: ui.NewBitmap(img), tint: dominantColor(img)}
 	for _, px := range []int{80, 96, 120, 160, 240, 400, 600, bioArt} {
-		a.art.art[sized(url, px)] = art
+		k := sized(url, px)
+		a.art.art[k] = art
+		a.art.notify(k)
 	}
 	bd := *art
 	bd.backdrop = ui.NewBitmap(blurImage(img))
-	a.art.art[sized(url, 600)+"#backdrop"] = &bd
+	bk := sized(url, 600) + "#backdrop"
+	a.art.art[bk] = &bd
+	a.art.notify(bk)
 }

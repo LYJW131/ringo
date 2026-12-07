@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/applemusic"
 	"ringo/internal/music"
@@ -39,6 +38,7 @@ func (a *app) newSource() music.Source {
 func (a *app) onNativeRuntimeProgress(p applemusic.NativeRuntimeProgress) {
 	a.post(func() {
 		a.nativeRuntime = p
+		a.bumpSettings()
 	})
 }
 
@@ -60,8 +60,9 @@ func systemRegion() string {
 // openURL opens url in the listener's browser through whichever window has
 // drawn. The wrapper's sign-in page is loopback-only and one-time.
 func (a *app) openURL(url string) {
-	services, ok := a.uiServices.Load().(ui.Services)
-	if ok {
-		services.OpenURL(url)
+	if c := a.uiCtx.Load(); c != nil {
+		c.Post(func() { c.OpenURL(url) })
+		return
 	}
+	_ = mygo.Shell.OpenExternal(url)
 }

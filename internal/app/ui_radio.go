@@ -89,15 +89,15 @@ func (a *app) playStation(st *music.Station) {
 		}
 		return
 	}
-	a.radioStarting = name
+	a.radioStarting.Set(name)
 	feed := a.radioFeed(name)
 	feed(func(tracks []music.Track) {
-		if a.radioStarting != name {
+		if a.radioStarting.Peek() != name {
 			return
 		}
-		a.radioStarting = ""
+		a.radioStarting.Set("")
 		if len(tracks) == 0 {
-			a.toast = T("This station can't play right now. Try again later.")
+			a.showToast(T("This station can't play right now. Try again later."))
 			return
 		}
 		a.pl.PlayRadio(name, tracks, feed)
@@ -111,12 +111,12 @@ func (a *app) exitRadio() {
 		return
 	}
 	a.pl.EndRadio()
-	a.toast = Tf("Left %s", radioLabel(name))
+	a.showToast(Tf("Left %s", radioLabel(name)))
 }
 
 // stationCard is a station's cover over its name: a click plays it.
-func (a *app) stationCard(c *ui.Context, st *music.Station) {
-	if a.coverCardWith(c, st.Name, st.ImageURL, moving{}, iconRadio, st.Description, a.stationPlay(st)) {
+func (a *app) stationCard(st *music.Station) ui.Element {
+	return a.coverCardWith(st.Name, st.ImageURL, moving{}, iconRadio, st.Description, a.stationPlay(st), func() {
 		a.playStation(st)
-	}
+	})
 }

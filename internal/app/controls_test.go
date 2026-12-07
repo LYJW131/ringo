@@ -17,7 +17,8 @@ func controlsOpen(pane int) (*app, *ui.Tester) {
 	a.pl.Cue([]music.Track{song("1", "一"), song("2", "二"), song("3", "三")})
 	a.pl.SetLyrics(nil)
 	a.pl.Hold(50 * time.Second)
-	a.nowPlaying, a.npPane = true, pane
+	a.nowPlaying.Set(true)
+	a.npPane.Set(pane)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -46,9 +47,9 @@ func TestTimesFollowTheDrag(t *testing.T) {
 				t.Fatal("no progress bar")
 			}
 			y := bar.Y + bar.H/2
-			tt.Press(bar.X+bar.W*0.25, y)
+			tt.Press(ui.Point{X: bar.X + bar.W*0.25, Y: y}, 0)
 			tt.Frame()
-			tt.Move(bar.X+bar.W*0.6, y)
+			tt.MoveTo(ui.Point{X: bar.X + bar.W*0.6, Y: y})
 			tt.Frame()
 			tt.Frame()
 			if !tt.HasText(c.dragged) || c.left != "" && !tt.HasText(c.left) {
@@ -57,7 +58,7 @@ func TestTimesFollowTheDrag(t *testing.T) {
 			if pos := a.pl.Position(); pos != 50*time.Second {
 				t.Errorf("seeked to %v while dragging", pos)
 			}
-			tt.Release(bar.X+bar.W*0.6, y)
+			tt.Release(ui.Point{X: bar.X + bar.W*0.6, Y: y})
 			tt.Frame()
 			tt.Frame()
 			if pos := a.pl.Position(); pos < 115*time.Second || pos > 125*time.Second {
@@ -116,30 +117,30 @@ func TestNowPlayingTransport(t *testing.T) {
 // speaker at its quiet end mutes it and brings it back.
 func TestNowPlayingVolume(t *testing.T) {
 	a, tt := controlsOpen(paneLyrics)
-	a.volume = 0.5
+	a.volume.Set(0.5)
 	tt.Frame()
 	bar, ok := tt.Find("Volume")
 	if !ok {
 		t.Fatal("no volume")
 	}
-	tt.ClickAt(bar.X+bar.W*0.8, bar.Y+bar.H/2)
+	tt.ClickAt(ui.Point{X: bar.X + bar.W*0.8, Y: bar.Y + bar.H/2})
 	tt.Frame()
-	if a.volume < 0.75 || a.volume > 0.85 {
-		t.Fatalf("pressed at 80%%, the volume is %v", a.volume)
+	if a.volume.Peek() < 0.75 || a.volume.Peek() > 0.85 {
+		t.Fatalf("pressed at 80%%, the volume is %v", a.volume.Peek())
 	}
 	if err := tt.Click("Mute"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.volume != 0 {
-		t.Errorf("muted, the volume is %v", a.volume)
+	if a.volume.Peek() != 0 {
+		t.Errorf("muted, the volume is %v", a.volume.Peek())
 	}
 	if err := tt.Click("Mute"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.volume < 0.75 {
-		t.Errorf("unmuted, the volume is %v", a.volume)
+	if a.volume.Peek() < 0.75 {
+		t.Errorf("unmuted, the volume is %v", a.volume.Peek())
 	}
 }
 

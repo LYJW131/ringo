@@ -43,6 +43,8 @@ type route struct {
 // app is the state both windows show. Everything in it is read and changed
 // on the main thread: by the views, and by goroutines through post.
 type app struct {
+	appSignals
+
 	win   *mygo.Window
 	notch *notch
 	tray  *mygo.Tray // the icon in the menu bar or notification area, while it shows
@@ -61,13 +63,13 @@ type app struct {
 	// (pagecache.go), or empty to keep none.
 	pagesDir string
 
-	route   route
+	route   *ui.Signal[route]
 	history []route
 	forward []route // the pages gone back from, the last first to go to
 
-	accountOpen bool          // the dropdown of the account row shows
-	signIn      signInDialog  // signing in to a source
-	adding      addingAccount // adding an account, in the settings
+	accountOpen *ui.Signal[bool] // the dropdown of the account row shows
+	signIn      signInDialog     // signing in to a source
+	adding      addingAccount    // adding an account, in the settings
 	// signInWin is the window of Apple's sign-in page, while it shows. Main
 	// thread only.
 	signInWin *mygo.Window
@@ -75,24 +77,25 @@ type app struct {
 	// to open over: the settings window's, if asked there. Set on the main
 	// thread, read on the source's.
 	signInOver    *atomic.Pointer[mygo.Window]
-	uiServices    atomic.Value       // ui.Services of a window, for opening the wrapper's sign-in page
-	naming        nameDialog         // the name of a playlist asked for
-	deleting      deleteDialog       // whether to delete a playlist, asked
-	toast         string             // a message to show once
-	settingText   map[string]*string // the text settings, as being typed
+	uiCtx         *atomic.Pointer[ui.Context]   // context of a window, for opening the wrapper's sign-in page
+	naming        nameDialog                    // the name of a playlist asked for
+	deleting      deleteDialog                  // whether to delete a playlist, asked
+	toast         string                        // a message to show once
+	settingText   map[string]*ui.Signal[string] // the text settings, as being typed
 	nativeRuntime applemusic.NativeRuntimeProgress
 
-	trackList ui.ListState
+	trackScroll   *ui.ScrollState
+	trackListView listView
 	// Where the page and the sidebar are scrolled, kept while Now Playing
 	// covers them, unbuilt.
-	pageScroll ui.ScrollState
-	navScroll  ui.ScrollState
-	scrolled   route // the page trackList and pageScroll are of
+	pageScroll *ui.ScrollState
+	navScroll  *ui.ScrollState
+	scrolled   route // the page trackScroll and pageScroll are of
 	// notesOpen is the page whose editors' notes or biography show whole,
 	// past their first lines.
-	notesOpen route
+	notesOpen *ui.Signal[route]
 	// bioOpen shows the biography of the artist whose page this is.
-	bioOpen bool
+	bioOpen *ui.Signal[bool]
 	// shelves are where the shelves of the page that scroll sideways are
 	// scrolled, by their section: kept here, as a shelf scrolled out of the
 	// list is not built.
@@ -111,49 +114,50 @@ type app struct {
 	// was left rather than at its top.
 	returning route
 
-	libraryCollapsed, mineCollapsed, pinsCollapsed bool
+	libraryCollapsed, mineCollapsed, pinsCollapsed *ui.Signal[bool]
 
-	query     string
-	searchBox ui.Handle
+	query     *ui.Signal[string]
+	searchBox *ui.TextInputElement
 	// searchFocused says the search field had the focus as last built: it
 	// opens Search as it takes it.
 	searchFocused bool
 
-	settingsPage      string // the settings' page that shows
-	settingsQuery     string // what's searched for in the settings
-	settingsSearchBox ui.Handle
+	settingsPage      *ui.Signal[string] // the settings' page that shows
+	settingsQuery     *ui.Signal[string] // what's searched for in the settings
+	settingsSearchBox *ui.TextInputElement
 	libFind           libraryFind // what a list of the library looks for (ui_libsort.go)
-	libFindBox        ui.Handle
-	settingsUnderTop  bool // the settings' page has scrolled under its top edge
+	libFindBox        *ui.TextInputElement
+	settingsUnderTop  *ui.Signal[bool] // the settings' page has scrolled under its top edge
 
 	suggestions suggestState // what the search field's query may be after
 
-	nowPlaying  bool
-	npOpen      bool    // Now Playing as it last showed: open or not
-	npT         float32 // how far open Now Playing last showed, 0 to 1
-	npShift     float32 // how far down it last showed, pulled
-	npPull      float32 // how far the pointer has pulled it down
-	npHeld      bool    // whether the pointer presses on it, to pull it
-	npStill     bool    // whether it comes and goes in place, sliding or fading, rather than out of the bar's cover
-	npFrom      ui.Rect // the player bar's cover, which it grows out of
-	npPane      int     // paneLyrics, paneQueue, paneStage or paneWall
-	npPaneTop   float32 // how far the cover beside the pane starts below its top
-	lyricScroll ui.ScrollState
+	nowPlaying  *ui.Signal[bool]
+	npOpen      bool            // Now Playing as it last showed: open or not
+	npT         float32         // how far open Now Playing last showed, 0 to 1
+	npTAnim     *ui.Animated    // live animated value of npT while Now Playing mounts
+	npShift     float32         // how far down it last showed, pulled
+	npPull      float32         // how far the pointer has pulled it down
+	npHeld      bool            // whether the pointer presses on it, to pull it
+	npStill     bool            // whether it comes and goes in place, sliding or fading, rather than out of the bar's cover
+	npFrom      ui.Rect         // the player bar's cover, which it grows out of
+	npPane      *ui.Signal[int] // paneLyrics, paneQueue, paneStage or paneWall
+	npPaneTop   float32         // how far the cover beside the pane starts below its top
+	lyricScroll *ui.ScrollState
 	lyricFlow   lyricFlow
 	lyricType   lyricType
 	lyricGPU    bool // whether the lyrics last painted on a GPU
 	lyricSoft   bool // blurs the lyrics wherever they paint, for a look at them
 	lyricTrack  string
-	queueList   ui.ListState
-	pinList     ui.ListState // the sidebar's pins
-	queueAt     int          // the row of the queue pane last scrolled to, -1 while it is hidden
+	queueScroll *ui.ScrollState
+	pinScroll   *ui.ScrollState // the sidebar's pins
+	queueAt     int             // the row of the queue pane last scrolled to, -1 while it is hidden
 
-	radioStarting string // the radio asked for its first songs, or ""
+	radioStarting *ui.Signal[string] // the radio asked for its first songs, or ""
 
 	motion *motionArt // the covers playing, made as the first one shows
 
-	volume     float64
-	volumeOpen bool // the volume popover of the player bar shows
+	volume     *ui.Signal[float64]
+	volumeOpen *ui.Signal[bool] // the volume popover of the player bar shows
 	mutedFrom  float64
 
 	rowBars barState
@@ -186,7 +190,7 @@ type app struct {
 
 	// underTop and underBottom say whether the page has content under its
 	// bars, which show their scroll edges then.
-	underTop, underBottom bool
+	underTop, underBottom *ui.Signal[bool]
 	barScrub              scrubState
 	npScrub               scrubState
 	backdropCache         backdropCache // the backdrop of Now Playing, as last painted
@@ -276,7 +280,7 @@ func userDataDir(sub string) string {
 // makeSource makes the app's source, not started yet.
 func (a *app) makeSource() {
 	a.library = newLibrary(a.newSource())
-	a.route = route{page: pageHome}
+	a.route.Set(route{page: pageHome})
 }
 
 // sendAtQuit is how long the app waits as it quits for what its source
@@ -308,17 +312,20 @@ func Run() error {
 	}
 	a := &app{
 		signInOver:  new(atomic.Pointer[mygo.Window]),
-		settingText: map[string]*string{},
+		settingText: map[string]*ui.Signal[string]{},
 		queueAt:     -1,
 		cacheUsed:   -1,
 		updateCheck: readOnlyUpdateState{inFlight: new(atomic.Bool)},
 	}
+	a.initSignals()
 	a.useUpdater(i18n.Resolve(loadSettings().Language, systemLanguages()))
 	mygo.App.WhenReady(func() {
 		a.settings = loadSettings()
 		a.settings.applyAppearance()
-		i18n.SetLanguage(i18n.Resolve(a.settings.Language, systemLanguages()))
-		a.npPane = a.lyricsPaneChosen()
+		lang := i18n.Resolve(a.settings.Language, systemLanguages())
+		i18n.SetLanguage(lang)
+		a.langSig.Set(lang)
+		a.npPane.Set(a.lyricsPaneChosen())
 		a.makeSource()
 		// Before the window: on Windows it lays out its content as it is
 		// made, and the view asks the player what plays.
@@ -333,10 +340,11 @@ func Run() error {
 		a.pl.Autoplay = func() bool { return a.settings.Autoplay }
 		a.pl.Cache = newSongCache(a.settings.CacheMB)
 		a.pl.Changed = a.keepSession
+		a.pl.OnUI = a.bumpPlay
 		a.pl.More = a.autoplay
 		a.startTelemetry()
-		a.volume = a.settings.Volume
-		a.pl.SetVolume(a.volume)
+		a.volume.Set(a.settings.Volume)
+		a.pl.SetVolume(a.settings.Volume)
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:         mygo.App.Name(),
 			Width:         1180,
@@ -399,7 +407,7 @@ func Run() error {
 	})
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 		a.quitting = true
-		a.settings.Volume = a.volume
+		a.settings.Volume = a.volume.Peek()
 		a.settings.save()
 		a.saveSession()
 		a.flushPages()

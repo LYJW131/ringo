@@ -25,7 +25,7 @@ func keepApp(t *testing.T, tr music.Track, in map[string]bool) (*app, *ui.Tester
 	a.account, a.accountAsked = &music.Account{ID: "1"}, true
 	a.pl.Cue([]music.Track{tr})
 	a.pl.SetLyrics(nil)
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -116,7 +116,7 @@ func TestStarWhereTheSourceFails(t *testing.T) {
 	a.account, a.accountAsked = &music.Account{ID: "1"}, true
 	a.pl.Cue([]music.Track{stray("7", "宝船", "DOUDOU")})
 	a.pl.SetLyrics(nil)
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -236,7 +236,7 @@ func TestKeepButtonFrames(t *testing.T) {
 		name string
 	}{{paneStage, "stage-bar.png"}, {paneWall, "wall.png"}} {
 		a, tt, _ := keepApp(t, in, nil)
-		a.npPane = pane.pane
+		a.npPane.Set(pane.pane)
 		tt.SetDark(true)
 		tt.SetScale(2)
 		tt.Advance(time.Second)

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/i18n"
@@ -20,7 +21,7 @@ func TestSidebarPlaylistCollapse(t *testing.T) {
 	a := editTestApp()
 	a.playlists["11"] = &music.Playlist{ID: "11", Name: "睡前"}
 	a.pl.Cue(a.playlists["10"].Tracks)
-	before := a.route
+	before := a.route.Peek()
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 
@@ -36,7 +37,7 @@ func TestSidebarPlaylistCollapse(t *testing.T) {
 	if _, ok := tt.Find("Recently Added"); !ok {
 		t.Error("collapsing the playlists hid the library")
 	}
-	if a.route != before || len(a.pl.Queue()) != 2 || len(a.mine) != 2 || len(a.saved) != 1 {
+	if a.route.Peek() != before || len(a.pl.Queue()) != 2 || len(a.mine) != 2 || len(a.saved) != 1 {
 		t.Error("collapsing the group changed the page, queue or playlists")
 	}
 
@@ -46,8 +47,8 @@ func TestSidebarPlaylistCollapse(t *testing.T) {
 		t.Fatalf("the restored playlist cannot be opened: %v", err)
 	}
 	tt.Frame()
-	if a.route != (route{page: pagePlaylist, id: "11"}) {
-		t.Errorf("opened %+v, want playlist 11", a.route)
+	if a.route.Peek() != (route{page: pagePlaylist, id: "11"}) {
+		t.Errorf("opened %+v, want playlist 11", a.route.Peek())
 	}
 }
 
@@ -61,17 +62,17 @@ func TestNewPlaylistInCollapsedSidebar(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.mineCollapsed {
+	if !a.mineCollapsed.Peek() {
 		t.Fatal("the group did not collapse")
 	}
 	if err := tt.Click("New Playlist"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.naming.open {
+	if !a.naming.open.Peek() {
 		t.Error("the plus did not open the naming dialog")
 	}
-	if !a.mineCollapsed {
+	if !a.mineCollapsed.Peek() {
 		t.Error("the plus also opened the group")
 	}
 }
@@ -106,8 +107,8 @@ func TestSidebarOpensPages(t *testing.T) {
 			t.Fatalf("%s: %v", entry.label, err)
 		}
 		tt.Frame()
-		if a.route != entry.r {
-			t.Fatalf("%s opened %+v", entry.label, a.route)
+		if a.route.Peek() != entry.r {
+			t.Fatalf("%s opened %+v", entry.label, a.route.Peek())
 		}
 		if entry.r.page == pageBrowse {
 			if page := wait(t, asked, entry.label); page != entry.r.id {
@@ -132,12 +133,13 @@ func TestSidebarLibraryOnceSignedIn(t *testing.T) {
 		t.Error("signed out, the sidebar has no New")
 	}
 	a.account = &music.Account{ID: "1", Name: "小明"}
+	a.bumpAccount()
 	tt.Frame()
 	if err := tt.Click("Recently Added"); err != nil {
 		t.Fatal(err)
 	}
-	if a.route.id != music.PageRecentlyAdded {
-		t.Errorf("opened %+v", a.route)
+	if a.route.Peek().id != music.PageRecentlyAdded {
+		t.Errorf("opened %+v", a.route.Peek())
 	}
 }
 
@@ -156,15 +158,15 @@ func TestSidebarPins(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.route != (route{page: pageAlbum, id: "l.7"}) {
-		t.Errorf("the pinned song opened %+v, want its album l.7", a.route)
+	if a.route.Peek() != (route{page: pageAlbum, id: "l.7"}) {
+		t.Errorf("the pinned song opened %+v, want its album l.7", a.route.Peek())
 	}
 	if err := tt.Click("HALO - EP"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if a.route != (route{page: pageAlbum, id: "l.8"}) {
-		t.Errorf("the pinned album opened %+v, want l.8", a.route)
+	if a.route.Peek() != (route{page: pageAlbum, id: "l.8"}) {
+		t.Errorf("the pinned album opened %+v, want l.8", a.route.Peek())
 	}
 
 	if err := tt.Click("Pinned"); err != nil {
@@ -202,8 +204,8 @@ func TestSidebarPinsFrames(t *testing.T) {
 			for i := range a.library.pins {
 				a.library.pins[i].Pin = &music.PinPlace{ID: a.library.pins[i].ID}
 			}
-			a.pinsCollapsed = closed
-			a.route = route{page: pageAlbum, id: "l.8"}
+			a.pinsCollapsed.Set(closed)
+			a.route.Set(route{page: pageAlbum, id: "l.8"})
 			tt := ui.NewTester(a.view, 1000, 800)
 			tt.SetDark(dark)
 			settled(tt)
@@ -215,7 +217,7 @@ func TestSidebarPinsFrames(t *testing.T) {
 			saveFrame(t, dir, fmt.Sprintf("pins-dark%v-closed%v.png", dark, closed), out)
 			if !closed {
 				if pRow, ok := tt.Find(i18n.T("Pinned")); ok {
-					tt.Move(pRow.X+pRow.W/2, pRow.Y+pRow.H/2)
+					tt.MoveTo(ui.Point{X: pRow.X + pRow.W/2, Y: pRow.Y + pRow.H/2})
 					settled(tt)
 					himg := tt.Image()
 					hout := image.NewRGBA(image.Rect(0, 0, crop.Dx(), crop.Dy()))
@@ -230,17 +232,17 @@ func TestSidebarPinsFrames(t *testing.T) {
 			f, _ := tt.Find("Ao No Hako (Original Soundtrack)")
 			o, _ := tt.Find("N")
 			x, y := f.X+f.W/2, f.Y+f.H/2
-			tt.Press(x, y)
+			tt.Press(ui.Point{X: x, Y: y}, 0)
 			tt.Frame()
 			for k := 1; k <= 4; k++ {
-				tt.Move(x, y+(o.Y+o.H*0.25-y)*float32(k)/4)
+				tt.MoveTo(ui.Point{X: x, Y: y + (o.Y+o.H*0.25-y)*float32(k)/4})
 				tt.Frame()
 			}
 			img = tt.Image()
 			out = image.NewRGBA(image.Rect(0, 0, crop.Dx(), crop.Dy()))
 			draw.Draw(out, out.Bounds(), img, crop.Min, draw.Src)
 			saveFrame(t, dir, fmt.Sprintf("pins-dark%v-dragging.png", dark), out)
-			tt.Release(x, o.Y+o.H*0.25)
+			tt.Release(ui.Point{X: x, Y: o.Y + o.H*0.25})
 			settled(tt)
 			img = tt.Image()
 			out = image.NewRGBA(image.Rect(0, 0, crop.Dx(), crop.Dy()))
@@ -336,8 +338,8 @@ func TestPinAlbumFromItsMenu(t *testing.T) {
 	_, pins := pinned(a)
 	asked := make(chan bool, 2)
 	fake(a).pins = func() ([]music.Item, error) { asked <- true; return a.library.pins, nil }
-	m := ui.NewTester(func(c *ui.Context) {
-		ui.ButtonBase(c.Key("card")).Label("card").Size(100, 100).ContextMenu(a.albumItems(music.Album{ID: "l.9", Saved: true}))
+	m := ui.NewTester(func() {
+		ui.ButtonBase().Key("card").Label("card").Style(style.Width(100), style.Height(100)).ContextMenu(a.albumItems(music.Album{ID: "l.9", Saved: true}))
 	}, 300, 300)
 	m.Frame()
 	if err := m.RightClick("card"); err != nil {

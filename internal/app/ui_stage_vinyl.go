@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/lyrics"
@@ -42,9 +43,9 @@ const (
 
 // vinylHues are the colors of the words' chips, each word its own by what
 // it says.
-var vinylHues = []ui.Color{
-	ui.RGB(124, 110, 252), ui.RGB(76, 225, 96), ui.RGB(252, 101, 118),
-	ui.RGB(246, 197, 83), ui.RGB(253, 144, 204), ui.RGB(176, 124, 251),
+var vinylHues = []style.Color{
+	style.RGB(124, 110, 252), style.RGB(76, 225, 96), style.RGB(252, 101, 118),
+	style.RGB(246, 197, 83), style.RGB(253, 144, 204), style.RGB(176, 124, 251),
 }
 
 // vinylToken is a word on the wheel, or a rest after a line's last: when
@@ -614,7 +615,7 @@ func (s *vinylSet) motionAt(pos time.Duration) vinylMotion {
 // how it is turned and squashed, its color and how much of it shows.
 type vinylSquare struct {
 	x, up, turn, sx, sy, alpha float32
-	color                      ui.Color
+	color                      style.Color
 }
 
 // squareAt is the square over l at pos, unit DIPs to one of the deck's:
@@ -625,7 +626,7 @@ type vinylSquare struct {
 func (l *vinylLine) squareAt(pos time.Duration, unit float32) vinylSquare {
 	toks := l.toks
 	mid := func(i int) float32 { return toks[i].x + toks[i].w/2 }
-	hue := func(i int) ui.Color { return vinylHues[toks[i].hue] }
+	hue := func(i int) style.Color { return vinylHues[toks[i].hue] }
 	if pos < toks[0].on {
 		return vinylSquare{x: mid(0), up: -2 * unit, sx: 12.5 / 12, sy: 10.0 / 12, alpha: 1, color: hue(0)}
 	}
@@ -669,84 +670,194 @@ func between(table []float32, d float32) float32 {
 	return lerp(table[i], table[i+1], min(1, d-float32(i)))
 }
 
-func vinylSpan(text string, size float32, lang string, c ui.Color) ui.Span {
-	return ui.Span{Text: text, Size: size, Weight: 500, Font: "monospace", Lang: lang, Color: c}
+func vinylSpan(text string, size float32, c style.Color) ui.Span {
+	return ui.Span{Text: text, Style: style.Of(style.FontSize(size), style.FontWeight(500), style.Font("monospace"), style.TextColor(c))}
+}
+
+func measureVinylSpan(text string, size float32, lang string) (w, h float32) {
+	l := ui.ShapeRichTextWith([]ui.Span{vinylSpan(text, size, white)}, style.Attr{}, ui.TextShape{Width: 0})
+	return l.Width, l.Height
+}
+
+func paintVinylSpan(p *ui.Painter, x, y, width float32, sp ui.Span, lang string) {
+	spans := []ui.Span{sp}
+	l := ui.ShapeRichTextWith(spans, style.Attr{}, ui.TextShape{Width: width})
+	p.TextSpans(l, spans, x, y, style.Palette.Text)
 }
 
 // vinylStage shows lines on the wheel, in box, the stage, around the deck:
 // with none, as while a song's lyrics are on their way, the deck alone, or
 // with what beside shows to the right of it, from left on.
-func (a *app) vinylStage(c *ui.Context, box ui.Element, tr *music.Track, lines []lyrics.Line, accent ui.Color, beside func(left float32)) {
+func (a *app) vinylStage(box ui.Element, tr *music.Track, lines []lyrics.Line, accentFn func() style.Color, beside func(left float32)) {
+	c := ui.Current()
 	pl := a.pl
-	w, h := box.LayoutBounds().W, box.LayoutBounds().H
-	if w == 0 || h == 0 {
-		// The stage's first frame: its size is known in the next.
-		w, h = c.Size()
-		h -= 160
-		c.AnimationFrame()
-	}
-	unit := min(h/vinylBase, w/620)
-	size := float32(math.Round(float64(vinylType*unit)*2) / 2)
+	boxSize := box.Size()
+	winSize := c.Size()
 	lang, locale := lyrics.Lang(lines), c.Locale()
-	avail := w - (vinylWheel+34)*unit
-	set := a.vinyl
-	if set == nil || set.n != len(lines) || len(lines) > 0 && set.first != &lines[0] || set.size != size || set.avail != avail {
-		set = setVinyl(lines, size, avail, func(text string, size float32) float32 {
-			tw, _ := c.MeasureText(0, vinylSpan(text, size, lang, white))
-			return tw
-		})
-		a.vinyl = set
-	}
-
-	pos, playing := a.vinylPos(c.Now()), pl.Playing()
 	still := c.Preferences().ReduceMotion
-	active, at := set.wheelAt(pos)
-	if playing {
-		switch {
-		case still:
-			// Nothing paints between builds: often enough for the words.
-			c.After(50 * time.Millisecond)
-		case active >= 1 && pos-(set.lines[active].start-vinylLead) < 700*time.Millisecond:
-			c.AnimationFrame() // the wheel is turning
-		case active+1 < len(set.lines):
-			c.After(min(250*time.Millisecond, max(0, set.lines[active+1].start-vinylLead-pos)))
+
+	dims := func() (w, h, unit, size, avail float32) {
+		bs := boxSize.Get()
+		w, h = bs.Width, bs.Height
+		if w == 0 || h == 0 {
+			ws := winSize.Get()
+			w, h = ws.Width, ws.Height-160
 		}
+		unit = min(h/vinylBase, w/620)
+		size = float32(math.Round(float64(vinylType*unit)*2) / 2)
+		avail = w - (vinylWheel+34)*unit
+		return
 	}
 
-	dur := pl.Duration()
-	press := pressingFor(accent, tr)
-	// The deck is an element of its own, painted in every frame the record
-	// turns in, which paint nothing else but the line sung: every frame
-	// the display shows. At sixty a second on a display that shows twice as
-	// many, a record this large turned in steps one could see, and went
-	// from one pace to the other each time the wheel turned a line on.
-	deck := func() {
-		ui.Box(c.Key("deck")).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough().Draw(func(p *ui.Painter, r ui.Rect) {
-			pos := a.vinylPos(p.Now())
-			a.paintDeck(p, r, unit, tr, press, pos, dur, pl.Playing(), set.motionAt(pos).deck)
-			if pl.Playing() && !still {
-				p.AnimationFrame()
-			}
-		})
+	getSet := func(size, avail float32) *vinylSet {
+		set := a.vinyl
+		if set == nil || set.n != len(lines) || len(lines) > 0 && set.first != &lines[0] || set.size != size || set.avail != avail {
+			set = setVinyl(lines, size, avail, func(text string, size float32) float32 {
+				tw, _ := measureVinylSpan(text, size, lang)
+				return tw
+			})
+			a.vinyl = set
+		}
+		return set
 	}
-	// The spokes fade out toward the stage's top, where the tabs are, and
-	// its foot.
-	black := ui.RGB(0, 0, 0)
-	box.Children(func() {
-		deck()
-		if beside != nil {
-			beside((vinylTick + 44) * unit)
+
+	// The deck is an element of its own, painted in every frame the record
+	// turns in.
+	deckEl := ui.Box().Key("deck").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
+		_, _, unit, size, avail := dims()
+		set := getSet(size, avail)
+		pos := a.vinylPos(p.Now())
+		press := pressingFor(accentFn(), tr)
+		a.paintDeck(p, r, unit, tr, press, pos, pl.Duration(), pl.Playing(), set.motionAt(pos).deck)
+		if pl.Playing() && !still {
+			p.AnimationFrame()
+		}
+	})
+	ui.Effect(func() {
+		a.playRev.Get()
+		accentFn()
+		deckEl.Repaint()
+	})
+
+	if beside != nil {
+		ui.DynamicOn(func() float32 {
+			_, _, unit, _, _ := dims()
+			return (vinylTick + 44) * unit
+		}, func(left float32) {
+			beside(left)
+		})
+		return
+	}
+
+	wheelTick := ui.NewSignal(0)
+	var cancelTimer func()
+	var wheelLoop *ui.FrameLoop
+
+	var scheduleWheel func()
+	scheduleWheel = func() {
+		if cancelTimer != nil {
+			cancelTimer()
+			cancelTimer = nil
+		}
+		if !pl.Playing() {
+			if wheelLoop != nil {
+				wheelLoop.Stop()
+			}
 			return
 		}
-		spokes := ui.Box(c.Key("spokes")).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough().
-			MaskLinearGradient(ui.LinearGradient{Angle: 180, Stops: stops(0.0, ui.Transparent, 0.04, ui.Transparent, 0.2, black, 0.9, black, 1.0, ui.Transparent)})
-		spokes.Children(func() { a.vinylSpokes(c, set, lines, w, h, unit, size, at, active, still, lang, locale) })
+		_, _, _, size, avail := dims()
+		set := getSet(size, avail)
+		pos := a.vinylPos(c.Now())
+		active, _ := set.wheelAt(pos)
+		switch {
+		case still:
+			if wheelLoop != nil {
+				wheelLoop.Stop()
+			}
+			cancelTimer = c.After(50*time.Millisecond, func() {
+				cancelTimer = nil
+				bump(wheelTick)
+				scheduleWheel()
+			})
+		case active >= 1 && pos-(set.lines[active].start-vinylLead) < 700*time.Millisecond:
+			if wheelLoop != nil {
+				wheelLoop.Start()
+			}
+		case active+1 < len(set.lines):
+			if wheelLoop != nil {
+				wheelLoop.Stop()
+			}
+			wait := max(16*time.Millisecond, min(250*time.Millisecond, max(0, set.lines[active+1].start-vinylLead-pos)))
+			cancelTimer = c.After(wait, func() {
+				cancelTimer = nil
+				bump(wheelTick)
+				scheduleWheel()
+			})
+		default:
+			if wheelLoop != nil {
+				wheelLoop.Stop()
+			}
+		}
+	}
+
+	wheelLoop = ui.OnFrame(func(f ui.Frame) bool {
+		if !pl.Playing() || still {
+			return false
+		}
+		bump(wheelTick)
+		_, _, _, size, avail := dims()
+		set := getSet(size, avail)
+		pos := a.vinylPos(f.Now)
+		active, _ := set.wheelAt(pos)
+		if active >= 1 && pos-(set.lines[active].start-vinylLead) < 700*time.Millisecond {
+			return true
+		}
+		if active+1 < len(set.lines) {
+			wait := max(16*time.Millisecond, min(250*time.Millisecond, max(0, set.lines[active+1].start-vinylLead-pos)))
+			if cancelTimer != nil {
+				cancelTimer()
+			}
+			cancelTimer = c.After(wait, func() {
+				cancelTimer = nil
+				bump(wheelTick)
+				scheduleWheel()
+			})
+		}
+		return false
+	})
+	wheelLoop.Stop()
+
+	ui.Watch(a.playRev.Get, func(_, _ int) {
+		scheduleWheel()
+	})
+	ui.OnCleanup(func() {
+		if cancelTimer != nil {
+			cancelTimer()
+			cancelTimer = nil
+		}
+	})
+
+	// The spokes fade out toward the stage's top, where the tabs are, and
+	// its foot.
+	black := style.RGB(0, 0, 0)
+	spokes := ui.Box().Key("spokes").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).PassThrough(true).
+		Mask(ui.Mask{Image: ui.LinearGradient{Angle: 180, Stops: stops(0.0, style.Transparent, 0.04, style.Transparent, 0.2, black, 0.9, black, 1.0, style.Transparent)}})
+	spokes.Children(func() {
+		ui.Dynamic(func() {
+			wheelTick.Get()
+			a.playRev.Get()
+			w, h, unit, size, avail := dims()
+			set := getSet(size, avail)
+			pos := a.vinylPos(c.Now())
+			active, at := set.wheelAt(pos)
+			a.vinylSpokes(set, lines, w, h, unit, size, at, active, still, lang, locale)
+		})
 	})
 }
 
 // vinylSpokes shows the spokes of set near where the wheel is, at, each
 // turned to its place around the record.
-func (a *app) vinylSpokes(c *ui.Context, set *vinylSet, lines []lyrics.Line, w, h, unit, size, at float32, active int, still bool, lang, locale string) {
+func (a *app) vinylSpokes(set *vinylSet, lines []lyrics.Line, w, h, unit, size, at float32, active int, still bool, lang, locale string) {
 	high := 110 * unit
 	for i := max(0, int(at)-5); i < min(len(set.lines), int(at)+7); i++ {
 		slot := float32(i) - at
@@ -759,13 +870,17 @@ func (a *app) vinylSpokes(c *ui.Context, set *vinylSet, lines []lyrics.Line, w, 
 		if i == active {
 			under = a.under(&lines[l.of])
 		}
-		e := ui.Box(c.Key(i)).Absolute().Left(0).Top(h/2-high/2).Width(w).Height(high).
-			TransformOrigin(0, 0.5).Rotate(slot * vinylStep).Opacity(between(vinylFaint, d)).PassThrough()
+		e := ui.Box().Key(i).Style(
+			style.Position(style.Absolute), style.Left(0), style.Top(h/2-high/2),
+			style.Width(w), style.Height(high), style.Opacity(between(vinylFaint, d)),
+			style.Origin(0, 0.5), style.Rotate(slot*vinylStep),
+		).PassThrough(true)
 		if soft := between(vinylSoft, d) * unit; soft > 0.3 {
-			e.Blur(soft)
+			e.Blur(float64(soft))
 		}
+		idx := i
 		e.Draw(func(p *ui.Painter, r ui.Rect) {
-			a.paintVinylLine(p, r, set, l, vinylLineLook{unit: unit, size: size, away: d, level: i == active, shown: i <= active,
+			a.paintVinylLine(p, r, set, l, vinylLineLook{unit: unit, size: size, away: d, level: idx == active, shown: idx <= active,
 				still: still, lang: lang, under: under, locale: locale})
 		})
 	}
@@ -800,14 +915,14 @@ func (a *app) paintVinylLine(p *ui.Painter, r ui.Rect, set *vinylSet, l *vinylLi
 	paint := func() {
 		on := clamp01((0.6 - look.away) / 0.2)
 		x := cx + vinylWheel*unit
-		_, th := p.MeasureText(0, vinylSpan("Ag", size, look.lang, white))
+		_, th := measureVinylSpan("Ag", size, look.lang)
 		top := cy - th/2
 
 		if look.level && m.tear > 0.15 {
 			// Its colors apart for an instant, as a picture torn.
 			for _, t := range l.toks {
-				p.RichText(x+t.x-m.tear*unit, top, 0, vinylSpan(t.text, size, look.lang, ui.RGB(0, 235, 255).Alpha(0.42)))
-				p.RichText(x+t.x+m.tear*unit, top, 0, vinylSpan(t.text, size, look.lang, ui.RGB(255, 30, 40).Alpha(0.48)))
+				paintVinylSpan(p, x+t.x-m.tear*unit, top, 0, vinylSpan(t.text, size, style.RGB(0, 235, 255).Alpha(0.42)), look.lang)
+				paintVinylSpan(p, x+t.x+m.tear*unit, top, 0, vinylSpan(t.text, size, style.RGB(255, 30, 40).Alpha(0.48)), look.lang)
 			}
 		}
 		for i := range l.toks {
@@ -825,7 +940,7 @@ func (a *app) paintVinylLine(p *ui.Painter, r ui.Rect, set *vinylSet, l *vinylLi
 				color, chip, pop = hue, 1, float32(math.Exp(float64(-since/0.1)))
 				if after >= 0 {
 					chip = max(0, 1-after/t.fade)
-					color = hue.Mix(ui.RGB(255, 250, 247).Mix(hue, 0.06), min(1, after/0.36))
+					color = hue.Mix(style.RGB(255, 250, 247).Mix(hue, 0.06), min(1, after/0.36))
 				}
 			}
 			box := ui.Rect{X: x + t.x - 0.19*size, Y: cy - 0.62*size, W: t.w + 0.38*size, H: 1.2 * size}
@@ -838,10 +953,10 @@ func (a *app) paintVinylLine(p *ui.Painter, r ui.Rect, set *vinylSet, l *vinylLi
 					paintHeld(p, t, x+t.x, top, since, size, look.lang, color, hue)
 					return
 				}
-				p.RichText(x+t.x, top, 0, vinylSpan(t.text, size, look.lang, color))
+				paintVinylSpan(p, x+t.x, top, 0, vinylSpan(t.text, size, color), look.lang)
 			}
 			if pop > 0.004 {
-				p.Transform(ui.Translation(0, -7*unit*pop).Then(ui.Scaling(1+0.135*pop, 1+0.135*pop)), box.X+box.W/2, box.Y+box.H*0.55, word)
+				p.Transform(ui.Translation(0, -7*unit*pop).Then(ui.Scaling(1+0.135*pop, 1+0.135*pop)).Around(box.X+box.W/2, box.Y+box.H*0.55), word)
 			} else {
 				word()
 			}
@@ -854,18 +969,18 @@ func (a *app) paintVinylLine(p *ui.Painter, r ui.Rect, set *vinylSet, l *vinylLi
 			side := 12 * unit
 			sx, sy := x+sq.x, cy-0.6*size-4*unit-side/2-sq.up
 			b := ui.Rect{X: sx - side/2, Y: sy - side/2, W: side, H: side}
-			p.Transform(ui.Rotation(sq.turn).Then(ui.Scaling(sq.sx, sq.sy)), sx, sy, func() {
+			p.Transform(ui.Rotation(sq.turn).Then(ui.Scaling(sq.sx, sq.sy)).Around(sx, sy), func() {
 				p.Shadow(b, 1.5*unit, 0, 0, 6*unit, 0, sq.color.Alpha(0.5*sq.alpha))
-				p.Fill(b, sq.color.Mix(ui.RGB(0, 0, 0), 0.3).Alpha(sq.alpha), 1.5*unit)
-				p.Stroke(b, sq.color.Alpha(sq.alpha), 1.5*unit, 2.5*unit)
+				p.Fill(b, sq.color.Mix(style.RGB(0, 0, 0), 0.3).Alpha(sq.alpha), 1.5*unit)
+				p.Border(b, sq.color.Alpha(sq.alpha), 2.5*unit, 1.5*unit)
 			})
 		}
 		if look.under != "" {
-			p.RichText(x, cy+0.6*size+10*unit, set.avail, ui.Span{Text: look.under, Size: 13 * unit, Weight: 500, Lang: look.locale, Color: white.Alpha(0.55 * on)})
+			paintVinylSpan(p, x, cy+0.6*size+10*unit, set.avail, ui.Span{Text: look.under, Style: style.Of(style.FontSize(13*unit), style.FontWeight(500), style.TextColor(white.Alpha(0.55*on)))}, look.locale)
 		}
 	}
 	if m.zoom > 0.00004 || m.zoom < -0.00004 {
-		p.Transform(ui.Scaling(1+m.zoom, 1+m.zoom), cx, cy, paint)
+		p.Transform(ui.Scaling(1+m.zoom, 1+m.zoom).Around(cx, cy), paint)
 	} else {
 		paint()
 	}
@@ -876,7 +991,7 @@ func (a *app) paintVinylLine(p *ui.Painter, r ui.Rect, set *vinylSet, l *vinylLi
 // another through the first two fifths of it, each rising, growing and
 // glowing to its fullest halfway, spreading a little from the word's
 // middle; and all of it floating up a little, from just before.
-func paintHeld(p *ui.Painter, t *vinylToken, x, top, since, size float32, lang string, color, hue ui.Color) {
+func paintHeld(p *ui.Painter, t *vinylToken, x, top, since, size float32, lang string, color, hue style.Color) {
 	n := float32(len(t.chars))
 	i := 0
 	for _, r := range t.text {
@@ -895,16 +1010,16 @@ func paintHeld(p *ui.Painter, t *vinylToken, x, top, since, size float32, lang s
 		dx, dy := 0.03*t.rise*env*spread*size, -(0.025*t.rise*env+0.05*float)*size
 		k := 1 + 0.1*t.rise*env
 		ch := string(r)
-		cw, chh := p.MeasureText(0, vinylSpan(ch, size, lang, color))
-		p.Transform(ui.Translation(dx, dy).Then(ui.Scaling(k, k)), x+at+cw/2, top+chh*0.7, func() {
+		cw, chh := measureVinylSpan(ch, size, lang)
+		p.Transform(ui.Translation(dx, dy).Then(ui.Scaling(k, k)).Around(x+at+cw/2, top+chh*0.7), func() {
 			if halo := min(0.3, 0.3*t.glow*env) * size; halo > 0.3 {
 				// A glow without a blur: the character again, around itself.
 				for a := range 8 {
 					rad := float64(a) * math.Pi / 4
-					p.RichText(x+at+halo*0.6*float32(math.Cos(rad)), top+halo*0.6*float32(math.Sin(rad)), 0, vinylSpan(ch, size, lang, hue.Alpha(0.09*env)))
+					paintVinylSpan(p, x+at+halo*0.6*float32(math.Cos(rad)), top+halo*0.6*float32(math.Sin(rad)), 0, vinylSpan(ch, size, hue.Alpha(0.09*env)), lang)
 				}
 			}
-			p.RichText(x+at, top, 0, vinylSpan(ch, size, lang, color))
+			paintVinylSpan(p, x+at, top, 0, vinylSpan(ch, size, color), lang)
 		})
 		i++
 	}

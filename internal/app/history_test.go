@@ -21,23 +21,23 @@ func TestBackAndForward(t *testing.T) {
 
 	tt.Key(0, ui.KeyBack)
 	tt.Frame()
-	if a.route != other {
-		t.Fatalf("back went to %+v", a.route)
+	if a.route.Peek() != other {
+		t.Fatalf("back went to %+v", a.route.Peek())
 	}
 	tt.Key(0, ui.KeyForward)
 	tt.Frame()
-	if a.route != list {
-		t.Fatalf("forward went to %+v", a.route)
+	if a.route.Peek() != list {
+		t.Fatalf("forward went to %+v", a.route.Peek())
 	}
 
 	// Back closes Now Playing before it leaves the page under it.
 	a.pl.Cue([]music.Track{{ID: "1", Name: "一张相片"}})
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt.Frame()
 	tt.Key(0, ui.KeyBack)
 	tt.Frame()
-	if a.nowPlaying || a.route != list {
-		t.Fatalf("back with Now Playing open: open %v, page %+v", a.nowPlaying, a.route)
+	if a.nowPlaying.Peek() || a.route.Peek() != list {
+		t.Fatalf("back with Now Playing open: open %v, page %+v", a.nowPlaying.Peek(), a.route.Peek())
 	}
 
 	// A new page leaves nothing to go forward to.
@@ -47,8 +47,8 @@ func TestBackAndForward(t *testing.T) {
 	a.open(home)
 	tt.Key(0, ui.KeyForward)
 	tt.Frame()
-	if a.route != home {
-		t.Fatalf("forward after a new page went to %+v", a.route)
+	if a.route.Peek() != home {
+		t.Fatalf("forward after a new page went to %+v", a.route.Peek())
 	}
 }
 
@@ -60,13 +60,13 @@ func TestBackKeepsThePlace(t *testing.T) {
 	a.albums["a1"] = &albumData{album: speakNow()}
 	tt := ui.NewTester(a.view, 1180, 780)
 	settled(tt)
-	tt.Wheel(700, 400, 0, 420)
+	tt.Wheel(ui.Point{X: 700, Y: 400}, 0, 420, false, 0)
 	settled(tt)
 	card, ok := tt.Find("Better Over Time")
 	if !ok {
 		t.Fatalf("no card to page through among %q", tt.Texts())
 	}
-	tt.Move(card.X+card.W/2, card.Y+card.H/2)
+	tt.MoveTo(ui.Point{X: card.X + card.W/2, Y: card.Y + card.H/2})
 	settled(tt)
 	if err := tt.Click("Next Page"); err != nil {
 		t.Fatal(err)
@@ -88,14 +88,14 @@ func TestBackKeepsThePlace(t *testing.T) {
 	if x == 0 {
 		t.Fatal("the shelf didn't page")
 	}
-	newPage := a.route
+	newPage := a.route.Peek()
 
 	a.open(route{page: pageAlbum, id: "a1"})
 	settled(tt)
 	tt.Key(ui.Cmd, ui.KeyBracketLeft)
 	settled(tt)
-	if a.route != newPage {
-		t.Fatalf("back went to %+v", a.route)
+	if a.route.Peek() != newPage {
+		t.Fatalf("back went to %+v", a.route.Peek())
 	}
 	if got := where(); got != y {
 		t.Errorf("back on the page, its shelf is at %v, left at %v", got, y)
@@ -116,10 +116,10 @@ func TestBackKeepsThePlace(t *testing.T) {
 	settled(tt)
 	a.open(newPage)
 	settled(tt)
-	if a.pageScroll.Y != 0 || along() != 0 {
-		t.Errorf("opened anew, the page is scrolled %v down and %v along", a.pageScroll.Y, along())
+	if a.pageScroll.Y() != 0 || along() != 0 {
+		t.Errorf("opened anew, the page is scrolled %v down and %v along", a.pageScroll.Y(), along())
 	}
-	if f, _ := a.trackList.Visible(); f != 0 {
+	if f, _ := a.trackListVisible(); f != 0 {
 		t.Errorf("opened anew, the page starts at row %d", f)
 	}
 }

@@ -75,7 +75,7 @@ func init() {
 			if id := os.Getenv("MM_SHOTS_ALBUM"); id != "" {
 				page("album", route{page: pageAlbum, id: id}, 6*time.Second)
 				step(func() {
-					a.volume = 0
+					a.volume.Set(0)
 					a.pl.SetVolume(0)
 					if d := a.library.albums[id]; d != nil && d.album != nil && len(d.album.Tracks) > 0 {
 						a.pl.PlayQueue(d.album.Tracks, 0, music.Origin{})
@@ -84,10 +84,10 @@ func init() {
 				time.Sleep(8 * time.Second)
 				shot("playing")
 				if a.pl.Current() != nil {
-					step(func() { a.nowPlaying = true })
+					step(func() { a.nowPlaying.Set(true) })
 					time.Sleep(4 * time.Second)
 					shot("now-playing")
-					step(func() { a.npPane = paneQueue })
+					step(func() { a.npPane.Set(paneQueue) })
 					time.Sleep(2 * time.Second)
 					shot("queue")
 					step(func() { a.pl.TogglePlay() })

@@ -5,9 +5,9 @@ import (
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf16"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 
@@ -94,26 +94,26 @@ func (ty *lyricType) set(lines []lyrics.Line, width float32, st linesStyle, extr
 	if ty.duet {
 		w = float32(math.Floor(float64(width) * 0.86))
 	}
-	main := ui.Font{Size: st.size, Weight: st.weight, Lang: ty.lang, LineHeight: st.lineHeight}
-	small := ui.Font{Size: float32(math.Round(float64(st.size) * 0.6)), Weight: 700, Lang: ty.lang, LineHeight: 1.3}
+	main := style.Of(style.FontSize(st.size), style.FontWeight(style.Weight(st.weight)), style.LineHeight(st.lineHeight))
+	small := style.Of(style.FontSize(float32(math.Round(float64(st.size)*0.6))), style.FontWeight(style.Bold), style.LineHeight(1.3))
 	// How a line is said is set as Music sets it: half the line's size,
 	// bold and as white as the line, close under it, as a part of it. In
 	// the app's own font: Latin letters, whatever the lyrics are written in.
-	under := ui.Font{Size: float32(math.Round(float64(st.size) * 0.5)), Weight: 700, LineHeight: 1.25}
+	under := style.Of(style.FontSize(float32(math.Round(float64(st.size)*0.5))), style.FontWeight(style.Bold), style.LineHeight(1.25))
 	ty.lines, ty.behind, ty.said = make([]*lyricText, len(lines)), make([]*lyricText, len(lines)), make([]*lyricText, len(lines))
 	for i := range lines {
 		l := &lines[i]
-		align := ui.Start
+		align := style.Start
 		if l.Other {
-			align = ui.End
+			align = style.End
 		}
-		ty.lines[i] = setLyric(l.Text, l.Words, l.Sung, main, -0.4, w, align)
+		ty.lines[i] = setLyric(l.Text, l.Words, l.Sung, main, st.size, -0.4, w, align)
 		if len(l.Behind) > 0 {
-			ty.behind[i] = setLyric("", l.Behind, true, small, -0.2, w, align)
+			ty.behind[i] = setLyric("", l.Behind, true, small, float32(math.Round(float64(st.size)*0.6)), -0.2, w, align)
 		}
 		if extra == extraPronunciation && l.Pronunciation != "" {
 			// Its long notes don't swell: the line's own do, over it.
-			ty.said[i] = setLyric(l.Pronunciation, l.Pronounced, false, under, 0, w, align)
+			ty.said[i] = setLyric(l.Pronunciation, l.Pronounced, false, under, float32(math.Round(float64(st.size)*0.5)), 0, w, align)
 		}
 	}
 	return true
@@ -122,10 +122,10 @@ func (ty *lyricType) set(lines []lyrics.Line, width float32, st linesStyle, extr
 // lyricText is a line of lyrics set in type: its text laid out, and where
 // each of its words is.
 type lyricText struct {
-	layout *ui.TextLayout
-	w, h   float32
-	size   float32
-	words  []wordBox
+	drawText func(p *ui.Painter, x, y float32, c style.Color)
+	w, h     float32
+	size     float32
+	words    []wordBox
 	// whole says the line lights all at once: one read from right to
 	// left, whose words the light would cross backwards.
 	whole bool
@@ -146,10 +146,10 @@ type wordBox struct {
 	long        bool
 }
 
-// setLyric sets text, or with none the words joined, in font, wrapped at
+// setLyric sets text, or with none the words joined, in fontStyle, wrapped at
 // width, and finds its words in it. sung says the words' times are their
 // own, for the long notes among them to be told.
-func setLyric(text string, words []lyrics.Word, sung bool, font ui.Font, spacing, width float32, align ui.Align) *lyricText {
+func setLyric(text string, words []lyrics.Word, sung bool, fontStyle style.Attr, fontSize, spacing, width float32, align style.Alignment) *lyricText {
 	at, ok := wordRanges(text, words)
 	if !ok || text == "" {
 		// The words aren't the text's, as far as can be told: theirs it is.
@@ -160,10 +160,14 @@ func setLyric(text string, words []lyrics.Word, sung bool, font ui.Font, spacing
 		text = strings.TrimSpace(b.String())
 		at, _ = wordRanges(text, words)
 	}
-	layout := ui.ShapeRichTextWith([]ui.Span{{Text: text, LetterSpacing: spacing}}, font, ui.TextShape{Width: width, Align: align})
-	_, h := layout.Size()
-	t := &lyricText{layout: layout, w: width, h: h, size: font.Size}
-	rows := layout.Lines()
+	layout := ui.ShapeRichTextWith([]ui.Span{{Text: text, Style: style.LetterSpacing(spacing)}}, fontStyle, ui.TextShape{Width: width, Align: align})
+	t := &lyricText{
+		drawText: func(p *ui.Painter, x, y float32, c style.Color) { p.Text(layout, x, y, c) },
+		w:        width,
+		h:        layout.Height,
+		size:     fontSize,
+	}
+	rows := layout.Lines
 	for _, r := range rows {
 		t.whole = t.whole || r.RTL
 	}
@@ -174,7 +178,7 @@ func setLyric(text string, words []lyrics.Word, sung bool, font ui.Font, spacing
 		if at[k][0] == at[k][1] {
 			continue
 		}
-		rects := layout.SelectionRects(ui.TextInputRange{Start: at[k][0], End: at[k][1]})
+		rects := layout.Selection(at[k][0], at[k][1])
 		var total float32
 		for _, r := range rects {
 			total += r.W
@@ -188,12 +192,12 @@ func setLyric(text string, words []lyrics.Word, sung bool, font ui.Font, spacing
 			}
 			row := 0
 			for i, lr := range rows {
-				if r.Y+r.H/2 >= lr.Rect.Y {
+				if r.Y+r.H/2 >= lr.Y {
 					row = i
 				}
 			}
 			t.words = append(t.words, wordBox{
-				row: row, y: rows[row].Rect.Y, h: rows[row].Rect.H, left: r.X, right: r.X + r.W, start: from, end: from + d,
+				row: row, y: rows[row].Y, h: rows[row].Height, left: r.X, right: r.X + r.W, start: from, end: from + d,
 				long: sung && len(rects) == 1 && d >= lyricLong && utf8.RuneCountInString(strings.TrimSpace(w.Text)) <= 8,
 			})
 			from += d
@@ -206,12 +210,12 @@ func setLyric(text string, words []lyrics.Word, sung bool, font ui.Font, spacing
 	// may lean out of its box.
 	for k := range t.words {
 		w := &t.words[k]
-		lr := rows[w.row].Rect
+		lr := rows[w.row]
 		if k == 0 || t.words[k-1].row != w.row {
 			w.left = min(w.left, lr.X) - 6
 		}
 		if k+1 == len(t.words) || t.words[k+1].row != w.row {
-			w.right = max(w.right, lr.X+lr.W) + 6
+			w.right = max(w.right, lr.X+lr.Width) + 6
 		} else {
 			w.right = t.words[k+1].left
 		}
@@ -219,29 +223,26 @@ func setLyric(text string, words []lyrics.Word, sung bool, font ui.Font, spacing
 	return t
 }
 
-// wordRanges finds each of words in text, one after another, as offsets in
-// UTF-16 units, and reports whether they are all there.
+// wordRanges finds each of words in text, one after another, as rune offsets,
+// and reports whether they are all there.
 func wordRanges(text string, words []lyrics.Word) ([][2]int, bool) {
 	out := make([][2]int, len(words))
-	at, units := 0, 0
+	at, runes := 0, 0
 	for k, w := range words {
 		for at < len(text) {
 			r, n := utf8.DecodeRuneInString(text[at:])
 			if !unicode.IsSpace(r) {
 				break
 			}
-			at, units = at+n, units+utf16.RuneLen(r)
+			at, runes = at+n, runes+1
 		}
 		word := strings.TrimSpace(w.Text)
 		if !strings.HasPrefix(text[at:], word) {
 			return nil, false
 		}
-		n := 0
-		for _, r := range word {
-			n += utf16.RuneLen(r)
-		}
-		out[k] = [2]int{units, units + n}
-		at, units = at+len(word), units+n
+		n := utf8.RuneCountInString(word)
+		out[k] = [2]int{runes, runes + n}
+		at, runes = at+len(word), runes+n
 	}
 	return out, true
 }
@@ -311,14 +312,14 @@ func (t *lyricText) lifted(p *ui.Painter, reach ui.Rect, k wordLook, still bool,
 	}
 	s := 1 + lyricSwell*k.swell
 	move := ui.Scaling(s, s).Then(ui.Translation(0, -t.size*(lyricLift*k.rise+lyricSwell*k.swell)))
-	p.Transform(move, reach.X+reach.W/2, reach.Y+reach.H*0.62, fn)
+	p.Transform(move.Around(reach.X+reach.W/2, reach.Y+reach.H*0.62), fn)
 }
 
 // paint paints the line as it is sung at pos, at r: the light as far as it
 // has got. still keeps the words where they are, for less motion.
 func (t *lyricText) paint(p *ui.Painter, r ui.Rect, pos time.Duration, still bool) {
 	if t.whole || len(t.words) == 0 {
-		p.TextLayout(t.layout, r.X, r.Y, white)
+		t.drawText(p, r.X, r.Y, white)
 		return
 	}
 	t.runs(pos, func(reach ui.Rect, k wordLook) {
@@ -327,16 +328,16 @@ func (t *lyricText) paint(p *ui.Painter, r ui.Rect, pos time.Duration, still boo
 			p.Clip(reach, 0, func() {
 				switch {
 				case k.lit <= 0:
-					p.TextLayout(t.layout, r.X, r.Y, white.Alpha(lyricUnsung))
+					t.drawText(p, r.X, r.Y, white.Alpha(lyricUnsung))
 				case k.lit >= 1:
-					p.TextLayout(t.layout, r.X, r.Y, white)
+					t.drawText(p, r.X, r.Y, white)
 				default:
 					// The edge is all before the word as it begins, and
 					// all past it as it ends.
 					soft := min(t.size*0.6, reach.W)
 					sweepValues.Float(sweepEdge, k.lit*(reach.W+soft)).Float(sweepSoft, soft).Float(sweepDim, lyricUnsung)
 					lyricSweep.Fill(p, reach, shader.Options{Values: sweepValues}, func() {
-						p.TextLayout(t.layout, r.X, r.Y, white)
+						t.drawText(p, r.X, r.Y, white)
 					})
 				}
 			})
@@ -358,7 +359,7 @@ func (t *lyricText) paintHalo(p *ui.Painter, r ui.Rect, pos time.Duration, still
 		lit := reach
 		lit.W *= k.lit
 		t.lifted(p, reach, k, still, func() {
-			p.Clip(lit, 0, func() { p.TextLayout(t.layout, r.X, r.Y, white.Alpha(k.halo)) })
+			p.Clip(lit, 0, func() { t.drawText(p, r.X, r.Y, white.Alpha(k.halo)) })
 		})
 	})
 }

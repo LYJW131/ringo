@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/music"
@@ -209,13 +210,19 @@ func loadMotion(ctx context.Context, url string, w, h int, size motionSize) (*ui
 
 // motionOn reports whether covers move: the listener wants them to, the
 // desktop doesn't ask for less motion, and this machine can decode them.
-func (a *app) motionOn(c *ui.Context) bool {
+func (a *app) motionOn() bool {
+	c := ui.Current()
 	return a.settings.AnimatedArt && !c.Preferences().ReduceMotion && video.Supported() && (a.motion == nil || !a.motion.unsupported)
 }
 
 func (a *app) motionArt() *motionArt {
 	if a.motion == nil {
-		a.motion = newMotionArt(a.post)
+		a.motion = newMotionArt(func(fn func()) {
+			a.post(func() {
+				fn()
+				a.bumpMotion()
+			})
+		})
 		if a.postFn == nil {
 			a.motion.later = func(d time.Duration, fn func()) {
 				time.AfterFunc(d, func() { mygo.RunOnMain(fn) })
@@ -228,43 +235,88 @@ func (a *app) motionArt() *motionArt {
 // motionOver plays the cover of mv moving over the still that el shows,
 // w×h, its corners rounded by radius, once it has a frame, and only while
 // el shows. Nothing is fetched or decoded while covers don't move.
-func (a *app) motionOver(c *ui.Context, el ui.Element, mv moving, w, h float32, size motionSize, radius float32, focus ...float32) {
-	var p *ui.VideoPlayer
-	if a.motionOn(c) {
-		if url := a.movingURL(mv); url != "" {
-			// Sharp on a Retina display: twice the place, as far as size goes.
-			var again bool
-			p, again = a.motionArt().player(c.Now(), url, int(w*2), int(h*2), size, el.InView())
-			if again {
-				// Seen once: the next frame says whether it shows on.
-				c.Invalidate()
+func (a *app) motionOver(el ui.Element, mv moving, w, h float32, size motionSize, radius float32, focus ...float32) {
+	a.motionOverDynamic(el, func() moving { return mv }, w, h, size, radius, focus...)
+}
+
+// motionOverDynamic is motionOver whose cover target comes from mvFn.
+func (a *app) motionOverDynamic(el ui.Element, mvFn func() moving, w, h float32, size motionSize, radius float32, focus ...float32) {
+	c := ui.Current()
+	inView := el.InView(ui.InViewOptions{})
+	playerSig := ui.NewSignal[*ui.VideoPlayer](nil)
+	recheck := ui.NewSignal(0)
+	var cancelRecheck func()
+
+	type motionInput struct {
+		mv      moving
+		shows   bool
+		on      bool
+		rev     int
+		recheck int
+	}
+	ui.Watch(func() motionInput {
+		a.settingsRev.Get()
+		return motionInput{
+			mv:      mvFn(),
+			shows:   inView.Get(),
+			on:      a.motionOn(),
+			rev:     a.motionRev.Get(),
+			recheck: recheck.Get(),
+		}
+	}, func(in, _ motionInput) {
+		if cancelRecheck != nil {
+			cancelRecheck()
+			cancelRecheck = nil
+		}
+		var p *ui.VideoPlayer
+		if in.on {
+			if url := a.movingURL(in.mv); url != "" {
+				var again bool
+				// Sharp on a Retina display: twice the place, as far as size goes.
+				p, again = a.motionArt().player(c.Now(), url, int(w*2), int(h*2), size, in.shows)
+				if again {
+					// Seen once: check again on the next frame to confirm it stays in view.
+					cancelRecheck = c.After(16*time.Millisecond, func() {
+						cancelRecheck = nil
+						bump(recheck)
+					})
+				}
 			}
 		}
-	}
-	if p == nil || p.Err() != nil {
-		el.Jump("motion", 0)
-		return
-	}
-	wasReady := p.Ready()
-	var in float32
-	if wasReady {
-		in = el.AnimateTo("motion", 1, motionFade)
-	} else {
-		el.Jump("motion", 0)
-	}
-	// Build ui.Video even before Ready() so MyGo's system engine un-holds the
-	// player, binds window wakeup, and decodes its first frame while staying
-	// transparent until Ready() turns true.
-	v := ui.Video(c.Key("motion"), p).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Radius(radius)
-	if len(focus) == 2 {
-		v.ObjectPosition(focus[0], focus[1])
-	}
-	if in < 1 {
-		v.Opacity(in)
-	}
-	if (!wasReady && p.Ready() && p.Err() == nil) || p.Err() != nil {
-		c.Invalidate()
-	}
+		playerSig.Set(p)
+	})
+	ui.OnCleanup(func() {
+		if cancelRecheck != nil {
+			cancelRecheck()
+			cancelRecheck = nil
+		}
+	})
+
+	ui.DynamicOn(playerSig.Get, func(p *ui.VideoPlayer) {
+		if p == nil {
+			return
+		}
+		ui.Show(func() bool { return p.Err() == nil }, func() {
+			in := ui.AnimateTo(func() float32 {
+				if p.Ready() {
+					return 1
+				}
+				return 0
+			}, motionFade)
+			// Build ui.Video even before Ready() so MyGo's system engine un-holds the
+			// player, binds window wakeup, and decodes its first frame while staying
+			// transparent until Ready() turns true.
+			v := ui.Video(p).Fit(ui.Cover)
+			if len(focus) == 2 {
+				v.ObjectPosition(focus[0], focus[1])
+			}
+			v.Key("motion").Style(
+				s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0),
+				s.Radius(radius),
+				ui.LiveOpacity(in),
+			)
+		})
+	})
 }
 
 // player is the player of the video at url for a place of w×h pixels, nil

@@ -44,14 +44,14 @@ type touchGesture struct {
 // feed takes a scroll of a touchpad, and returns the way its gesture goes,
 // and how far across to scroll for it: the gesture's first few points all
 // at once when they decide it goes across.
-func (g *touchGesture) feed(ev ui.InputEvent) (gestureWay, float32) {
+func (g *touchGesture) feed(ev ui.ScrollEvent, now time.Time) (gestureWay, float32) {
 	// The fingers coming down again on momentum begin another gesture, as
 	// a pause does, but not the pause between the momentum's own events.
-	rested := ev.Time.Sub(g.last) > gestureRest && !(ev.Momentum && g.way != wayUnknown)
+	rested := now.Sub(g.last) > gestureRest && !(ev.Momentum && g.way != wayUnknown)
 	if g.last.IsZero() || rested || g.momentum && !ev.Momentum {
 		*g = touchGesture{}
 	}
-	g.last, g.momentum = ev.Time, ev.Momentum
+	g.last, g.momentum = now, ev.Momentum
 	switch g.way {
 	case wayAcross:
 		return wayAcross, ev.DX
@@ -76,7 +76,7 @@ func abs(x float32) float32 { return max(x, -x) }
 // wheelAcross returns how far a mouse wheel's notch scrolls a shelf across:
 // with Shift held, as the wheel does everywhere, or if the wheel goes across
 // itself. An ordinary notch goes down the page.
-func wheelAcross(ev ui.InputEvent) (float32, bool) {
+func wheelAcross(ev ui.ScrollEvent) (float32, bool) {
 	switch {
 	case ev.Mods&ui.Shift != 0 && ev.DX == 0:
 		return ev.DY, ev.DY != 0
@@ -99,36 +99,66 @@ type shelfScroll struct {
 	// pointer, last put it there.
 	focused int
 	keyed   bool
+	anim    *ui.Animated
+	rev     *ui.Signal[int]
+}
+
+func (s *shelfScroll) ensure() {
+	if s.rev == nil {
+		s.rev = ui.NewSignal(0)
+	}
 }
 
 func (s *shelfScroll) clamp(x float32) float32 { return max(0, min(x, s.MaxX)) }
 
+func (s *shelfScroll) applyTarget() {
+	s.to = s.clamp(s.to)
+	if s.anim != nil {
+		if s.smooth {
+			s.anim.Set(s.to)
+		} else {
+			s.anim.Jump(s.to)
+			s.X = s.to
+		}
+	} else {
+		s.X = s.to
+	}
+	s.ensure()
+	bump(s.rev)
+}
+
 // scrollBy scrolls dx across at once, from where it shows.
 func (s *shelfScroll) scrollBy(dx float32) {
 	if s.smooth {
+		if s.anim != nil {
+			s.X = s.anim.Peek()
+		}
 		s.to, s.smooth = s.X, false
 	}
 	s.to = s.clamp(s.to + dx)
+	s.applyTarget()
 }
 
 // glideTo scrolls to x, gliding.
-func (s *shelfScroll) glideTo(x float32) { s.to, s.smooth = s.clamp(x), true }
+func (s *shelfScroll) glideTo(x float32) {
+	s.to, s.smooth = s.clamp(x), true
+	s.applyTarget()
+}
 
-// place returns where the shelf shows its items this frame, which e, the
-// row of them, animates to.
-func (s *shelfScroll) place(e ui.Element) float32 {
+// bind creates or attaches the animated horizontal scroll value for the shelf.
+func (s *shelfScroll) bind() *ui.Animated {
+	s.ensure()
 	s.to = s.clamp(s.to)
-	if !s.smooth {
-		s.X = e.Jump("x", s.to)
-		return s.X
-	}
-	s.X = e.AnimateTo("x", s.to, ui.Smooth)
-	// The spring rests a hair short; half a point is where the eye stops
-	// telling.
-	if abs(s.X-s.to) < 0.5 {
-		s.X, s.smooth = s.to, false
-	}
-	return s.X
+	anim := ui.NewAnimated(s.to, ui.Smooth)
+	s.anim = anim
+	s.X = s.to
+	ui.OnCleanup(func() {
+		if s.anim == anim {
+			s.X = anim.Peek()
+			s.anim = nil
+		}
+	})
+	return anim
 }
 
 // reveal glides the shelf as little as shows the item whose place is from
@@ -145,10 +175,7 @@ func (s *shelfScroll) reveal(from, to, inner float32) {
 // scrollInput is the page's first look at its scrolling, before it scrolls
 // anything: it has the shelf under the pointer, if there is one, take what
 // goes across, and leaves what goes down to the page.
-func (a *app) scrollInput(ev ui.InputEvent) bool {
-	if ev.Kind != ui.InputScroll {
-		return false
-	}
+func (a *app) scrollInput(ev ui.ScrollEvent) bool {
 	st := a.overShelf
 	a.overShelf = nil
 	if !ev.Precise {
@@ -159,7 +186,7 @@ func (a *app) scrollInput(ev ui.InputEvent) bool {
 		st.glideTo(st.to + dx)
 		return true
 	}
-	way, dx := a.touch.feed(ev)
+	way, dx := a.touch.feed(ev, ui.Current().Now())
 	switch {
 	case way == wayAcross && st != nil:
 		st.scrollBy(dx)

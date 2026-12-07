@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/music"
@@ -10,10 +11,10 @@ import (
 
 // accountGroups are the account page of the settings: who's signed in, and
 // every account added here, each with its sign-in method shown with it.
-func (a *app) accountGroups(c *ui.Context, p palette) []settingsGroup {
+func (a *app) accountGroups(p palette) []settingsGroup {
 	groups := []settingsGroup{
 		{"", func(row settingsRow, block settingsBlock) {
-			block(T("Apple Account")+" "+T("Sign In")+" "+T("Sign Out"), func() { a.accountCard(c, p) })
+			block(T("Apple Account")+" "+T("Sign In")+" "+T("Sign Out"), func() { a.accountCard(p) })
 		}},
 	}
 	lib := a.library
@@ -22,35 +23,39 @@ func (a *app) accountGroups(c *ui.Context, p palette) []settingsGroup {
 	}
 	return append(groups, settingsGroup{T("Accounts"), func(row settingsRow, block settingsBlock) {
 		if lib.choices == nil && lib.choicesBusy {
-			block(T("Loading…"), func() { a.accountNote(c, p, T("Loading…"), false) })
+			block(T("Loading…"), func() { a.accountNote(p, T("Loading…"), false) })
 		}
 		for _, ch := range lib.choices {
-			text := ch.Name + " " + ch.Region + " " + accountMethodName(ch.Method)
-			if ch.Lossless {
+			choice := ch
+			text := choice.Name + " " + choice.Region + " " + accountMethodName(choice.Method)
+			if choice.Lossless {
 				text += " " + T("Lossless")
 			}
-			block(text, func() { a.choiceRow(c, p, ch) })
+			block(text, func() { a.choiceRow(p, choice) })
 		}
 		if lib.choicesErr != "" {
 			text := Tf("Couldn't list every account: %s", lib.choicesErr)
-			block(text+" "+T("Try Again"), func() { a.accountNote(c, p, text, true) })
+			block(text+" "+T("Try Again"), func() { a.accountNote(p, text, true) })
 		}
 		if lib.switchErr != "" {
-			block(lib.switchErr, func() {
-				ui.Text(c, lib.switchErr).FontSize(12).TextColor(p.accent).LineHeight(1.4).Padding(10, 16)
+			errMsg := lib.switchErr
+			block(errMsg, func() {
+				ui.Text(errMsg).Style(s.FontSize(12), s.TextColor(p.accent), s.LineHeight(1.4), s.Padding(10, 16))
 			})
 		}
-		block(T("Add Account…"), func() { a.addAccountEntry(c, p) })
+		block(T("Add Account…"), func() { a.addAccountEntry(p) })
 	}})
 }
 
 // accountNote is a line of the account list that says what it waits on, or
 // what kept some of it out, with a way to ask again.
-func (a *app) accountNote(c *ui.Context, p palette, text string, retry bool) {
-	ui.Row(c.Key("account-note")).Padding(10, 16).Gap(12).AlignItems(ui.Center).MinHeight(40).Children(func() {
-		ui.Text(c, text).FontSize(12).TextColor(p.muted).LineHeight(1.4).Grow(1).Shrink(1).MinWidth(0)
-		if retry && ui.Button(c.Key("retry"), T("Try Again")).Shrink(0).Disabled(a.library.choicesBusy).Clicked() {
-			a.loadAccounts(true)
+func (a *app) accountNote(p palette, text string, retry bool) {
+	ui.Row().Key("account-note").Style(s.Padding(10, 16), s.Gap(12), s.Align(s.Center), s.MinHeight(40)).Children(func() {
+		ui.Text(text).Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4), s.Grow(1), s.Shrink(1), s.MinWidth(0))
+		if retry {
+			ui.Button(T("Try Again")).Key("retry").Style(s.NoShrink(true)).Disabled(a.library.choicesBusy).OnClick(func() {
+				a.loadAccounts(true)
+			})
 		}
 	})
 }
@@ -74,86 +79,89 @@ func accountMethodName(method string) string {
 // choiceRow is an account of the list: its own picture, name, region, method
 // and whether it can play lossless. Choosing it switches to it; its menu
 // edits or removes it.
-func (a *app) choiceRow(c *ui.Context, p palette, ch music.AccountChoice) {
-	ui.Row(c.Key("choice:" + ch.ID)).AlignItems(ui.Center).Gap(8).PaddingEnd(12).Children(func() {
-		b := ui.ButtonBase(c.Key("use")).Grow(1).MinWidth(0).MinHeight(56).Padding(10, 8, 10, 16).Gap(12).
-			AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(ch.Name)
+func (a *app) choiceRow(p palette, ch music.AccountChoice) {
+	ui.Row().Key("choice:"+ch.ID).Style(s.Align(s.Center), s.Gap(8), s.PaddingEnd(12)).Children(func() {
+		b := ui.ButtonBase().Key("use").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(56), s.Padding(10, 8, 10, 16), s.Gap(12), s.Align(s.Center), s.Justify(s.Start)).FocusRing(false).Label(ch.Name)
 		b.Children(func() {
-			a.choiceAvatar(c, p, ch, 30, false)
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(4).Children(func() {
-				ui.Text(c, ch.Name).FontSize(13.5).FontWeight(500).SingleLine()
-				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+			a.choiceAvatar(p, ch, 30, false)
+			ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(4)).Children(func() {
+				ui.Text(ch.Name).Style(s.FontSize(13.5), s.FontWeight(500), s.SingleLine(true))
+				ui.Row().Style(s.Gap(5), s.Align(s.Center)).Children(func() {
 					if ch.Region != "" {
-						regionBadge(c, p, strings.ToUpper(ch.Region))
+						regionBadge(p, strings.ToUpper(ch.Region))
 					}
-					regionBadge(c, p, accountMethodName(ch.Method))
+					regionBadge(p, accountMethodName(ch.Method))
 					if ch.Lossless {
-						regionBadge(c, p, T("Lossless"))
+						regionBadge(p, T("Lossless"))
 					}
 					if ch.TokenRejected {
-						regionBadge(c, p, T("Token rejected"))
+						regionBadge(p, T("Token rejected"))
 					}
 				})
 			})
 		})
-		if b.Clicked() && !ch.Current {
-			a.useAccount(ch.ID)
-		}
+		b.OnClick(func() {
+			if !ch.Current {
+				a.useAccount(ch.ID)
+			}
+		})
 		const switchBtnWidth = 96
 		switch {
 		case a.library.switching == ch.ID:
-			ui.Button(c.Key("switch"), T("Switching…")).Width(switchBtnWidth).Disabled(true).Shrink(0)
+			ui.Button(T("Switching…")).Key("switch").Style(s.Width(switchBtnWidth), s.NoShrink(true)).Disabled(true)
 		case ch.Current:
-			ui.PrimaryButton(c.Key("switch"), T("Active")).Width(switchBtnWidth).Shrink(0)
+			ui.PrimaryButton(T("Active")).Key("switch").Style(s.Width(switchBtnWidth), s.NoShrink(true))
 		default:
-			if ui.Button(c.Key("switch"), T("Switch")).Width(switchBtnWidth).Shrink(0).Clicked() {
+			ui.Button(T("Switch")).Key("switch").Style(s.Width(switchBtnWidth), s.NoShrink(true)).OnClick(func() {
 				a.useAccount(ch.ID)
-			}
+			})
 		}
-		m := ui.ButtonBase(c.Key("more")).Size(28, 28).Shrink(0).Radius(14).Center().FocusRing(false).Label(T("More")).TextColor(p.muted)
-		if m.Hovered() {
-			m.Background(p.hover)
-		}
-		m.Children(func() { ui.Icon(c, iconMore).Size(14, 14) })
+		m := ui.ButtonBase().Key("more").Style(
+			s.Width(28), s.Height(28), s.NoShrink(true), s.Radius(14),
+			s.Align(s.Center), s.Justify(s.Center), s.TextColor(p.muted),
+			s.Background(s.Transparent), s.Hover(s.Background(p.hover)),
+		).FocusRing(false).Label(T("More"))
+		m.Children(func() { ui.Icon(iconMore).Style(s.Width(14), s.Height(14)) })
 		m.Menu(func(menu *ui.Menu) {
 			if ch.Current && !ch.Shared {
-				if menu.Item(T("Sign Out")).Chosen() {
+				menu.Item(T("Sign Out")).OnClick(func() {
 					a.signOut()
-				}
+				})
 			}
-			if menu.Item(T("Edit Account")).Chosen() {
+			menu.Item(T("Edit Account")).OnClick(func() {
 				a.openEditAccount(ch)
-			}
-			if menu.Item(T("Remove Account")).Chosen() {
+			})
+			menu.Item(T("Remove Account")).OnClick(func() {
 				a.removeAccount(ch.ID)
-			}
+			})
 		})
 	})
 }
 
 // addAccountEntry opens the Add Account page.
-func (a *app) addAccountEntry(c *ui.Context, p palette) {
-	b := ui.ButtonBase(c.Key("add-account")).MinHeight(48).Padding(10, 16).Gap(12).AlignItems(ui.Center).Justify(ui.Start).
+func (a *app) addAccountEntry(p palette) {
+	b := ui.ButtonBase().Key("add-account").Style(s.MinHeight(48), s.Padding(10, 16), s.Gap(12), s.Align(s.Center), s.Justify(s.Start)).
 		FocusRing(false).Label(T("Add Account…"))
 	b.Children(func() {
-		ui.Box(c).Size(30, 30).Radius(15).Shrink(0).Background(p.press).Center().Children(func() {
-			ui.Icon(c, iconPlus).Size(15, 15).TextColor(p.accent)
+		ui.Box().Style(s.Width(30), s.Height(30), s.Radius(15), s.NoShrink(true), s.Background(p.press), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Icon(iconPlus).Style(s.Width(15), s.Height(15), s.TextColor(p.accent))
 		})
-		ui.Text(c, T("Add Account…")).FontSize(13.5).FontWeight(500).TextColor(p.accent)
+		ui.Text(T("Add Account…")).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(p.accent))
 	})
-	if b.Clicked() {
+	b.OnClick(func() {
 		a.openAddAccount()
-	}
+	})
 }
 
 // accountCard is who is signed in, with the way out of it or into it. An
 // account the wrapper holds has no way out but switching to another.
-func (a *app) accountCard(c *ui.Context, p palette) {
+func (a *app) accountCard(p palette) {
+	c := ui.Current()
 	lib := a.library
 	if lib.account == nil && lib.accountUnknown() {
-		a.loadAccount()
+		c.Post(func() { a.loadAccount() })
 	}
-	a.loadAccounts(false)
+	c.Post(func() { a.loadAccounts(false) })
 	acc := lib.account
 	name, status := T("Apple Account"), T("Sign in to play music and see your library")
 	if acc != nil {
@@ -168,22 +176,22 @@ func (a *app) accountCard(c *ui.Context, p palette) {
 	if lib.needsSetup && lib.setupReason != "" {
 		status = lib.setupReason
 	}
-	ui.Row(c.Key("account-card")).Padding(14, 16).Gap(12).AlignItems(ui.Center).MinHeight(68).Children(func() {
+	ui.Row().Key("account-card").Style(s.Padding(14, 16), s.Gap(12), s.Align(s.Center), s.MinHeight(68)).Children(func() {
 		if acc != nil && acc.ImageURL != "" {
-			a.avatar(c, acc.ImageURL, 40, p.press)
+			a.avatar(acc.ImageURL, 40, p.press)
 		} else {
-			ui.Box(c).Size(40, 40).Radius(20).Shrink(0).Background(p.press).Center().Children(func() {
-				ui.Icon(c, iconUser).Size(20, 20).TextColor(p.muted)
+			ui.Box().Style(s.Width(40), s.Height(40), s.Radius(20), s.NoShrink(true), s.Background(p.press), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Icon(iconUser).Style(s.Width(20), s.Height(20), s.TextColor(p.muted))
 			})
 		}
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-			ui.Text(c, name).FontSize(14).FontWeight(600)
-			ui.Text(c, status).FontSize(12).TextColor(p.muted).LineHeight(1.4)
+		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Text(name).Style(s.FontSize(14), s.FontWeight(600))
+			ui.Text(status).Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4))
 		})
 		if acc == nil {
-			if ui.PrimaryButton(c.Key("sign-in"), T("Sign In")).Shrink(0).Clicked() {
+			ui.PrimaryButton(T("Sign In")).Key("sign-in").Style(s.NoShrink(true)).OnClick(func() {
 				a.promptSignInInSettings()
-			}
+			})
 		}
 	})
 }
@@ -191,31 +199,38 @@ func (a *app) accountCard(c *ui.Context, p palette) {
 // textSetting is a setting the listener types, in a row of its own: its name,
 // the field the width of the card, and what it's for. A token or a key is
 // hidden as it's typed. It's kept as it's submitted, or as the focus leaves it.
-func (a *app) textSetting(c *ui.Context, p palette, block settingsBlock, key, label, desc string, secret bool) {
+func (a *app) textSetting(p palette, block settingsBlock, key, label, desc string, secret bool) {
 	lib := a.library
-	a.typedSetting(c, p, block, key, label, desc, secret, func() string { return lib.src.Setting(key) }, func(v string) { a.keepSetting(key, v) })
+	a.typedSetting(p, block, key, label, desc, secret, func() string { return lib.src.Setting(key) }, func(v string) { a.keepSetting(key, v) })
 }
 
 // typedSetting is textSetting of a setting that get reads and keep keeps,
 // wherever it lives.
-func (a *app) typedSetting(c *ui.Context, p palette, block settingsBlock, key, label, desc string, secret bool, get func() string, keep func(string)) {
+func (a *app) typedSetting(p palette, block settingsBlock, key, label, desc string, secret bool, get func() string, keep func(string)) {
 	block(label+" "+desc, func() {
 		text := a.settingText[key]
 		if text == nil {
-			v := get()
-			text = &v
+			text = ui.NewSignal(get())
 			a.settingText[key] = text
 		}
-		ui.Column(c.Key(key)).Padding(12, 16).Gap(6).Children(func() {
-			ui.Text(c, label).FontSize(13.5).FontWeight(500)
-			in := ui.TextInput(c.Key("value"), text).Label(label).FontSize(13)
+		commit := func() {
+			if v := text.Peek(); v != get() {
+				keep(v)
+			}
+		}
+		ui.Column().Key(key).Style(s.Padding(12, 16), s.Gap(6)).Children(func() {
+			ui.Text(label).Style(s.FontSize(13.5), s.FontWeight(500))
+			in := ui.TextInput(text)
 			if secret {
-				in.Password()
+				in.Password(true)
 			}
-			if in.Submitted() || !in.Focused() && *text != get() {
-				keep(*text)
-			}
-			ui.Text(c, desc).FontSize(12).TextColor(p.muted).LineHeight(1.4)
+			in.OnSubmit(commit)
+			in.Key("value").Label(label).Style(s.FontSize(13)).OnFocus(func(focused bool) {
+				if !focused {
+					commit()
+				}
+			})
+			ui.Text(desc).Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4))
 		})
 	})
 }
@@ -235,12 +250,13 @@ func (a *app) keepSetting(key, value string) {
 		err := lib.src.SetSetting(key, value)
 		a.post(func() {
 			if err != nil {
-				a.toast = Tf("Couldn't keep the setting: %s", err.Error())
+				a.showToast(Tf("Couldn't keep the setting: %s", err.Error()))
 				return
 			}
 			lib.needsSetup, lib.askedSetup, lib.setupReason = false, false, ""
 			a.libraryChanged()
 			a.loadAccount()
+			a.bumpSettings()
 		})
 	}()
 }

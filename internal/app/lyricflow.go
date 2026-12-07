@@ -233,25 +233,26 @@ type lyricFlow struct {
 
 // to has the lines go to focus, the pane scrolled to y, from the next
 // frame.
-func (f *lyricFlow) to(c *ui.Context, focus lyricFocus, y float32) {
+func (f *lyricFlow) to(focus lyricFocus, y float32) {
 	f.next.on, f.next.y, f.next.focus = true, y, focus
-	c.AnimationFrame()
 }
 
 // step takes the flow into this frame, for n lines: it sets the offset it
-// was sent to, and asks for the next frame while a line is on its way. The
-// listener scrolling takes the lines from where they show.
-func (f *lyricFlow) step(c *ui.Context, s *ui.ScrollState, n int) {
+// was sent to, and reports whether any line is still moving. The listener
+// scrolling takes the lines from where they show.
+func (f *lyricFlow) step(s *ui.ScrollState, n int) bool {
+	c := ui.Current()
 	now := c.Now()
 	f.jumped = false
 	if len(f.rows) != n {
 		f.rows = make([]rowSpring, n)
 	}
+	curY := s.Y()
 	if f.next.on {
 		f.next.on = false
 		// The first time, and with less motion, the lines are there at once.
 		still := !f.seen || c.Preferences().ReduceMotion
-		by, from, to := f.next.y-s.Y, f.focus, f.next.focus
+		by, from, to := f.next.y-curY, f.focus, f.next.focus
 		for i := range f.rows {
 			if still {
 				f.rows[i] = rowSpring{}
@@ -264,13 +265,14 @@ func (f *lyricFlow) step(c *ui.Context, s *ui.ScrollState, n int) {
 			delay := time.Duration(min(max(wave, 0), lyricStaggerMost)) * lyricStagger
 			f.rows[i].shift(now, float64(to.restOf(i)-from.restOf(i)-by), delay)
 		}
-		s.Y, f.set, f.focus, f.seen = f.next.y, f.next.y, to, true
+		s.ScrollTo(0, f.next.y)
+		f.set, f.focus, f.seen = f.next.y, to, true
 		f.jumped, f.moving = true, !still
 	}
 	if !f.moving {
-		return
+		return false
 	}
-	if s.Y != f.set {
+	if !f.jumped && curY != f.set {
 		// The listener took over: the offset takes what the leading line
 		// had still to go, which stops where it shows, and the others
 		// settle around it.
@@ -282,8 +284,9 @@ func (f *lyricFlow) step(c *ui.Context, s *ui.ScrollState, n int) {
 				f.rows[i].seed(now, x-x0, v-v0)
 			}
 		}
-		s.Y = max(0, min(s.Y-float32(x0), s.MaxY))
-		f.set = s.Y
+		y := max(0, min(curY-float32(x0), s.MaxY()))
+		s.ScrollTo(0, y)
+		f.set = y
 	}
 	f.moving = false
 	for i := range f.rows {
@@ -291,13 +294,14 @@ func (f *lyricFlow) step(c *ui.Context, s *ui.ScrollState, n int) {
 			f.moving = true
 		}
 	}
-	if f.moving {
-		c.AnimationFrame()
-	}
+	return f.moving
 }
 
 // offset is how far below its place in the column line i shows at now.
 func (f *lyricFlow) offset(i int, now time.Time) float32 {
+	if i < 0 || i >= len(f.rows) {
+		return f.focus.restOf(i)
+	}
 	x, _ := f.rows[i].value(now)
 	return f.focus.restOf(i) + float32(x)
 }

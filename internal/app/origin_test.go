@@ -25,7 +25,7 @@ func origins(a *app) []music.Origin {
 func TestPlayedFrom(t *testing.T) {
 	// An album's Play button, and a row of it.
 	a := albumApp()
-	album := music.Origin{Kind: music.FromAlbum, ID: a.route.id}
+	album := music.Origin{Kind: music.FromAlbum, ID: a.route.Peek().id}
 	tt := ui.NewTester(a.view, 1180, 900)
 	tt.Frame()
 	if err := tt.Click("Play"); err != nil {
@@ -47,7 +47,7 @@ func TestPlayedFrom(t *testing.T) {
 	if q := a.pl.Queue(); len(q) != before+1 || q[before].Origin != (music.Origin{}) || q[0].Origin != album {
 		t.Errorf("a song queued from its menu is from %+v", origins(a))
 	}
-	a.pl.PlayTrack(a.albums[a.route.id].album.Tracks, 2, a.pageOrigin())
+	a.pl.PlayTrack(a.albums[a.route.Peek().id].album.Tracks, 2, a.pageOrigin())
 	if a.pl.Current().Origin != album {
 		t.Errorf("a row of the album plays from %+v", a.pl.Current().Origin)
 	}
@@ -55,7 +55,7 @@ func TestPlayedFrom(t *testing.T) {
 	// A playlist's, with what Apple asks of it that its page came with.
 	a = newTestApp()
 	a.playlists["pl.1"] = &music.Playlist{ID: "pl.1", Name: "Today's Hits", Version: "v1", Tracks: []music.Track{song("1", "Hong Kong")}}
-	a.route = route{page: pagePlaylist, id: "pl.1"}
+	a.route.Set(route{page: pagePlaylist, id: "pl.1"})
 	tt = ui.NewTester(a.view, 1180, 900)
 	tt.Frame()
 	if err := tt.Click("Play"); err != nil {
@@ -78,7 +78,7 @@ func TestPlayedFrom(t *testing.T) {
 
 	// Anywhere else, a song is played from nothing.
 	a = newTestApp()
-	a.route = route{page: pageHome}
+	a.route.Set(route{page: pageHome})
 	a.playRow([]music.Track{song("1", "Hong Kong")}, 0)
 	if got := a.pl.Current().Origin; got != (music.Origin{}) {
 		t.Errorf("a song of Home plays from %+v", got)
@@ -86,7 +86,7 @@ func TestPlayedFrom(t *testing.T) {
 
 	// An album's songs queued with Play Next keep to it.
 	a = albumApp()
-	a.tracksOf(music.ItemAlbum, a.route.id, func(tracks []music.Track, from music.Origin) {
+	a.tracksOf(music.ItemAlbum, a.route.Peek().id, func(tracks []music.Track, from music.Origin) {
 		if from != album || len(tracks) == 0 {
 			t.Errorf("an album's songs queued from %+v", from)
 		}
