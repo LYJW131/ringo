@@ -1067,6 +1067,38 @@ func TestFilteredLibraryBackPreservesScrollPosition(t *testing.T) {
 	assertCleanDiagnostics(t, "filtered-library-back", tt)
 }
 
+// LyricFlow ignores sub-pixel float32 rounding differences between f.set and
+// ScrollState.Y() so returning to line 0 does not falsely cancel the wave.
+func TestLyricFlowIgnoresSubpixelScrollRounding(t *testing.T) {
+	scroll := ui.NewScrollState()
+	var flow lyricFlow
+	flow.seen = true
+	flow.focus = lyricFocus{line: 0}
+	var loop *ui.FrameLoop
+	tt := ui.NewTester(func() {
+		ui.ScrollView().TrackScroll(scroll).Style(style.Width(400), style.Height(300)).Children(func() {
+			ui.Box().Style(style.Height(1200))
+		})
+		loop = ui.OnFrame(func(ui.Frame) bool {
+			return flow.step(scroll, 6)
+		})
+		loop.Stop()
+	}, 400, 300)
+	tt.Frame()
+	scroll.ScrollTo(0, 220)
+	tt.Frame()
+
+	// Target 2^-17 rounds to 0 when MyGo computes oy + (target - oy) in float32.
+	flow.to(lyricFocus{line: 0}, float32(1.0/(1<<17)))
+	loop.Start()
+	tt.Frame()
+	tt.Advance(16 * time.Millisecond)
+	tt.Frame()
+	if got := scroll.Y(); got > 1 {
+		t.Fatalf("sub-pixel ScrollTo rounding triggered false user takeover: y=%v", got)
+	}
+}
+
 func trackIDs(tracks []music.Track) []string {
 	ids := make([]string, len(tracks))
 	for i := range tracks {
