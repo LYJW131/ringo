@@ -227,8 +227,6 @@ func (a *app) likeButton(tr *music.Track, size float32, color s.Color) ui.Elemen
 // likeButtonAs is likeButton as look draws its buttons.
 func (a *app) likeButtonAs(tr *music.Track, size float32, color s.Color, look buttonLook) ui.Element {
 	c := ui.Current()
-	lib := a.library
-	a.wantLike(tr)
 	pop := ui.NewAnimated(1, ui.Animation{Spring: ui.SpringOptions{Duration: 550 * time.Millisecond, Bounce: 0.55}})
 	var burstStart time.Time
 	// The burst goes on a wrapper, which the star's pop does not scale.
@@ -243,33 +241,53 @@ func (a *app) likeButtonAs(tr *music.Track, size float32, color s.Color, look bu
 			burstStart = time.Time{}
 		}
 	})
+	type likeBtnState struct {
+		known bool
+		liked bool
+		add   bool
+	}
+	state := ui.NewMemo(func() likeBtnState {
+		a.accountRev.Get()
+		a.likesRev.Get()
+		a.inLibRev.Get()
+		a.wantLike(tr)
+		liked := a.isLiked(tr)
+		add, known := a.addsFirst(tr, liked)
+		return likeBtnState{known: known, liked: liked, add: add}
+	})
 	wrap.Children(func() {
-		type likeBtnKey struct {
-			known bool
-			liked bool
-			add   bool
-		}
-		ui.DynamicOn(func() likeBtnKey {
-			a.likesRev.Get()
-			a.inLibRev.Get()
-			liked := a.isLiked(tr)
-			add, known := a.addsFirst(tr, liked)
-			return likeBtnKey{known: known, liked: liked, add: add}
-		}, func(st likeBtnKey) {
-			if !st.known {
-				// A place of the button's size, and nothing in it to press.
-				ui.Box().Style(s.Width(size+2*look.pad), s.Height(size+2*look.pad))
-				return
+		ui.Show(func() bool { return state.Get().known }, func() {
+			iconFn := func() *ui.SVG {
+				st := state.Get()
+				switch {
+				case st.liked:
+					return iconStarFill
+				case st.add:
+					return iconPlus
+				default:
+					return iconStar
+				}
 			}
-			icon, col, label := iconStar, color, T("Favorite")
-			switch {
-			case st.liked:
-				icon, col, label = iconStarFill, appPalette.accent, T("Undo Favorite")
-			case st.add:
-				icon, label = iconPlus, T("Add to Library")
+			colFn := func() s.Color {
+				if state.Get().liked {
+					return appPalette.accent
+				}
+				return color
 			}
-			b := look.icon(icon, size, col, label).Style(ui.LivePose(ui.AnimatedPose{Scale: pop}))
+			labelFn := func() string {
+				st := state.Get()
+				switch {
+				case st.liked:
+					return T("Undo Favorite")
+				case st.add:
+					return T("Add to Library")
+				default:
+					return T("Favorite")
+				}
+			}
+			b := look.dynamicIcon(iconFn, size, colFn, labelFn).Style(ui.LivePose(ui.AnimatedPose{Scale: pop}))
 			b.OnClick(func() {
+				st := state.Peek()
 				switch {
 				case st.add:
 					// The star it turns into comes up from a little smaller.
@@ -277,7 +295,7 @@ func (a *app) likeButtonAs(tr *music.Track, size float32, color s.Color, look bu
 					pop.Set(1)
 					a.setInLibrary(trackKind(tr), tr.ID, true)
 					return
-				case lib.signedOut():
+				case a.library.signedOut():
 				case st.liked:
 					pop.Jump(0.8)
 					pop.Set(1)
@@ -289,6 +307,9 @@ func (a *app) likeButtonAs(tr *music.Track, size float32, color s.Color, look bu
 				}
 				a.toggleLike(tr)
 			})
+		}, func() {
+			// A place of the button's size, and nothing in it to press.
+			ui.Box().Style(s.Width(size+2*look.pad), s.Height(size+2*look.pad))
 		})
 	})
 	return wrap

@@ -26,11 +26,27 @@ const detailCover = 232
 // tintHeight is how far down the window a page's tint fades out.
 const tintHeight = 720
 
-// detailList lists the n rows of a page, which row builds, under its bars,
-// tinted from the top of the window with tint if it has one.
-func (a *app) detailList(n int, tint music.Colors, row func(i int)) {
+// detailListDynamic lists reactive rows over an optional top tint so page
+// headers and motion covers stay mounted when window resizing changes shelf
+// row layouts below them.
+func detailListDynamic[T comparable, K comparable](a *app, itemsFn func() []T, keyFn func(T) K, tint music.Colors, row func(it T, first, last bool)) {
+	type detailRow struct {
+		it    T
+		first bool
+		last  bool
+	}
 	c := ui.Current()
-	top, bottom := a.insets()
+	tb := c.TitleBar()
+	var count int
+	wrapped := func() []detailRow {
+		items := itemsFn()
+		count = len(items)
+		out := make([]detailRow, len(items))
+		for i, it := range items {
+			out[i] = detailRow{it: it, first: i == 0, last: i == len(items)-1}
+		}
+		return out
+	}
 	ui.Box().Key("detail").Style(style.Grow(1)).Children(func() {
 		// Under the list, positioned before it: what is positioned later
 		// paints over it. Uses Dynamic (not LightDark) because each album has
@@ -52,28 +68,43 @@ func (a *app) detailList(n int, tint music.Colors, row func(i int)) {
 				}),
 			).IgnoreInput(true)
 		}
-		indices := make([]int, n)
-		for i := range indices {
-			indices[i] = i
-		}
-		list := ui.List(indices, func(i int) int { return i }, func(i int, _ ui.ListRow) {
+		list := ui.List(wrapped, func(dr detailRow) K { return keyFn(dr.it) }, func(dr detailRow, _ ui.ListRow) {
 			ui.Column().Children(func() {
-				if i == 0 {
+				if dr.first {
 					a.startMark()
 				}
-				row(i)
-				if i == n-1 {
+				row(dr.it, dr.first, dr.last)
+				if dr.last {
 					a.endMark()
 				}
 			})
 		}).Style(
 			style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
-			style.Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12),
+			style.Dynamic(func() style.Attr {
+				top, bottom := insetsFor(tb)
+				return style.Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12)
+			}),
 		)
+		top, bottom := a.insets()
 		list.Key(a.route.Peek()).TrackScroll(a.trackScroll).ScrollbarInsets(style.Pad(top, 0, bottom, 0))
 		a.trackListView = list
 		a.watchPageEdges(a.trackScroll)
-		a.pageBars(list.Element, a.trackScroll, func() int { return n })
+		a.pageBars(list.Element, a.trackScroll, func() int {
+			_ = c.Size().Get()
+			return count
+		})
+	})
+}
+
+// detailList lists the n rows of a page, which row builds, under its bars,
+// tinted from the top of the window with tint if it has one.
+func (a *app) detailList(n int, tint music.Colors, row func(i int)) {
+	indices := make([]int, n)
+	for i := range indices {
+		indices[i] = i
+	}
+	detailListDynamic(a, func() []int { return indices }, func(i int) int { return i }, tint, func(i int, _, _ bool) {
+		row(i)
 	})
 }
 
@@ -212,14 +243,15 @@ const notesWidth = 600
 // to it, as Music's does, which shows it all, with Less after it.
 func (a *app) notes(text string) {
 	p := appPalette
+	sz := ui.Current().Size()
 	curRoute := a.route.Peek()
 	text = strings.Join(strings.Fields(strings.ReplaceAll(text, "\n", " \n ")), " ")
 	text = strings.ReplaceAll(text, " \n ", "\n")
 	const size, leading = 12.5, 1.45
-	width := min(notesWidth, a.shelfMetrics().inner-detailCover-30)
-	h := ui.ShapeText(text, style.FontSize(size), width).Height
 	line := ui.ShapeText("M", style.FontSize(size), 0).Height
-	more := line > 0 && h/line > notesLines+0.5
+	notesWidthFn := func() float32 {
+		return max(120, min(notesWidth, shelfMetricsFor(sz.Get().Width).inner-detailCover-30))
+	}
 	body := func(maxLines int) ui.Element {
 		attrs := []style.Attr{style.FontSize(size), style.LineHeight(leading), style.TextColor(p.muted)}
 		if maxLines > 0 {
@@ -228,65 +260,71 @@ func (a *app) notes(text string) {
 		return ui.Text(text).Style(attrs...)
 	}
 	ui.Column().Key("notes").Style(style.MaxWidth(notesWidth), style.Margin(16, 0, 0, 0)).Children(func() {
-		if !more {
-			body(notesLines)
-			return
-		}
-		isOpen := func() bool { return a.notesOpen.Get() == curRoute }
-		toggle := func(label string, extra ...style.Attr) ui.Element {
-			hovered := ui.NewSignal(false)
-			b := ui.ButtonBase().Key("more").Style(extra...).FocusRing(false).Label(label).
-				OnHover(hovered.Set).
-				OnClick(func() {
-					if a.notesOpen.Peek() == curRoute {
-						a.notesOpen.Set(route{})
-					} else {
-						a.notesOpen.Set(curRoute)
-					}
-				})
-			b.Children(func() {
-				ui.Text(label).Style(
-					style.FontSize(11.5), style.FontWeight(700),
-					style.TextColor(func() style.Color {
-						if hovered.Get() {
-							return p.accent
+		ui.DynamicOn(func() bool {
+			w := notesWidthFn()
+			h := ui.ShapeText(text, style.FontSize(size), w).Height
+			return line > 0 && h/line > notesLines+0.5
+		}, func(more bool) {
+			if !more {
+				body(notesLines)
+				return
+			}
+			isOpen := func() bool { return a.notesOpen.Get() == curRoute }
+			toggle := func(label string, extra ...style.Attr) ui.Element {
+				hovered := ui.NewSignal(false)
+				b := ui.ButtonBase().Key("more").Style(extra...).FocusRing(false).Label(label).
+					OnHover(hovered.Set).
+					OnClick(func() {
+						if a.notesOpen.Peek() == curRoute {
+							a.notesOpen.Set(route{})
+						} else {
+							a.notesOpen.Set(curRoute)
 						}
-						return p.text
-					}),
-				)
-			})
-			return b
-		}
-		ui.Show(isOpen, func() {
-			body(0)
-			toggle(T("Less"), style.AlignSelf(style.End), style.Margin(2, 0, 0, 0))
-		}, func() {
-			const pitch = size * leading
-			above := float32(notesLines-1) * pitch
-			ui.Box().Style(style.Height(above), style.Overflow(style.Clip)).Children(func() { body(notesLines) })
-			last := ui.Box().Key("last").Style(style.Height(pitch))
-			moreLabel := T("More")
-			moreW := ui.ShapeText(moreLabel, style.Of(style.FontSize(11.5), style.FontWeight(700)), 0).Width
-			black := style.RGB(0, 0, 0)
-			last.Children(func() {
-				masked := ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Overflow(style.Clip)).IgnoreInput(true)
-				lastSz := last.Size()
-				ui.Effect(func() {
-					w := lastSz.Get().Width
-					if w <= 0 {
-						w = width
-					}
-					masked.Mask(ui.Mask{Image: ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
-						{Color: black, At: 0},
-						{Color: black, At: max(0, 1-(moreW+notesFade+6)/w)},
-						{Color: style.Transparent, At: max(0, 1-(moreW+6)/w)},
-						{Color: style.Transparent, At: 1},
-					}}})
+					})
+				b.Children(func() {
+					ui.Text(label).Style(
+						style.FontSize(11.5), style.FontWeight(700),
+						style.TextColor(func() style.Color {
+							if hovered.Get() {
+								return p.accent
+							}
+							return p.text
+						}),
+					)
 				})
-				masked.Children(func() {
-					body(notesLines).Style(style.Position(style.Absolute), style.Top(-above), style.Left(0), style.Right(0))
+				return b
+			}
+			ui.Show(isOpen, func() {
+				body(0)
+				toggle(T("Less"), style.AlignSelf(style.End), style.Margin(2, 0, 0, 0))
+			}, func() {
+				const pitch = size * leading
+				above := float32(notesLines-1) * pitch
+				ui.Box().Style(style.Height(above), style.Overflow(style.Clip)).Children(func() { body(notesLines) })
+				last := ui.Box().Key("last").Style(style.Height(pitch))
+				moreLabel := T("More")
+				moreW := ui.ShapeText(moreLabel, style.Of(style.FontSize(11.5), style.FontWeight(700)), 0).Width
+				black := style.RGB(0, 0, 0)
+				last.Children(func() {
+					masked := ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Overflow(style.Clip)).IgnoreInput(true)
+					lastSz := last.Size()
+					ui.Effect(func() {
+						w := lastSz.Get().Width
+						if w <= 0 {
+							w = notesWidthFn()
+						}
+						masked.Mask(ui.Mask{Image: ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
+							{Color: black, At: 0},
+							{Color: black, At: max(0, 1-(moreW+notesFade+6)/w)},
+							{Color: style.Transparent, At: max(0, 1-(moreW+6)/w)},
+							{Color: style.Transparent, At: 1},
+						}}})
+					})
+					masked.Children(func() {
+						body(notesLines).Style(style.Position(style.Absolute), style.Top(-above), style.Left(0), style.Right(0))
+					})
+					toggle(moreLabel, style.Position(style.Absolute), style.Top(0), style.Right(0), style.Bottom(0), style.Align(style.Center))
 				})
-				toggle(moreLabel, style.Position(style.Absolute), style.Top(0), style.Right(0), style.Bottom(0), style.Align(style.Center))
 			})
 		})
 	})
@@ -577,7 +615,7 @@ func (a *app) shelfRowsFor(secs []music.Section, w float32) []browseRow {
 
 // sectionsRow shows row r of the sections of a page after its songs, the
 // first well below them.
-func (a *app) sectionsRow(secs []music.Section, rows []browseRow, i int) {
+func (a *app) sectionsRow(secs []music.Section, rows []browseRow, i int, w float32) {
 	r := rows[i]
 	if i == 0 {
 		// The first title keeps no room above it of its own (shelfTitle).
@@ -586,5 +624,5 @@ func (a *app) sectionsRow(secs []music.Section, rows []browseRow, i int) {
 			r.spaced = false
 		}
 	}
-	a.shelfRow(secs, r)
+	a.shelfRow(secs, r, w)
 }

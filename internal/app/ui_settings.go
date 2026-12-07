@@ -111,11 +111,8 @@ func (a *app) choice(key, label string, labels []string, atFn func() int, onChan
 		return names[idx]
 	}
 	chosen := ui.NewSignal(ui.Untrack(resolve))
-	ui.Watch(func() string {
-		a.settingsRev.Get()
-		return resolve()
-	}, func(v, _ string) {
-		if chosen.Peek() != v {
+	ui.Watch(a.settingsRev.Get, func(_, _ int) {
+		if v := resolve(); chosen.Peek() != v {
 			chosen.Set(v)
 		}
 	})
@@ -132,11 +129,8 @@ func (a *app) choice(key, label string, labels []string, atFn func() int, onChan
 
 func (a *app) switchSetting(key, label string, curFn func() bool, disabledFn func() bool, onChange func(bool)) {
 	sig := ui.NewSignal(ui.Untrack(curFn))
-	ui.Watch(func() bool {
-		a.settingsRev.Get()
-		return curFn()
-	}, func(v, _ bool) {
-		if sig.Peek() != v {
+	ui.Watch(a.settingsRev.Get, func(_, _ int) {
+		if v := curFn(); sig.Peek() != v {
 			sig.Set(v)
 		}
 	})
@@ -253,7 +247,7 @@ func (a *app) settingsViewContent() {
 			style.Padding(func() style.Edges {
 				top := float32(14)
 				if tb.Get().Left > 0 {
-					top = topBarFor(c) + 4
+					top = topBarHeightFor(tb) + 4
 				}
 				return style.Pad(top, 12, 14, 12)
 			}),
@@ -270,19 +264,25 @@ func (a *app) settingsViewContent() {
 		ui.Box().Style(style.Width(1), style.NoShrink(true), style.Background(p.hairline))
 		// The page's title is in the header, the strip the window buttons leave. What
 		// scrolls goes under a hard edge there, showing only once there's something under it.
-		pad := max(24, topBar()+6)
 		ui.Box().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 			type settingsViewKey struct {
-				page  string
-				query string
+				page       string
+				query      string
+				accountRev int
 			}
 			// Keep the ScrollView and controls mounted across settingsRev
 			// bumps so toggle switches and segmented capsules animate smoothly
 			// and the scroll position does not jump back to the top.
 			ui.DynamicOn(func() settingsViewKey {
+				q := strings.ToLower(strings.TrimSpace(a.settingsQuery.Get()))
+				accRev := 0
+				if q != "" {
+					accRev = a.accountRev.Get()
+				}
 				return settingsViewKey{
-					page:  a.settingsPage.Get(),
-					query: strings.ToLower(strings.TrimSpace(a.settingsQuery.Get())),
+					page:       a.settingsPage.Get(),
+					query:      q,
+					accountRev: accRev,
 				}
 			}, func(vk settingsViewKey) {
 				pages := a.settingsPages(p)
@@ -294,7 +294,12 @@ func (a *app) settingsViewContent() {
 				}
 				query := vk.query
 				scrollState := ui.NewScrollState()
-				scroll := ui.ScrollView().Key(current.id+"\x00"+query).TrackScroll(scrollState).Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(pad, 28, 32, 28), style.Gap(8))
+				scroll := ui.ScrollView().Key(current.id+"\x00"+query).TrackScroll(scrollState).Style(
+					style.Width(style.Fill), style.Height(style.Fill), style.Gap(8),
+					style.Padding(func() style.Edges {
+						return style.Pad(max(24, topBarHeightFor(tb)+6), 28, 32, 28)
+					}),
+				)
 				ui.Watch(scrollState.Y, func(y, _ float32) {
 					under := y > 0.5
 					if a.settingsUnderTop.Peek() != under {
@@ -315,12 +320,6 @@ func (a *app) settingsViewContent() {
 						a.accountRev.Get()
 						a.addingRev.Get()
 						a.signInRev.Get()
-						// Native wrapper download progress in Add/Edit Account
-						// bumps settingsRev; subscribing here keeps progress
-						// updates live without rebuilding the outer ScrollView.
-						if pgID == "add-account" || pgID == "edit-account" {
-							a.settingsRev.Get()
-						}
 						for _, fresh := range a.settingsPages(p) {
 							if fresh.id == pgID {
 								a.settingsPageView(p, fresh, q)
@@ -347,13 +346,15 @@ func (a *app) settingsViewContent() {
 				})
 			})
 			ui.Box().Key("top-edge").Style(
-				style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Height(topBar()),
+				style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0),
+				style.Height(func() float32 { return topBarHeightFor(tb) }),
 				ui.LiveOpacity(edgeOp),
 			).DragWindow().Material(glass.ScrollEdge{Hard: true, Background: p.bg})
 			// The + keeps clear of the window buttons where they sit at the
 			// right (Linux, Windows).
 			header := ui.Row().Key("header").Style(
-				style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Height(topBar()),
+				style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0),
+				style.Height(func() float32 { return topBarHeightFor(tb) }),
 				style.Padding(func() style.Edges {
 					return style.Pad(0, max(32, tb.Get().Right+12), 0, 32)
 				}),
@@ -556,11 +557,8 @@ func (a *app) settingsPages(p palette) []settingsPage {
 				return follow
 			}
 			sig := ui.NewSignal(resolve())
-			ui.Watch(func() string {
-				a.settingsRev.Get()
-				return resolve()
-			}, func(v, _ string) {
-				if sig.Peek() != v {
+			ui.Watch(a.settingsRev.Get, func(_, _ int) {
+				if v := resolve(); sig.Peek() != v {
 					sig.Set(v)
 				}
 			})
@@ -586,11 +584,8 @@ func (a *app) settingsPages(p palette) []settingsPage {
 				return 0
 			}
 			sig := ui.NewSignal(resolve())
-			ui.Watch(func() int {
-				a.settingsRev.Get()
-				return resolve()
-			}, func(v, _ int) {
-				if sig.Peek() != v {
+			ui.Watch(a.settingsRev.Get, func(_, _ int) {
+				if v := resolve(); sig.Peek() != v {
 					sig.Set(v)
 				}
 			})
@@ -918,7 +913,7 @@ func (a *app) settingsPages(p palette) []settingsPage {
 		})
 	}})
 
-	add := settingsPage{id: "add-account", title: T("Add Account"), icon: iconPlus, hidden: true, groups: a.accountFormGroups(p, false), dynamic: true}
-	edit := settingsPage{id: "edit-account", title: T("Edit Account"), icon: iconUser, hidden: true, groups: a.accountFormGroups(p, true), dynamic: true}
+	add := settingsPage{id: "add-account", title: T("Add Account"), icon: iconPlus, hidden: true, groups: a.accountFormGroups(p, false)}
+	edit := settingsPage{id: "edit-account", title: T("Edit Account"), icon: iconUser, hidden: true, groups: a.accountFormGroups(p, true)}
 	return []settingsPage{general, account, playback, advanced, add, edit}
 }

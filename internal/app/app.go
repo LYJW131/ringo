@@ -81,6 +81,7 @@ type app struct {
 	naming        nameDialog                    // the name of a playlist asked for
 	deleting      deleteDialog                  // whether to delete a playlist, asked
 	toast         string                        // a message to show once
+	shownToastRev int                           // toastRev already shown in the main window
 	settingText   map[string]*ui.Signal[string] // the text settings, as being typed
 	nativeRuntime applemusic.NativeRuntimeProgress
 
@@ -140,13 +141,15 @@ type app struct {
 	npHeld      bool            // whether the pointer presses on it, to pull it
 	npStill     bool            // whether it comes and goes in place, sliding or fading, rather than out of the bar's cover
 	npFrom      ui.Rect         // the player bar's cover, which it grows out of
+	npFromEl    ui.Element      // mounted mini-cover element, read lazily after layout
+	npFromWin   ui.Size         // window size at which npFrom was measured
 	npPane      *ui.Signal[int] // paneLyrics, paneQueue, paneStage or paneWall
 	npPaneTop   float32         // how far the cover beside the pane starts below its top
 	lyricScroll *ui.ScrollState
 	lyricFlow   lyricFlow
 	lyricType   lyricType
-	lyricGPU    bool // whether the lyrics last painted on a GPU
-	lyricSoft   bool // blurs the lyrics wherever they paint, for a look at them
+	lyricGPU    *ui.Signal[bool] // whether the lyrics last painted on a GPU
+	lyricSoft   bool             // blurs the lyrics wherever they paint, for a look at them
 	lyricTrack  string
 	queueScroll *ui.ScrollState
 	pinScroll   *ui.ScrollState // the sidebar's pins
@@ -374,13 +377,17 @@ func Run() error {
 		// From the menu bar alone, the Dock icon shows while the window
 		// does.
 		a.syncDock()
-		a.win.OnShow(a.syncDock)
+		a.win.OnShow(func() {
+			a.syncDock()
+			a.bumpMotion()
+		})
 		a.win.OnHide(a.syncDock)
 		// Hidden, it draws nothing for a while: stop active animated covers so
 		// native video players do not stay resident, and give unused heap pages
 		// back to the system, which Go would keep for minutes.
 		a.win.OnHide(func() {
 			a.motion.stop()
+			a.bumpMotion()
 			go debug.FreeOSMemory()
 		})
 		// Shown or switched to a while after, it shows what's new.

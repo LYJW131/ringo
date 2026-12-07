@@ -48,14 +48,19 @@ func (a *app) hasLibrary() bool {
 func (a *app) sidebar() {
 	// Under the window buttons where they sit over the sidebar, as the
 	// traffic lights do; elsewhere, as close to the top as to the sides.
-	c := ui.Current()
-	top := float32(14)
-	if c.TitleBar().Peek().Left > 0 {
-		top = topBar() + 4
-	}
+	tb := ui.Current().TitleBar()
 	// Where nothing in it takes the press, the sidebar moves the window, as
 	// the title bar it reaches up into would.
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(top, 14, 14, 14), s.Gap(4)).DragWindow().Children(func() {
+	ui.Column().Style(
+		s.Width(s.Fill), s.Height(s.Fill), s.Gap(4),
+		s.Padding(func() s.Edges {
+			top := float32(14)
+			if tb.Get().Left > 0 {
+				top = topBarHeightFor(tb) + 4
+			}
+			return s.Pad(top, 14, 14, 14)
+		}),
+	).DragWindow().Children(func() {
 		a.searchField()
 
 		nav := ui.ScrollView().Key("nav").TrackScroll(a.navScroll).Style(s.Grow(1), s.Margin(0, -6), s.Padding(0, 6), s.Gap(2))

@@ -57,11 +57,14 @@ func (d *fakeMotionDecoder) Close() error {
 	return nil
 }
 
-// openClip opens an in-memory video player, counting how many times it's asked for.
-func openClip(loads *atomic.Int32) func(context.Context, string, int, int, motionSize) (*ui.VideoPlayer, error) {
-	return func(context.Context, string, int, int, motionSize) (*ui.VideoPlayer, error) {
+// openClip opens an in-memory video player on the main thread, counting how
+// many times it's asked for.
+func openClip(loads *atomic.Int32) func(context.Context, string, int, int, motionSize) (motionOpener, error) {
+	return func(context.Context, string, int, int, motionSize) (motionOpener, error) {
 		loads.Add(1)
-		return ui.NewVideoPlayer(newFakeMotionDecoder(0))
+		return func() (*ui.VideoPlayer, error) {
+			return ui.NewVideoPlayer(newFakeMotionDecoder(0))
+		}, nil
 	}
 }
 
@@ -250,7 +253,7 @@ func TestMotionUnsupportedDisablesFutureLoads(t *testing.T) {
 	ch := make(chan func(), 8)
 	m := &motionArt{
 		clips: map[string]*motionClip{},
-		load: func(context.Context, string, int, int, motionSize) (*ui.VideoPlayer, error) {
+		load: func(context.Context, string, int, int, motionSize) (motionOpener, error) {
 			loads.Add(1)
 			return nil, video.ErrUnsupported
 		},
@@ -278,10 +281,12 @@ func TestMotionAsyncErrorDropsPlayerAndBacksOff(t *testing.T) {
 	var dec *fakeMotionDecoder
 	m := &motionArt{
 		clips: map[string]*motionClip{},
-		load: func(context.Context, string, int, int, motionSize) (*ui.VideoPlayer, error) {
+		load: func(context.Context, string, int, int, motionSize) (motionOpener, error) {
 			loads.Add(1)
-			dec = newFakeMotionDecoder(1)
-			return ui.NewVideoPlayer(dec)
+			return func() (*ui.VideoPlayer, error) {
+				dec = newFakeMotionDecoder(1)
+				return ui.NewVideoPlayer(dec)
+			}, nil
 		},
 		post:    func(fn func()) { ch <- fn },
 		players: 4,
@@ -333,7 +338,7 @@ func TestMotionStopCancelsInFlightAndAllowsResume(t *testing.T) {
 	var loads atomic.Int32
 	m := newMotionArt(func(fn func()) { ch <- fn })
 	m.players = 4
-	m.load = func(ctx context.Context, _ string, _, _ int, _ motionSize) (*ui.VideoPlayer, error) {
+	m.load = func(ctx context.Context, _ string, _, _ int, _ motionSize) (motionOpener, error) {
 		n := loads.Add(1)
 		if n == 1 {
 			started <- struct{}{}
@@ -341,7 +346,9 @@ func TestMotionStopCancelsInFlightAndAllowsResume(t *testing.T) {
 			canceled <- struct{}{}
 			return nil, ctx.Err()
 		}
-		return ui.NewVideoPlayer(newFakeMotionDecoder(0))
+		return func() (*ui.VideoPlayer, error) {
+			return ui.NewVideoPlayer(newFakeMotionDecoder(0))
+		}, nil
 	}
 	defer m.close()
 

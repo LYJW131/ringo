@@ -78,6 +78,10 @@ type artCache struct {
 	// wakes dynamic-URL elements (player bar, Now Playing, notch).
 	sigs map[string]*ui.Signal[int]
 	rev  *ui.Signal[int]
+	// mounted counts retained UI slots currently displaying each key so queued
+	// covers still on screen are never dropped as errArtStale.
+	mountedMu sync.Mutex
+	mounted   map[string]int
 }
 
 // artLimit is how many bytes of covers the cache keeps. A cover keeps its
@@ -89,6 +93,7 @@ const (
 	artFastSlots  = 12
 	artSlowSlots  = 4
 	artStaleAfter = 2 * time.Second
+	artMaxRetries = 3
 )
 
 var errArtStale = errors.New("cover scrolled out of view before fetch started")
@@ -121,11 +126,41 @@ func newArtCache(post func(func())) *artCache {
 		limit:   artLimit,
 		sigs:    map[string]*ui.Signal[int]{},
 		rev:     ui.NewSignal(0),
+		mounted: map[string]int{},
 	}
 }
 
+func (c *artCache) mountKey(key string) {
+	c.mountedMu.Lock()
+	if c.mounted == nil {
+		c.mounted = map[string]int{}
+	}
+	c.mounted[key]++
+	c.mountedMu.Unlock()
+}
+
+func (c *artCache) unmountKey(key string) {
+	c.mountedMu.Lock()
+	if n := c.mounted[key] - 1; n > 0 {
+		c.mounted[key] = n
+	} else {
+		delete(c.mounted, key)
+	}
+	c.mountedMu.Unlock()
+}
+
+func (c *artCache) isMounted(key string) bool {
+	c.mountedMu.Lock()
+	n := c.mounted[key]
+	c.mountedMu.Unlock()
+	return n > 0
+}
+
 // signal returns a per-key signal that bumps when key (or its base URL) lands
-// in the cache. Call in a component body (not inside a binding).
+// in the cache, and keeps key marked mounted until the caller's reactive owner
+// disposes (preventing errArtStale from abandoning on-screen covers and
+// scheduling transient-failure retries on the window's clock). Call in a
+// component body (not inside a binding).
 func (c *artCache) signal(key string) *ui.Signal[int] {
 	if c == nil || key == "" {
 		return nil
@@ -133,11 +168,47 @@ func (c *artCache) signal(key string) *ui.Signal[int] {
 	if c.sigs == nil {
 		c.sigs = map[string]*ui.Signal[int]{}
 	}
-	if sig, ok := c.sigs[key]; ok {
-		return sig
+	sig, ok := c.sigs[key]
+	if !ok {
+		sig = ui.NewSignal(0)
+		c.sigs[key] = sig
 	}
-	sig := ui.NewSignal(0)
-	c.sigs[key] = sig
+	c.mountKey(key)
+	var cancelRetry func()
+	winCtx := ui.Current()
+	ui.Watch(sig.Get, func(_, _ int) {
+		if cancelRetry != nil {
+			cancelRetry()
+			cancelRetry = nil
+		}
+		if c.busy[key] {
+			return
+		}
+		art := c.art[key]
+		if art == nil || !art.failed || art.retries > artMaxRetries || winCtx == nil {
+			return
+		}
+		wait := art.failedAt.Add(artRetryDelay(art.retries)).Sub(c.now())
+		if wait < 0 {
+			wait = 0
+		}
+		cancelRetry = winCtx.After(wait+10*time.Millisecond, func() {
+			cancelRetry = nil
+			if !c.isMounted(key) || c.busy[key] {
+				return
+			}
+			if cur := c.art[key]; cur != nil && cur.failed && cur.retries <= artMaxRetries && c.now().Sub(cur.failedAt) >= artRetryDelay(cur.retries) {
+				c.notify(key)
+			}
+		})
+	})
+	ui.OnCleanup(func() {
+		if cancelRetry != nil {
+			cancelRetry()
+			cancelRetry = nil
+		}
+		c.unmountKey(key)
+	})
 	return sig
 }
 
@@ -575,7 +646,7 @@ func (c *artCache) load(key string, l *artLoad, high, prefetch bool) {
 		} else {
 			release := c.sched.acquire(high)
 			defer release()
-			if !high && !prefetch && !l.pinned.Load() {
+			if !high && !prefetch && !l.pinned.Load() && !c.isMounted(key) {
 				if seen := l.lastSeen.Load(); seen > 0 && c.now().Sub(time.Unix(0, seen)) > artStaleAfter {
 					l.err = errArtStale
 					return

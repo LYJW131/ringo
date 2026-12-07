@@ -54,13 +54,18 @@ func addAccountTab(method string) int {
 // launch when signed out or whenever an action asks the listener to sign in.
 // It reuses the exact same three-way sign-in form as Settings -> Add Account.
 func (a *app) onboardingPage(p palette) {
+	tb := ui.Current().TitleBar()
 	ui.Shortcut(0, ui.KeyEscape, func() {
 		a.signIn.open.Set(false)
 		bump(a.signInRev)
 	})
-	top := max(48, topBar()+16)
 	ui.Box().Key("onboarding").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.bg)).DragWindow().Children(func() {
-		scroll := ui.ScrollView().Key("onboarding-scroll").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(top, 32, 40, 32))
+		scroll := ui.ScrollView().Key("onboarding-scroll").Style(
+			s.Width(s.Fill), s.Height(s.Fill),
+			s.Padding(func() s.Edges {
+				return s.Pad(max(48, topBarHeightFor(tb)+16), 32, 40, 32)
+			}),
+		)
 		scroll.Children(func() {
 			ui.Column().Style(s.AlignSelf(s.Center), s.Align(s.Center), s.Width(480), s.Gap(16)).Children(func() {
 				ui.Column().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
@@ -69,12 +74,7 @@ func (a *app) onboardingPage(p palette) {
 				})
 
 				ui.Column().Key("onboarding-card").Style(s.AlignSelf(s.Stretch), s.Padding(16, 18), s.Gap(14), s.Radius(12), s.Background(p.bg), s.BorderWidth(1), s.BorderColor(p.hairline)).Children(func() {
-					ui.Dynamic(func() {
-						a.addingRev.Get()
-						a.signInRev.Get()
-						a.settingsRev.Get()
-						a.accountAddForm(p, false)
-					})
+					a.accountAddForm(p, false)
 				})
 
 				skip := ui.ButtonBase().Key("not-now").Style(
@@ -113,7 +113,12 @@ func (a *app) accountFormGroups(p palette, editing bool) []settingsGroup {
 						bump(a.addingRev)
 					})
 					if editing {
-						regionBadge(p, accountMethodName(form.method))
+						ui.DynamicOn(func() string {
+							a.addingRev.Get()
+							return form.method
+						}, func(method string) {
+							regionBadge(p, accountMethodName(method))
+						})
 					}
 				})
 
@@ -136,8 +141,12 @@ func (a *app) accountAddForm(p palette, inSettings bool) {
 	if form.method == "" {
 		form.method = music.SignInMethodBuiltin
 	}
-	tab := addAccountTab(form.method)
-	tabSig := ui.NewSignal(tab)
+	tabSig := ui.NewSignal(addAccountTab(form.method))
+	ui.Watch(a.addingRev.Get, func(_, _ int) {
+		if want := addAccountTab(form.method); tabSig.Peek() != want {
+			tabSig.Set(want)
+		}
+	})
 	segmentedFull(tabSig, func(v int) {
 		form.err = ""
 		form.probeGen++
@@ -156,38 +165,77 @@ func (a *app) accountAddForm(p palette, inSettings bool) {
 		}
 		bump(a.addingRev)
 	}, T("Apple ID"), T("Web"), T("Remote Wrapper"))
-	a.addAccountTabFields(p, form, tab, inSettings)
+	ui.DynamicOn(tabSig.Get, func(tab int) {
+		a.addAccountTabFields(p, form, tab, inSettings)
+	})
 	a.accountFormStatus(p, form)
 }
 
 func (a *app) accountFormStatus(p palette, form *addingAccount) {
-	switch {
-	case form.busy && form.method == music.SignInMethodBuiltin && a.nativeRuntime.Active:
-		status, frac := T("Downloading built-in wrapper component…"), -1.0
-		switch a.nativeRuntime.Phase {
-		case "downloading":
-			if a.nativeRuntime.Total > 0 {
-				frac = float64(a.nativeRuntime.Done) / float64(a.nativeRuntime.Total)
-				status = Tf("Downloading built-in wrapper component (%.1f / %.1f MB)…",
-					float64(a.nativeRuntime.Done)/(1024*1024),
-					float64(a.nativeRuntime.Total)/(1024*1024))
-			}
-		case "verifying":
-			status = T("Verifying built-in wrapper component…")
-		case "unpacking":
-			status = T("Unpacking built-in wrapper component…")
+	type statusKind int
+	const (
+		statusNone statusKind = iota
+		statusNative
+		statusProbing
+		statusBusy
+		statusErr
+	)
+	ui.DynamicOn(func() statusKind {
+		a.addingRev.Get()
+		a.settingsRev.Get()
+		switch {
+		case form.busy && form.method == music.SignInMethodBuiltin && a.nativeRuntime.Active:
+			return statusNative
+		case form.remoteProbing:
+			return statusProbing
+		case form.busy && form.method != music.SignInMethodBuiltin:
+			return statusBusy
+		case form.err != "":
+			return statusErr
+		default:
+			return statusNone
 		}
-		ui.Column().Key("native-runtime-progress").Style(s.Gap(6)).Children(func() {
-			ui.Text(status).Style(s.FontSize(12), s.TextColor(p.muted))
-			ui.ProgressBar(frac).Style(s.Height(5))
-		})
-	case form.remoteProbing:
-		ui.Text(T("Connecting to wrapper…")).Style(s.FontSize(12), s.TextColor(p.muted))
-	case form.busy && form.method != music.SignInMethodBuiltin:
-		ui.Text(T("Signing in…")).Style(s.FontSize(12), s.TextColor(p.muted))
-	case form.err != "":
-		ui.Text(form.err).Style(s.FontSize(12), s.TextColor(p.accent), s.LineHeight(1.4))
-	}
+	}, func(kind statusKind) {
+		switch kind {
+		case statusNative:
+			statusText := func() string {
+				a.settingsRev.Get()
+				switch a.nativeRuntime.Phase {
+				case "downloading":
+					if a.nativeRuntime.Total > 0 {
+						return Tf("Downloading built-in wrapper component (%.1f / %.1f MB)…",
+							float64(a.nativeRuntime.Done)/(1024*1024),
+							float64(a.nativeRuntime.Total)/(1024*1024))
+					}
+				case "verifying":
+					return T("Verifying built-in wrapper component…")
+				case "unpacking":
+					return T("Unpacking built-in wrapper component…")
+				}
+				return T("Downloading built-in wrapper component…")
+			}
+			fracFn := func() float64 {
+				a.settingsRev.Get()
+				if a.nativeRuntime.Phase == "downloading" && a.nativeRuntime.Total > 0 {
+					return float64(a.nativeRuntime.Done) / float64(a.nativeRuntime.Total)
+				}
+				return -1.0
+			}
+			ui.Column().Key("native-runtime-progress").Style(s.Gap(6)).Children(func() {
+				ui.Text(statusText).Style(s.FontSize(12), s.TextColor(p.muted))
+				ui.ProgressBar(fracFn).Style(s.Height(5))
+			})
+		case statusProbing:
+			ui.Text(T("Connecting to wrapper…")).Style(s.FontSize(12), s.TextColor(p.muted))
+		case statusBusy:
+			ui.Text(T("Signing in…")).Style(s.FontSize(12), s.TextColor(p.muted))
+		case statusErr:
+			ui.Text(func() string {
+				a.addingRev.Get()
+				return form.err
+			}).Style(s.FontSize(12), s.TextColor(p.accent), s.LineHeight(1.4))
+		}
+	})
 }
 
 func (a *app) webSignInAction(p palette, inSettings bool) {
@@ -196,35 +244,46 @@ func (a *app) webSignInAction(p palette, inSettings bool) {
 
 func (a *app) webSignInActionWith(p palette, inSettings bool, start func()) {
 	d := &a.signIn
-	active := d.here == inSettings
-	waiting := active && d.waiting
-	if waiting {
-		text := T("Waiting for you to finish signing in…")
-		if a.signInWin != nil {
-			text = T("Continue in the window that opened.")
-		}
+	ui.Show(func() bool {
+		a.signInRev.Get()
+		return d.here == inSettings && d.waiting
+	}, func() {
 		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-			ui.Text(text).Style(s.FontSize(12.5), s.TextColor(p.muted), s.Grow(1), s.Shrink(1), s.MinWidth(0))
+			ui.Text(func() string {
+				a.signInRev.Get()
+				if a.signInWin != nil {
+					return T("Continue in the window that opened.")
+				}
+				return T("Waiting for you to finish signing in…")
+			}).Style(s.FontSize(12.5), s.TextColor(p.muted), s.Grow(1), s.Shrink(1), s.MinWidth(0))
 			ui.Button(T("Cancel")).Key("cancel-web").Style(s.NoShrink(true)).OnClick(func() {
 				a.cancelSignIn()
 			})
 		})
-		return
-	}
-	ui.PrimaryButton(T("Sign In on Apple's Page")).Key("web-sign-in").OnClick(func() {
-		start()
+	}, func() {
+		ui.PrimaryButton(T("Sign In on Apple's Page")).Key("web-sign-in").OnClick(func() {
+			start()
+		})
+		ui.Show(func() bool {
+			a.signInRev.Get()
+			return d.here == inSettings && d.err != ""
+		}, func() {
+			ui.Text(func() string {
+				a.signInRev.Get()
+				return d.err
+			}).Style(s.FontSize(12), s.TextColor(p.accent), s.LineHeight(1.4))
+		})
 	})
-	if active && d.err != "" {
-		ui.Text(d.err).Style(s.FontSize(12), s.TextColor(p.accent), s.LineHeight(1.4))
-	}
 }
 
 func (a *app) addAccountTabFields(p palette, form *addingAccount, tab int, inSettings bool) {
+	trackSpace := !inSettings
 	switch tab {
 	case 0:
 		ui.Text(T("Sign in with Apple ID, password and verification code in the app. Plays lossless.")).
 			Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4))
 		ready := func() bool {
+			a.addingRev.Get()
 			return strings.TrimSpace(form.appleID.Get()) != "" && form.password.Get() != "" && (!form.needsCode || strings.TrimSpace(form.code.Get()) != "")
 		}
 		doSubmit := func() {
@@ -232,23 +291,32 @@ func (a *app) addAccountTabFields(p palette, form *addingAccount, tab int, inSet
 				a.addAccount(music.SignInMethodBuiltin, form.fields())
 			}
 		}
-		accountInput(p, "apple-id", T("Apple ID"), form.appleID, false, !form.needsCode, doSubmit)
-		accountInput(p, "password", T("Password"), form.password, true, false, doSubmit)
-		if form.needsCode {
-			accountInput(p, "code", T("Verification Code"), form.code, false, true, doSubmit)
-		}
-		label := T("Sign In")
-		if form.needsCode {
-			label = T("Verify")
-		}
-		if form.busy {
-			if a.nativeRuntime.Active {
-				label = T("Preparing…")
-			} else {
-				label = T("Signing in…")
+		a.accountInput(p, "apple-id", T("Apple ID"), form.appleID, false, !form.needsCode, trackSpace, doSubmit)
+		a.accountInput(p, "password", T("Password"), form.password, true, false, trackSpace, doSubmit)
+		ui.Show(func() bool {
+			a.addingRev.Get()
+			return form.needsCode
+		}, func() {
+			a.accountInput(p, "code", T("Verification Code"), form.code, false, true, trackSpace, doSubmit)
+		})
+		labelFn := func() string {
+			a.addingRev.Get()
+			a.settingsRev.Get()
+			if form.busy {
+				if a.nativeRuntime.Active {
+					return T("Preparing…")
+				}
+				return T("Signing in…")
 			}
+			if form.needsCode {
+				return T("Verify")
+			}
+			return T("Sign In")
 		}
-		ui.PrimaryButton(label).Key("submit").Disabled(func() bool { return form.busy || !ready() }).OnClick(doSubmit)
+		ui.PrimaryButton(labelFn).Key("submit").Disabled(func() bool {
+			a.addingRev.Get()
+			return form.busy || !ready()
+		}).OnClick(doSubmit)
 
 	case 1:
 		ui.Text(T("Sign in on Apple's page. Plays AAC.")).
@@ -264,18 +332,24 @@ func (a *app) addAccountTabFields(p palette, form *addingAccount, tab int, inSet
 			form.err = ""
 			bump(a.addingRev)
 		})
-		if form.showToken || form.method == music.SignInMethodToken {
+		ui.Show(func() bool {
+			a.addingRev.Get()
+			return form.showToken || form.method == music.SignInMethodToken
+		}, func() {
 			ready := func() bool { return strings.TrimSpace(form.token.Get()) != "" }
 			doSubmit := func() {
 				if !form.busy && strings.TrimSpace(form.token.Peek()) != "" {
 					a.addAccount(music.SignInMethodToken, form.fields())
 				}
 			}
-			accountInput(p, "token", T("Media User Token"), form.token, true, false, doSubmit)
+			a.accountInput(p, "token", T("Media User Token"), form.token, true, false, trackSpace, doSubmit)
 			ui.Text(T("For passkey or security key accounts: paste the media-user-token cookie from music.apple.com.")).
 				Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4))
-			ui.PrimaryButton(T("Add Account")).Key("submit").Disabled(func() bool { return form.busy || !ready() }).OnClick(doSubmit)
-		}
+			ui.PrimaryButton(T("Add Account")).Key("submit").Disabled(func() bool {
+				a.addingRev.Get()
+				return form.busy || !ready()
+			}).OnClick(doSubmit)
+		})
 
 	case 2:
 		a.remoteWrapperStepFields(p, form, inSettings)
@@ -283,141 +357,186 @@ func (a *app) addAccountTabFields(p palette, form *addingAccount, tab int, inSet
 }
 
 func (a *app) remoteWrapperStepFields(p palette, form *addingAccount, inSettings bool) {
-	if !form.remoteConnected {
-		ui.Text(T("Connect to a remote wrapper first to choose from its accounts, or sign in with your own account for lossless decryption.")).
-			Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4))
-		ready := func() bool { return strings.TrimSpace(form.wrapper.Get()) != "" }
-		doConnect := func() {
-			if !form.remoteProbing && !form.busy && strings.TrimSpace(form.wrapper.Peek()) != "" {
-				a.probeRemoteWrapper()
+	trackSpace := !inSettings
+	type remoteStepKey struct {
+		connected bool
+		url       string
+		readyCnt  int
+	}
+	ui.DynamicOn(func() remoteStepKey {
+		a.addingRev.Get()
+		if !form.remoteConnected {
+			return remoteStepKey{}
+		}
+		ready := 0
+		for _, acct := range form.remoteAccounts {
+			if acct.Ready {
+				ready++
 			}
 		}
-		accountInput(p, "wrapper", T("Wrapper Address"), form.wrapper, false, false, doConnect)
-		accountInput(p, "key", T("Wrapper Key (optional)"), form.key, true, false, doConnect)
-		label := T("Connect")
-		if form.remoteProbing {
-			label = T("Connecting…")
-		}
-		ui.PrimaryButton(label).Key("connect").Disabled(func() bool { return form.remoteProbing || form.busy || !ready() }).OnClick(doConnect)
-		return
-	}
-
-	wrapperURL := form.remoteURL
-	if wrapperURL == "" {
-		wrapperURL = strings.TrimRight(strings.TrimSpace(form.wrapper.Peek()), "/")
-	}
-
-	// Step 2 header: show connected address and let the user go back to edit it.
-	ui.Row().Key("remote-connected-bar").Style(s.Padding(8, 12), s.Gap(10), s.Align(s.Center), s.Radius(8), s.Background(p.hover)).Children(func() {
-		ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-			ui.Text(T("Connected to Remote Wrapper")).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(p.muted))
-			ui.Text(wrapperURL).Style(s.FontSize(12.5), s.SingleLine(true), s.TextColor(p.text))
-		})
-		ui.Button(T("Change")).Key("change-remote").Disabled(form.busy).Style(s.NoShrink(true)).OnClick(func() {
-			if a.signIn.here == inSettings && a.signIn.waiting {
-				a.cancelSignIn()
-			}
-			form.probeGen++
-			form.remoteConnected = false
-			form.remoteAccounts = nil
-			form.remoteSelected = nil
-			form.remoteOwnAccount = false
-			form.showToken = false
-			form.token.Set("")
-			form.err = ""
-			bump(a.addingRev)
-		})
-	})
-
-	readyIdx := make([]int, 0, len(form.remoteAccounts))
-	for i, acct := range form.remoteAccounts {
-		if acct.Ready {
-			readyIdx = append(readyIdx, i)
-		}
-	}
-
-	if len(readyIdx) > 0 {
-		ui.Text(T("Select accounts to add from this wrapper:")).Style(s.FontSize(12), s.TextColor(p.muted))
-		ui.Column().Key("remote-account-list").Style(s.Radius(10), s.BorderWidth(1), s.BorderColor(p.hairline), s.Overflow(s.Clip)).Children(func() {
-			for pos, idx := range readyIdx {
-				if pos > 0 {
-					ui.Box().Style(s.Height(1), s.Background(p.hairline))
+		return remoteStepKey{connected: true, url: form.remoteURL, readyCnt: ready}
+	}, func(st remoteStepKey) {
+		if !st.connected {
+			ui.Text(T("Connect to a remote wrapper first to choose from its accounts, or sign in with your own account for lossless decryption.")).
+				Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4))
+			ready := func() bool { return strings.TrimSpace(form.wrapper.Get()) != "" }
+			doConnect := func() {
+				if !form.remoteProbing && !form.busy && strings.TrimSpace(form.wrapper.Peek()) != "" {
+					a.probeRemoteWrapper()
 				}
-				i := idx
-				acct := form.remoteAccounts[i]
-				checked := form.remoteSelected[i]
-				label := remoteAccountLabel(acct)
-				row := ui.ButtonBase().Key("remote-acct:"+strconv.Itoa(i)).Style(
-					s.AlignSelf(s.Stretch), s.Padding(10, 12), s.Gap(10), s.Align(s.Center), s.Justify(s.Start),
-					s.Background(s.Transparent), s.Hover(s.Background(p.hover)),
-				).FocusRing(false).Label(label)
-				row.Children(func() {
-					if checked {
-						ui.Box().Style(s.Width(16), s.Height(16), s.Radius(4), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Background(p.accent)).Children(func() {
-							ui.Icon(iconCheck).Style(s.Width(11), s.Height(11), s.TextColor(s.RGB(255, 255, 255)))
+			}
+			a.accountInput(p, "wrapper", T("Wrapper Address"), form.wrapper, false, false, trackSpace, doConnect)
+			a.accountInput(p, "key", T("Wrapper Key (optional)"), form.key, true, false, trackSpace, doConnect)
+			ui.PrimaryButton(func() string {
+				a.addingRev.Get()
+				if form.remoteProbing {
+					return T("Connecting…")
+				}
+				return T("Connect")
+			}).Key("connect").Disabled(func() bool {
+				a.addingRev.Get()
+				return form.remoteProbing || form.busy || !ready()
+			}).OnClick(doConnect)
+			return
+		}
+
+		wrapperURL := form.remoteURL
+		if wrapperURL == "" {
+			wrapperURL = strings.TrimRight(strings.TrimSpace(form.wrapper.Peek()), "/")
+		}
+
+		// Step 2 header: show connected address and let the user go back to edit it.
+		ui.Row().Key("remote-connected-bar").Style(s.Padding(8, 12), s.Gap(10), s.Align(s.Center), s.Radius(8), s.Background(p.hover)).Children(func() {
+			ui.Column().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+				ui.Text(T("Connected to Remote Wrapper")).Style(s.FontSize(11.5), s.FontWeight(500), s.TextColor(p.muted))
+				ui.Text(wrapperURL).Style(s.FontSize(12.5), s.SingleLine(true), s.TextColor(p.text))
+			})
+			ui.Button(T("Change")).Key("change-remote").Disabled(func() bool {
+				a.addingRev.Get()
+				return form.busy
+			}).Style(s.NoShrink(true)).OnClick(func() {
+				if a.signIn.here == inSettings && a.signIn.waiting {
+					a.cancelSignIn()
+				}
+				form.probeGen++
+				form.remoteConnected = false
+				form.remoteAccounts = nil
+				form.remoteSelected = nil
+				form.remoteOwnAccount = false
+				form.showToken = false
+				form.token.Set("")
+				form.err = ""
+				bump(a.addingRev)
+			})
+		})
+
+		readyIdx := make([]int, 0, len(form.remoteAccounts))
+		for i, acct := range form.remoteAccounts {
+			if acct.Ready {
+				readyIdx = append(readyIdx, i)
+			}
+		}
+
+		if len(readyIdx) > 0 {
+			ui.Text(T("Select accounts to add from this wrapper:")).Style(s.FontSize(12), s.TextColor(p.muted))
+			ui.Column().Key("remote-account-list").Style(s.Radius(10), s.BorderWidth(1), s.BorderColor(p.hairline), s.Overflow(s.Clip)).Children(func() {
+				for pos, idx := range readyIdx {
+					if pos > 0 {
+						ui.Box().Style(s.Height(1), s.Background(p.hairline))
+					}
+					i := idx
+					acct := form.remoteAccounts[i]
+					label := remoteAccountLabel(acct)
+					isChecked := func() bool {
+						a.addingRev.Get()
+						return form.remoteSelected[i]
+					}
+					row := ui.ButtonBase().Key("remote-acct:"+strconv.Itoa(i)).Style(
+						s.AlignSelf(s.Stretch), s.Padding(10, 12), s.Gap(10), s.Align(s.Center), s.Justify(s.Start),
+						s.Background(s.Transparent), s.Hover(s.Background(p.hover)),
+					).FocusRing(false).Label(label)
+					row.Children(func() {
+						ui.Show(isChecked, func() {
+							ui.Box().Style(s.Width(16), s.Height(16), s.Radius(4), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Background(p.accent)).Children(func() {
+								ui.Icon(iconCheck).Style(s.Width(11), s.Height(11), s.TextColor(s.RGB(255, 255, 255)))
+							})
+						}, func() {
+							ui.Box().Style(s.Width(16), s.Height(16), s.Radius(4), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(1.5), s.BorderColor(p.muted))
 						})
-					} else {
-						ui.Box().Style(s.Width(16), s.Height(16), s.Radius(4), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(1.5), s.BorderColor(p.muted))
-					}
-					ui.Text(label).Style(s.FontSize(13), s.SingleLine(true), s.Grow(1), s.Shrink(1), s.MinWidth(0))
-					if acct.Region != "" {
-						regionBadge(p, strings.ToUpper(acct.Region))
-					}
-				})
-				row.OnClick(func() {
-					if form.remoteSelected == nil {
-						form.remoteSelected = map[int]bool{}
-					}
-					form.remoteSelected[i] = !checked
-					form.err = ""
-					bump(a.addingRev)
-				})
-			}
-		})
-
-		selectors := make([]string, 0, len(readyIdx))
-		for _, idx := range readyIdx {
-			if form.remoteSelected[idx] {
-				acct := form.remoteAccounts[idx]
-				sel := acct.ID
-				if sel == "" {
-					sel = acct.Name
+						ui.Text(label).Style(s.FontSize(13), s.SingleLine(true), s.Grow(1), s.Shrink(1), s.MinWidth(0))
+						if acct.Region != "" {
+							regionBadge(p, strings.ToUpper(acct.Region))
+						}
+					})
+					row.OnClick(func() {
+						if form.remoteSelected == nil {
+							form.remoteSelected = map[int]bool{}
+						}
+						form.remoteSelected[i] = !form.remoteSelected[i]
+						form.err = ""
+						bump(a.addingRev)
+					})
 				}
-				selectors = append(selectors, sel)
+			})
+
+			selectedSelectors := func() []string {
+				selectors := make([]string, 0, len(readyIdx))
+				for _, idx := range readyIdx {
+					if form.remoteSelected[idx] {
+						acct := form.remoteAccounts[idx]
+						sel := acct.ID
+						if sel == "" {
+							sel = acct.Name
+						}
+						selectors = append(selectors, sel)
+					}
+				}
+				return selectors
 			}
-		}
-		btnLabel := T("Add Selected Accounts")
-		if len(selectors) == 1 {
-			btnLabel = T("Add Account")
-		} else if len(selectors) > 1 {
-			btnLabel = Tf("Add %d Accounts", len(selectors))
-		}
-		ui.PrimaryButton(btnLabel).Key("add-selected").Disabled(form.busy || len(selectors) == 0).OnClick(func() {
-			a.addRemoteWrapperAccounts(wrapperURL, form.key.Peek(), selectors)
-		})
+			ui.PrimaryButton(func() string {
+				a.addingRev.Get()
+				n := len(selectedSelectors())
+				if n == 1 {
+					return T("Add Account")
+				}
+				if n > 1 {
+					return Tf("Add %d Accounts", n)
+				}
+				return T("Add Selected Accounts")
+			}).Key("add-selected").Disabled(func() bool {
+				a.addingRev.Get()
+				return form.busy || len(selectedSelectors()) == 0
+			}).OnClick(func() {
+				a.addRemoteWrapperAccounts(wrapperURL, form.key.Peek(), selectedSelectors())
+			})
 
-		ui.Box().Style(s.Height(1), s.Background(p.hairline))
-		toggle := ui.ButtonBase().Key("toggle-remote-own").Style(s.AlignSelf(s.Start), s.Padding(2, 0), s.Gap(6), s.Align(s.Center)).FocusRing(false).Label(T("Or use your own Apple account (decrypt only)"))
-		toggle.Children(func() {
-			ui.Text(T("Or use your own Apple account (decrypt only)")).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(p.accent))
-		})
-		toggle.OnClick(func() {
-			form.remoteOwnAccount = !form.remoteOwnAccount
-			form.err = ""
-			bump(a.addingRev)
-		})
-		if form.remoteOwnAccount {
-			a.remoteDecryptOnlySignIn(p, form, inSettings, wrapperURL)
+			ui.Box().Style(s.Height(1), s.Background(p.hairline))
+			toggle := ui.ButtonBase().Key("toggle-remote-own").Style(s.AlignSelf(s.Start), s.Padding(2, 0), s.Gap(6), s.Align(s.Center)).FocusRing(false).Label(T("Or use your own Apple account (decrypt only)"))
+			toggle.Children(func() {
+				ui.Text(T("Or use your own Apple account (decrypt only)")).Style(s.FontSize(12.5), s.FontWeight(500), s.TextColor(p.accent))
+			})
+			toggle.OnClick(func() {
+				form.remoteOwnAccount = !form.remoteOwnAccount
+				form.err = ""
+				bump(a.addingRev)
+			})
+			ui.Show(func() bool {
+				a.addingRev.Get()
+				return form.remoteOwnAccount
+			}, func() {
+				a.remoteDecryptOnlySignIn(p, form, inSettings, wrapperURL)
+			})
+			return
 		}
-		return
-	}
 
-	ui.Text(T("This wrapper provides no ready accounts. Sign in with your own Apple account and this wrapper will only decrypt lossless audio.")).
-		Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4))
-	a.remoteDecryptOnlySignIn(p, form, inSettings, wrapperURL)
+		ui.Text(T("This wrapper provides no ready accounts. Sign in with your own Apple account and this wrapper will only decrypt lossless audio.")).
+			Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4))
+		a.remoteDecryptOnlySignIn(p, form, inSettings, wrapperURL)
+	})
 }
 
 func (a *app) remoteDecryptOnlySignIn(p palette, form *addingAccount, inSettings bool, wrapperURL string) {
+	trackSpace := !inSettings
 	a.webSignInActionWith(p, inSettings, func() {
 		a.startRemoteWebSignIn(inSettings, wrapperURL, form.key.Peek())
 	})
@@ -431,7 +550,10 @@ func (a *app) remoteDecryptOnlySignIn(p palette, form *addingAccount, inSettings
 		form.err = ""
 		bump(a.addingRev)
 	})
-	if form.showToken {
+	ui.Show(func() bool {
+		a.addingRev.Get()
+		return form.showToken
+	}, func() {
 		ready := func() bool { return strings.TrimSpace(form.token.Get()) != "" }
 		doSubmit := func() {
 			if !form.busy && strings.TrimSpace(form.token.Peek()) != "" {
@@ -440,11 +562,14 @@ func (a *app) remoteDecryptOnlySignIn(p palette, form *addingAccount, inSettings
 				a.addAccount(music.SignInMethodRemoteToken, fields)
 			}
 		}
-		accountInput(p, "token", T("Media User Token"), form.token, true, false, doSubmit)
+		a.accountInput(p, "token", T("Media User Token"), form.token, true, false, trackSpace, doSubmit)
 		ui.Text(T("For passkey or security key accounts: paste the media-user-token cookie from music.apple.com.")).
 			Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4))
-		ui.PrimaryButton(T("Add Account")).Key("submit-remote-token").Disabled(func() bool { return form.busy || !ready() }).OnClick(doSubmit)
-	}
+		ui.PrimaryButton(T("Add Account")).Key("submit-remote-token").Disabled(func() bool {
+			a.addingRev.Get()
+			return form.busy || !ready()
+		}).OnClick(doSubmit)
+	})
 }
 
 func remoteAccountLabel(acct music.RemoteWrapperAccount) string {
@@ -464,42 +589,57 @@ func remoteAccountLabel(acct music.RemoteWrapperAccount) string {
 }
 
 func (a *app) editAccountFields(p palette, form *addingAccount) {
-	doSave := func() {
-		if !form.busy && accountFormReadyPeek(form) {
-			a.updateAccount(form.editing, form.fields())
+	type editKey struct {
+		editing string
+		method  string
+	}
+	ui.DynamicOn(func() editKey {
+		a.addingRev.Get()
+		return editKey{editing: form.editing, method: form.method}
+	}, func(k editKey) {
+		doSave := func() {
+			if !form.busy && accountFormReadyPeek(form) {
+				a.updateAccount(form.editing, form.fields())
+			}
 		}
-	}
-	switch form.method {
-	case music.SignInMethodWeb:
-		ui.Text(T("The account signs in on Apple's page. It plays AAC.")).
-			Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4))
-		a.webSignInAction(p, true)
-		return
-	case music.SignInMethodToken:
-		accountInput(p, "token", T("Media User Token"), form.token, true, false, doSave)
-		ui.Text(T("For passkey or security key accounts: paste the media-user-token cookie from music.apple.com.")).
-			Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4))
-	case music.SignInMethodRemote:
-		accountInput(p, "wrapper", T("Wrapper Address"), form.wrapper, false, false, doSave)
-		accountInput(p, "key", T("Wrapper Key (optional)"), form.key, true, false, doSave)
-		accountInput(p, "selector", T("Account (optional, Apple ID or instance ID)"), form.selector, false, false, doSave)
-		ui.Text(T("Leave Account empty to use the wrapper's only or first ready account.")).Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4))
-	case music.SignInMethodRemoteToken:
-		accountInput(p, "wrapper", T("Wrapper Address"), form.wrapper, false, false, doSave)
-		accountInput(p, "key", T("Wrapper Key (optional)"), form.key, true, false, doSave)
-		accountInput(p, "token", T("Media User Token"), form.token, true, false, doSave)
-		ui.Text(T("The token is the account. The wrapper only decrypts lossless audio.")).Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4))
-	case music.SignInMethodBuiltin:
-		ui.Text(T("An Apple ID account signs in inside the app and has nothing to edit.")).Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4))
-		return
-	}
-	ui.PrimaryButton(T("Save")).Key("submit").Disabled(func() bool { return form.busy || !accountFormReady(form) }).OnClick(doSave)
+		switch k.method {
+		case music.SignInMethodWeb:
+			ui.Text(T("The account signs in on Apple's page. It plays AAC.")).
+				Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4))
+			a.webSignInAction(p, true)
+			return
+		case music.SignInMethodToken:
+			a.accountInput(p, "token", T("Media User Token"), form.token, true, false, false, doSave)
+			ui.Text(T("For passkey or security key accounts: paste the media-user-token cookie from music.apple.com.")).
+				Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4))
+		case music.SignInMethodRemote:
+			a.accountInput(p, "wrapper", T("Wrapper Address"), form.wrapper, false, false, false, doSave)
+			a.accountInput(p, "key", T("Wrapper Key (optional)"), form.key, true, false, false, doSave)
+			a.accountInput(p, "selector", T("Account (optional, Apple ID or instance ID)"), form.selector, false, false, false, doSave)
+			ui.Text(T("Leave Account empty to use the wrapper's only or first ready account.")).Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4))
+		case music.SignInMethodRemoteToken:
+			a.accountInput(p, "wrapper", T("Wrapper Address"), form.wrapper, false, false, false, doSave)
+			a.accountInput(p, "key", T("Wrapper Key (optional)"), form.key, true, false, false, doSave)
+			a.accountInput(p, "token", T("Media User Token"), form.token, true, false, false, doSave)
+			ui.Text(T("The token is the account. The wrapper only decrypts lossless audio.")).Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4))
+		case music.SignInMethodBuiltin:
+			ui.Text(T("An Apple ID account signs in inside the app and has nothing to edit.")).Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4))
+			return
+		}
+		ui.PrimaryButton(T("Save")).Key("submit").Disabled(func() bool {
+			a.addingRev.Get()
+			return form.busy || !accountFormReady(form)
+		}).OnClick(doSave)
+	})
 }
 
-func accountInput(p palette, key, label string, value *ui.Signal[string], secret, autoFocus bool, onSubmit func()) {
+func (a *app) accountInput(p palette, key, label string, value *ui.Signal[string], secret, autoFocus, trackSpace bool, onSubmit func()) {
 	ui.Column().Key(key).Style(s.Gap(4)).Children(func() {
 		ui.Text(label).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(p.muted))
 		in := ui.TextInput(value)
+		if trackSpace {
+			a.trackTextInput(in.Element)
+		}
 		if secret {
 			in.Password(true)
 		}

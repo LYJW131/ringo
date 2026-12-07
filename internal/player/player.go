@@ -129,7 +129,7 @@ func New(post func(func())) *Player {
 				}
 			})
 		},
-		Buffering: func(engine.BufferingEvent) { post(func() {}) },
+		Buffering: func(engine.BufferingEvent) { post(func() { p.notifyUI() }) },
 	}, engine.WithFades(), engine.WithSpectrum())
 	p.engine().SetVolume(p.volume)
 	// The media keys, and the controls of Control Center.
@@ -199,6 +199,7 @@ func (p *Player) ended() {
 		if _, err := p.engine().Resume(); err == nil {
 			p.started(music.Started, 0)
 		}
+		p.sync()
 		return
 	}
 	if p.at+1 >= len(p.order) && p.awaitMore() {
@@ -283,6 +284,7 @@ func (p *Player) PlayRadio(name string, tracks []music.Track, feed func(got func
 func (p *Player) AttachRadio(name string, feed func(got func([]music.Track))) {
 	p.endRadio()
 	p.radio, p.feed = name, feed
+	p.notifyUI()
 	p.refill()
 }
 
@@ -342,6 +344,9 @@ func (p *Player) refill() {
 		}
 		switch {
 		case !p.awaiting:
+			if len(p.order) > n {
+				p.notifyUI()
+			}
 		case p.at+1 < len(p.order):
 			p.awaiting = false
 			p.load(p.at + 1)

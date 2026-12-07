@@ -128,7 +128,9 @@ func (a *app) backdrop(artFn func() (*artwork, style.Color)) {
 	c := ui.Current()
 	pl := a.pl
 	box := ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).PassThrough(true).Draw(func(p *ui.Painter, r ui.Rect) {
-		art, tint := artFn()
+		var art *artwork
+		var tint style.Color
+		ui.Untrack(func() int { art, tint = artFn(); return 0 })
 		fog := a.settings.Fog
 		still := p.Preferences().ReduceMotion
 		// The CPU, drawing the fog for want of a GPU, paints far fewer
@@ -324,5 +326,10 @@ func (a *app) backdropOver(p *ui.Painter, win, band ui.Rect, alpha func(t float3
 		if before > 0 {
 			p.ImageRegion(bd.before.Bitmap(), src, dst, ui.ImageOptions{Tint: white.Alpha(o * before)})
 		}
+	}
+	if before > 0 {
+		p.RepaintNext()
+	} else if bd.fog && p.Accelerated() && !p.Preferences().ReduceMotion && (bd.speed > 0 || bd.level.group(0, 6) > 0.004) {
+		p.RepaintAfter(backdropFrame)
 	}
 }

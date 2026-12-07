@@ -39,6 +39,7 @@ type appSignals struct {
 	namingRev   *ui.Signal[int]
 	deletingRev *ui.Signal[int]
 	langSig     *ui.Signal[string]
+	textFocused *ui.Signal[int]
 	askQueued   bool
 }
 
@@ -167,9 +168,37 @@ func (a *app) initSignals() {
 		a.addingRev = ui.NewSignal(0)
 		a.namingRev = ui.NewSignal(0)
 		a.deletingRev = ui.NewSignal(0)
+	}
+	if a.langSig == nil {
 		a.langSig = ui.NewSignal("")
 	}
+	if a.textFocused == nil {
+		a.textFocused = ui.NewSignal(0)
+	}
+	if a.lyricGPU == nil {
+		a.lyricGPU = ui.NewSignal(false)
+	}
 	a.initDialogSignals()
+}
+
+// trackTextInput counts focused text inputs reactively so global Space
+// play/pause yields to Search, Library filter, and onboarding fields without
+// overwriting any element's own OnFocus handler.
+func (a *app) trackTextInput(el ui.Element) {
+	held := false
+	update := func(on bool) {
+		if on == held {
+			return
+		}
+		held = on
+		if on {
+			a.textFocused.Set(a.textFocused.Peek() + 1)
+		} else if n := a.textFocused.Peek(); n > 0 {
+			a.textFocused.Set(n - 1)
+		}
+	}
+	ui.Watch(el.Focused, func(on, _ bool) { update(on) })
+	ui.OnCleanup(func() { update(false) })
 }
 
 func (a *app) bumpNav()      { bump(a.navRev) }

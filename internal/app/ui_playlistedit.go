@@ -719,20 +719,17 @@ func (a *app) playlistNameDialog() {
 				}
 				return T("Create")
 			}
-			empty := func() bool { return strings.TrimSpace(d.name.Get()) == "" }
+			disabled := func() bool {
+				a.namingRev.Get()
+				return d.busy || strings.TrimSpace(d.name.Get()) == ""
+			}
 			ok := ui.ButtonBase().Key("submit").Style(
 				style.Height(36), style.Padding(0, 18, 0, 18), style.Gap(8), style.Radius(999),
 				style.Align(style.Center), style.TextColor(p.onAccent), style.Background(p.accent),
 				style.Hover(style.Background(pillHoverColor(p.accent))),
 				style.Pressed(style.Scale(0.96)),
 				ui.Animate(&ui.Transition{Colors: true, Pose: true, Animation: ui.Snappy}),
-				ui.LiveOpacity(func() float32 {
-					if empty() {
-						return 0.5
-					}
-					return 1
-				}),
-			).Disabled(empty).OnClick(a.submitName)
+			).Disabled(disabled).OnClick(a.submitName)
 			ok.Children(func() {
 				ui.Text(actionLabel).Style(style.FontSize(14), style.FontWeight(600), style.SingleLine(true))
 			})

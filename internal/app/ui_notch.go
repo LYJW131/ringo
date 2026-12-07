@@ -572,8 +572,12 @@ func (n *notch) levels(tr *music.Track, w, h float32, count int) {
 			p.AnimationFrame()
 		}
 	})
+	artSig := a.art.signal(sized(tr.Album.ImageURL, 96))
 	ui.Effect(func() {
 		a.playRev.Get()
+		if artSig != nil {
+			artSig.Get()
+		}
 		box.Repaint()
 	})
 }
@@ -617,16 +621,19 @@ func (n *notch) expanded(tr *music.Track, openAnim, wAnim *ui.Animated) {
 			a.likeButtonAs(tr, 17, white.Alpha(0.6), bareLook).Key("like")
 			n.levels(tr, 26, 22, 5)
 		})
+		n.scrub.ensure()
 		ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
 			ui.Text(func() string {
 				a.playRev.Get()
 				a.playPosRev.Get()
+				n.scrub.rev.Get()
 				return clock(n.scrub.at(pl))
 			}).Style(style.FontSize(10.5), style.FontFeatures("tnum"), style.TextColor(white.Alpha(0.5)), style.Width(30))
-			a.scrubber(&n.scrub, glassBar(4, 7), 14, style.Color{}).Key("notch-scrub").Style(style.Grow(1))
+			a.scrubber(&n.scrub, glassBar(4, 7), 14, nil).Key("notch-scrub").Style(style.Grow(1))
 			ui.Text(func() string {
 				a.playRev.Get()
 				a.playPosRev.Get()
+				n.scrub.rev.Get()
 				return "-" + clock(pl.Duration()-n.scrub.at(pl))
 			}).Style(style.FontSize(10.5), style.FontFeatures("tnum"), style.TextColor(white.Alpha(0.5)), style.Width(34), style.TextAlign(style.End))
 		})

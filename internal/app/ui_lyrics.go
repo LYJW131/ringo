@@ -33,7 +33,7 @@ type lyricsViewKey struct {
 	extra  string
 }
 
-func (a *app) lyricsPane(h float32) {
+func (a *app) lyricsPane() {
 	pl := a.pl
 	key := func() lyricsViewKey {
 		a.playRev.Get()
@@ -76,14 +76,18 @@ func (a *app) lyricsPane(h float32) {
 			a.stillLines(lines, linesStyle{size: 24, weight: 700, lineHeight: 1.35}, 96)
 			return
 		}
-		a.timedLyricsView(lines, h, linesStyle{size: 30, weight: 800, lineHeight: 1.25})
+		a.timedLyricsView(lines, linesStyle{size: 30, weight: 800, lineHeight: 1.25})
 	})
 }
 
-func (a *app) timedLyricsView(lines []lyrics.Line, h float32, st linesStyle) {
+func (a *app) timedLyricsView(lines []lyrics.Line, st linesStyle) {
 	c := ui.Current()
 	pl := a.pl
-	scroll := ui.ScrollView().Key("lyrics").Style(style.Grow(1), style.Padding(0, 8, h*0.5, 0)).TrackScroll(a.lyricScroll)
+	winSz := c.Size()
+	scroll := ui.ScrollView().Key("lyrics").Style(
+		style.Grow(1),
+		style.Dynamic(func() style.Attr { return style.Padding(0, 8, winSz.Get().Height*0.5, 0) }),
+	).TrackScroll(a.lyricScroll)
 	scrollSize := scroll.Size()
 	fadeEdges(scroll, a.lyricScroll, scrollSize)
 
@@ -131,7 +135,6 @@ func (a *app) timedLyricsView(lines []lyrics.Line, h float32, st linesStyle) {
 			})
 		}
 	}
-	syncFocus()
 	ui.Watch(a.playRev.Get, func(_, _ int) {
 		syncFocus()
 	})
@@ -188,6 +191,8 @@ func (a *app) timedLyricsView(lines []lyrics.Line, h float32, st linesStyle) {
 		a.lyricType.set(lines, 520, st, a.settings.lyricsExtra())
 	}
 
+	var alignLoop *ui.FrameLoop
+	var forceAlign bool
 	lineEls := make([]ui.Element, len(lines))
 	scroll.Children(func() {
 		ui.Box().Key("head").Style(style.Height(func() float32 {
@@ -197,8 +202,16 @@ func (a *app) timedLyricsView(lines []lyrics.Line, h float32, st linesStyle) {
 			ui.Column().Style(style.Gap(6)).Children(func() {
 				for i := range lines {
 					lineEls[i] = a.lyricLine(lines, i, focusSig, browsingSig, waveNow, func() {
+						if cancelBrowse != nil {
+							cancelBrowse()
+							cancelBrowse = nil
+						}
 						a.lyricFlow.browse = time.Time{}
 						browsingSig.Set(false)
+						forceAlign = true
+						if alignLoop != nil {
+							alignLoop.Start()
+						}
 					})
 				}
 			})
@@ -213,13 +226,12 @@ func (a *app) timedLyricsView(lines []lyrics.Line, h float32, st linesStyle) {
 		rev      int
 		sz       ui.Size
 	}
-	var alignLoop *ui.FrameLoop
 	alignLoop = ui.OnFrame(func(fr ui.Frame) bool {
 		if browsingSig.Peek() {
 			return false
 		}
 		f := focusSig.Peek()
-		if a.lyricFlow.seen && a.lyricFlow.focus == f {
+		if !forceAlign && a.lyricFlow.seen && a.lyricFlow.focus == f {
 			return false
 		}
 		box := scroll.Bounds()
@@ -237,6 +249,7 @@ func (a *app) timedLyricsView(lines []lyrics.Line, h float32, st linesStyle) {
 			}
 			target = lb.Y - box.Y + a.lyricScroll.Y() + lyricBreath - box.H*lyricFocusY
 		}
+		forceAlign = false
 		a.lyricFlow.to(f, min(max(0, target), a.lyricScroll.MaxY()))
 		a.bars.note("lyrics", barPlace{of: a.lyricTrack, y: a.lyricScroll.Y(), last: -1})
 		var moving bool
@@ -260,9 +273,15 @@ func (a *app) timedLyricsView(lines []lyrics.Line, h float32, st linesStyle) {
 			rev:      typeRev.Get(),
 			sz:       scrollSize.Get(),
 		}
-	}, func(_, _ alignKey) {
+	}, func(k, prev alignKey) {
 		f := focusSig.Peek()
-		if browsingSig.Peek() || a.lyricFlow.seen && a.lyricFlow.focus == f {
+		if k.browsing {
+			return
+		}
+		if prev.browsing && abs32(a.lyricScroll.Y()-a.lyricFlow.set) > 1 {
+			forceAlign = true
+		}
+		if !forceAlign && a.lyricFlow.seen && a.lyricFlow.focus == f {
 			return
 		}
 		if alignLoop != nil {
@@ -431,7 +450,10 @@ type linesStyle struct {
 // by pixel: there, a line giving way to the next took several times as
 // long a frame, so the lines only dim. The line sung tells which it is as
 // it paints, so the first frames of a window are without.
-func (a *app) lyricsSoft() bool { return a.lyricGPU || a.lyricSoft }
+func (a *app) lyricsSoft() bool {
+	gpu := a.lyricGPU != nil && a.lyricGPU.Get()
+	return gpu || a.lyricSoft
+}
 
 // lineDepth is how a line n lines from the one sung shows: how much of it,
 // and how blurred, in DIPs. The line sung is whole and sharp, and the rest
@@ -556,19 +578,39 @@ func (a *app) lyricLine(lines []lyrics.Line, i int, focusSig *ui.Signal[lyricFoc
 // glows, and else as it rests.
 func (a *app) sungText(t *lyricText, on func() bool, glows bool) ui.Element {
 	c := ui.Current()
-	still := c.Preferences().ReduceMotion
 	box := ui.Box().Style(style.Width(t.w), style.Height(t.h))
 	box.Children(func() {
 		ui.Show(on, func() {
-			if glows && a.lyricsSoft() {
-				ui.Box().Key("halo").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).PassThrough(true).Blur(float64(t.size * 0.22)).
-					Draw(func(p *ui.Painter, r ui.Rect) { t.paintHalo(p, r, a.pl.Position(), still) })
+			if glows {
+				ui.Show(a.lyricsSoft, func() {
+					// Keep Draw on a child of the blurred box so Repaint and
+					// AnimationFrame mark the blur parent's cached layer dirty.
+					haloWrap := ui.Box().Key("halo").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).PassThrough(true).Blur(float64(t.size * 0.22))
+					var haloDraw ui.Element
+					haloWrap.Children(func() {
+						haloDraw = ui.Box().Key("halo-draw").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).PassThrough(true).
+							Draw(func(p *ui.Painter, r ui.Rect) {
+								pos := a.pl.Position()
+								t.paintHalo(p, r, pos, p.ReduceMotion())
+								if a.pl.Playing() && pos < t.until {
+									p.AnimationFrame()
+								}
+							})
+					})
+					ui.Effect(func() {
+						a.playRev.Get()
+						_ = c.Preferences().ReduceMotion
+						haloDraw.Repaint()
+					})
+				})
 			}
 			lit := ui.Box().Key("lit").Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0)).PassThrough(true).
 				Draw(func(p *ui.Painter, r ui.Rect) {
-					a.lyricGPU = p.Accelerated()
+					if accel := p.Accelerated(); a.lyricGPU != nil && accel != a.lyricGPU.Peek() {
+						c.Post(func() { a.lyricGPU.Set(accel) })
+					}
 					pos := a.pl.Position()
-					t.paint(p, r, pos, still)
+					t.paint(p, r, pos, p.ReduceMotion())
 					// The light moves on in frames that only paint, until the
 					// last word is sung and its halo has faded.
 					if a.pl.Playing() && pos < t.until {
@@ -577,6 +619,7 @@ func (a *app) sungText(t *lyricText, on func() bool, glows bool) ui.Element {
 				})
 			ui.Effect(func() {
 				a.playRev.Get()
+				_ = c.Preferences().ReduceMotion
 				lit.Repaint()
 			})
 		}, func() {
@@ -600,12 +643,12 @@ func (a *app) lyricDots(from, to time.Duration) {
 		dot, gap = 11, 8
 		leave    = 0.7 // how many seconds before the line they go
 	)
-	still := c.Preferences().ReduceMotion
 	dots := ui.Box().Key("dots").Style(
 		style.Position(style.Absolute), style.Left(linePadX+2), style.Top(-(dotsHeight + lyricBreath)),
 		style.Width(3*dot+2*gap), style.Height(dotsHeight),
 	).PassThrough(true).
 		Draw(func(p *ui.Painter, r ui.Rect) {
+			still := p.ReduceMotion()
 			pos := a.pl.Position()
 			t, left := float32((pos - from).Seconds()), float32((to - pos).Seconds())
 			if t < 0 || left <= 0 {
@@ -637,6 +680,7 @@ func (a *app) lyricDots(from, to time.Duration) {
 		})
 	ui.Effect(func() {
 		a.playRev.Get()
+		_ = c.Preferences().ReduceMotion
 		dots.Repaint()
 	})
 }

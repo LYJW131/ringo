@@ -116,6 +116,7 @@ type library struct {
 	askedKept map[string]bool
 	unsaid    map[string]bool
 	doubted   map[string]bool
+	forgetGen int // bumped on forget so stale in-flight overlay RPCs are ignored
 }
 
 func newLibrary(src music.Source) *library {
@@ -144,6 +145,7 @@ func (l *library) forget() {
 	l.mineGen++
 	l.pinGen++
 	l.likedGen++
+	l.forgetGen++
 	l.warm = newWarmQueue()
 }
 
@@ -197,6 +199,7 @@ func (a *app) problem(err error, msg string) string {
 	switch {
 	case errors.Is(err, music.ErrSignIn):
 		lib.needsSignIn = true
+		a.bumpAccount()
 		if !lib.askedSignIn {
 			lib.askedSignIn = true
 			a.promptSignIn()
@@ -204,6 +207,7 @@ func (a *app) problem(err error, msg string) string {
 		return Tf("Sign in to %s to see this", lib.name())
 	case errors.Is(err, music.ErrSetup):
 		lib.needsSetup, lib.setupReason = true, music.Reason(err)
+		a.bumpAccount()
 		if !lib.askedSetup {
 			lib.askedSetup = true
 			a.openAccountSettings()
@@ -233,6 +237,7 @@ func (a *app) actionFailed(err error, msg string) {
 		a.promptSignIn()
 	case errors.Is(err, music.ErrSetup):
 		a.library.needsSetup, a.library.setupReason = true, music.Reason(err)
+		a.bumpAccount()
 		a.openAccountSettings()
 	case errors.Is(err, music.ErrUnsupported) && music.Reason(err) != "":
 		a.showToast(music.Reason(err)) // the source's word for why it won't

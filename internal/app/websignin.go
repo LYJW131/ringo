@@ -54,10 +54,14 @@ func (a *app) webSignIn(o signInPage) (string, error) {
 	})
 	closed := make(chan struct{})
 	win.OnClosed(func() { close(closed) })
-	a.post(func() { a.signInWin = win })
+	a.post(func() {
+		a.signInWin = win
+		bump(a.signInRev)
+	})
 	defer a.post(func() {
 		if a.signInWin == win {
 			a.signInWin = nil
+			bump(a.signInRev)
 		}
 	})
 	tick := time.NewTicker(signInPagePoll)

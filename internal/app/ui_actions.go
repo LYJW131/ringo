@@ -82,14 +82,19 @@ func (a *app) overlay(marks func() map[string]bool, kind, id string, on bool, op
 	a.bumpBrowse()
 	a.bumpMine()
 	a.bumpPins()
+	gen := lib.forgetGen
 	go func() {
 		err := send()
 		a.post(func() {
+			// Forgotten meanwhile, as the listener signed out or switched
+			// accounts: drop the stale completion so it never touches the
+			// next account's overlays or pages.
+			if lib.forgetGen != gen {
+				return
+			}
 			for _, key := range keys {
 				delete(lib.busy, key)
 			}
-			// Forgotten meanwhile, as the listener signed out: there is
-			// nothing to go back to.
 			now := marks()
 			if err != nil {
 				for _, p := range saved {

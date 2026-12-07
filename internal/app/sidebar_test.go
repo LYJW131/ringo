@@ -7,6 +7,7 @@ import (
 	"image/draw"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -351,10 +352,21 @@ func TestPinAlbumFromItsMenu(t *testing.T) {
 	if p := wait(t, pins, "the pinning"); p != "album l.9 true" {
 		t.Errorf("asked %s", p)
 	}
-	go func() {
-		for fn := range ch {
+	deadline := time.After(2 * time.Second)
+	for {
+		select {
+		case fn := <-ch:
 			fn()
+		case <-asked:
+			select {
+			case fn := <-ch:
+				fn()
+			case <-deadline:
+				t.Fatal("timed out waiting for the pins reload")
+			}
+			return
+		case <-deadline:
+			t.Fatal("timed out waiting for the pins again")
 		}
-	}()
-	wait(t, asked, "the pins again")
+	}
 }

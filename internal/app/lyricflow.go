@@ -272,10 +272,11 @@ func (f *lyricFlow) step(s *ui.ScrollState, n int) bool {
 	if !f.moving {
 		return false
 	}
-	if !f.jumped && curY != f.set {
+	if !f.jumped && abs32(curY-f.set) > 0.5 {
 		// The listener took over: the offset takes what the leading line
 		// had still to go, which stops where it shows, and the others
-		// settle around it.
+		// settle around it. Ignore sub-pixel float32 rounding from
+		// ScrollTo(0, y) applying y-oy then oy+dy.
 		lead := min(max(f.focus.anchor(), 0), n-1)
 		x0, v0 := f.rows[lead].value(now)
 		for i := range f.rows {

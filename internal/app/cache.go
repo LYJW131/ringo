@@ -40,6 +40,7 @@ func (a *app) measureCache() {
 		n := cache.Size()
 		a.post(func() {
 			a.cacheUsed = n
+			a.bumpSettings()
 			if a.settingsWin != nil {
 				a.settingsWin.Invalidate()
 			}
@@ -50,6 +51,7 @@ func (a *app) measureCache() {
 func (a *app) clearCache() {
 	if cache := a.pl.Cache; cache != nil {
 		a.cacheUsed = 0
+		a.bumpSettings()
 		go func() {
 			cache.Clear()
 			a.measureCache()

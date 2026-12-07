@@ -100,13 +100,20 @@ func TestArtCacheDropsLeastRecentCovers(t *testing.T) {
 // after 5 minutes not asked for: going back to a page after a while on
 // others, or to the window after a while away, loaded them again.
 func TestArtCacheKeepsCoversUnderLimit(t *testing.T) {
+	var nowMu sync.Mutex
 	now := time.Unix(1e9, 0)
 	c := newArtCache(func(func()) {})
-	c.now = func() time.Time { return now }
+	c.now = func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return now
+	}
 	page := &artwork{used: now, size: 100 << 10}
 	c.add("page", page)
 	for range 60 {
+		nowMu.Lock()
 		now = now.Add(time.Minute)
+		nowMu.Unlock()
 		c.get("other", false)
 	}
 	if c.get("page", false) != page {

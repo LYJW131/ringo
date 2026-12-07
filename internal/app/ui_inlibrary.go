@@ -57,11 +57,11 @@ func (a *app) wantInLibrary(tr *music.Track) {
 // ends. Until who's signed in is known, there's no one to ask for.
 func (a *app) askInLibrary() {
 	lib := a.library
-	want := lib.wantKept
-	lib.wantKept = nil
-	if len(want) == 0 || lib.accountUnknown() {
+	if len(lib.wantKept) == 0 || lib.accountUnknown() {
 		return
 	}
+	want := lib.wantKept
+	lib.wantKept = nil
 	type was struct{ on, had bool }
 	before := map[string]was{}
 	byKind := map[string][]string{}
@@ -201,17 +201,24 @@ func (a *app) albumKept(al *music.Album, tracks []music.Track) bool {
 		}
 		switch {
 		case some && all:
-			lib.kept[key] = true
+			for _, x := range a.pairedIDs(music.ItemAlbum, al.ID) {
+				lib.kept[itemKey(music.ItemAlbum, x)] = true
+			}
 		case some && none:
-			lib.kept[key] = false
+			for _, x := range a.pairedIDs(music.ItemAlbum, al.ID) {
+				lib.kept[itemKey(music.ItemAlbum, x)] = false
+			}
 		}
+	}
+	if on, ok := lib.kept[key]; ok {
+		return on
 	}
 	if al.CatalogID != "" {
 		if on, ok := lib.kept[itemKey(music.ItemAlbum, al.CatalogID)]; ok {
 			return on
 		}
 	}
-	return lib.inLibrary(music.ItemAlbum, al.ID, al.Saved)
+	return al.Saved
 }
 
 // keepTracks has the songs of the album id say what was done to it: added
