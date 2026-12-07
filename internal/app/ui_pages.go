@@ -855,7 +855,11 @@ func (a *app) likedPage() {
 			case 1:
 				ui.Column().Children(func() {
 					if it.idx < len(curTracks) {
-						a.trackRow(curTracks, it.idx, true, "")
+						id := curTracks[it.idx].ID
+						idx := it.idx
+						a.trackRowLive(curTracks, idx, true, "", func() ([]music.Track, int) {
+							return resolveTrack(a.library.likedList, id, idx)
+						})
 					}
 					if it.end {
 						a.endMark()
@@ -898,13 +902,35 @@ func (a *app) likedPage() {
 			a.likesRev.Get()
 			return curRows
 		})
+		checkMore := func() {
+			if p := &lib.likedPaged; p.more && !p.loading && p.err == "" && a.wantsMoreOf(lib.likedTotal, len(lib.likedList), len(lib.likedList)+1) {
+				a.loadLikedPage()
+			}
+		}
 		ui.Watch(func() [2]float32 {
 			return [2]float32{a.trackScroll.Y(), float32(a.detailRev.Get())}
-		}, func(_, _ [2]float32) {
-			if p := &lib.likedPaged; p.more && !p.loading && p.err == "" && a.wantsMoreOf(lib.likedTotal, len(lib.likedList), len(lib.likedList)+1) {
-				c.Post(func() { a.loadLikedPage() })
+		}, func(cur, prev [2]float32) {
+			p := &lib.likedPaged
+			if !p.more || p.loading || p.err != "" {
+				return
+			}
+			loaded := len(lib.likedList) + 1
+			if a.wantsMoreOf(lib.likedTotal, len(lib.likedList), loaded) {
+				a.loadLikedPage()
+				return
+			}
+			if dy := cur[0] - prev[0]; dy > 0 {
+				first, last := a.trackListVisible()
+				if h := list.Bounds().H; h > 0 && last >= first {
+					span := last - first + 1
+					estLast := last + int(dy/(h/float32(span))) + 1
+					if loaded-1-estLast <= aheadScreens*span {
+						a.loadLikedPage()
+					}
+				}
 			}
 		})
+		c.Post(checkMore)
 	})
 }
 
@@ -1127,9 +1153,31 @@ func sameTrack(x, y *music.Track) bool {
 	return x != nil && y != nil && x.ID == y.ID
 }
 
+// resolveTrack finds id in tracks, falling back to fallback when in range.
+func resolveTrack(tracks []music.Track, id string, fallback int) ([]music.Track, int) {
+	if id != "" {
+		for i := range tracks {
+			if tracks[i].ID == id {
+				return tracks, i
+			}
+		}
+	}
+	if fallback >= 0 && fallback < len(tracks) {
+		return tracks, fallback
+	}
+	return nil, -1
+}
+
 // trackRow is a row of the list tracks, its track i, which plays the list from
 // there as it's clicked.
 func (a *app) trackRow(tracks []music.Track, i int, covers bool, pid string) {
+	a.trackRowLive(tracks, i, covers, pid, nil)
+}
+
+// trackRowLive renders track i of tracks; when current is non-nil, clicking the
+// row resolves the current track slice and index at click time so retained list
+// rows never queue stale or removed songs.
+func (a *app) trackRowLive(tracks []music.Track, i int, covers bool, pid string, current func() ([]music.Track, int)) {
 	p := appPalette
 	tr := &tracks[i]
 	sz := ui.Current().Size()
@@ -1163,7 +1211,15 @@ func (a *app) trackRow(tracks []music.Track, i int, covers bool, pid string) {
 	row := ui.ButtonBase().Key(tr.ID).Style(attrs...).FocusRing(false).Label(tr.Name).
 		ContextMenu(a.songItems(tr, pid)).
 		OnHover(hovered.Set).
-		OnClick(func() { a.playRow(tracks, i) })
+		OnClick(func() {
+			if current != nil {
+				if cur, idx := current(); idx >= 0 && idx < len(cur) {
+					a.playRow(cur, idx)
+					return
+				}
+			}
+			a.playRow(tracks, i)
+		})
 	a.wantLike(tr)
 	row.Children(func() {
 		ui.Box().Style(style.Width(26), style.Align(style.Center), style.Justify(style.Center)).Children(func() {

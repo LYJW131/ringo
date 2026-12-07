@@ -158,6 +158,13 @@ func allOf(items []music.Item, kind string) bool {
 
 // shelfRow shows a row that shelfLayout laid out of secs for a window w wide.
 func (a *app) shelfRow(secs []music.Section, r browseRow, w float32) {
+	a.shelfRowLive(secs, r, w, nil)
+}
+
+// shelfRowLive renders a shelf row and, when latestSecs is non-nil, resolves
+// track clicks against the latest section list so retained rows in sortable or
+// paginated browse views never start playback from a stale slice.
+func (a *app) shelfRowLive(secs []music.Section, r browseRow, w float32, latestSecs func() []music.Section) {
 	sec := &secs[r.section]
 	top := float32(0)
 	if r.spaced {
@@ -173,7 +180,19 @@ func (a *app) shelfRow(secs []music.Section, r browseRow, w float32) {
 		a.shelfGrid(secs, r, m, top)
 	case rowSong:
 		tracks := a.sectionTracks(secs, r.section)
-		ui.Box().Style(style.Margin(top, 0, 0, 0)).Children(func() { a.trackRow(tracks.tracks, r.from, true, "") })
+		var resolve func() ([]music.Track, int)
+		if latestSecs != nil && r.from >= 0 && r.from < len(tracks.tracks) {
+			id := tracks.tracks[r.from].ID
+			secIdx, fallback := r.section, r.from
+			resolve = func() ([]music.Track, int) {
+				cur := latestSecs()
+				if secIdx < 0 || secIdx >= len(cur) {
+					return nil, -1
+				}
+				return resolveTrack(a.sectionTracks(cur, secIdx).tracks, id, fallback)
+			}
+		}
+		ui.Box().Style(style.Margin(top, 0, 0, 0)).Children(func() { a.trackRowLive(tracks.tracks, r.from, true, "", resolve) })
 	case rowLink:
 		cols := m.linkColumns()
 		ui.Row().Style(style.Gap(shelfGap), style.Margin(0, 12)).Children(func() {
@@ -191,7 +210,19 @@ func (a *app) shelfRow(secs []music.Section, r browseRow, w float32) {
 	case rowText:
 		a.shelfText(sec, top)
 	case rowTrack:
-		a.trackRow(sec.Tracks, r.from, true, "")
+		var resolve func() ([]music.Track, int)
+		if latestSecs != nil && r.from >= 0 && r.from < len(sec.Tracks) {
+			id := sec.Tracks[r.from].ID
+			secIdx, fallback := r.section, r.from
+			resolve = func() ([]music.Track, int) {
+				cur := latestSecs()
+				if secIdx < 0 || secIdx >= len(cur) {
+					return nil, -1
+				}
+				return resolveTrack(cur[secIdx].Tracks, id, fallback)
+			}
+		}
+		a.trackRowLive(sec.Tracks, r.from, true, "", resolve)
 	case rowEmpty:
 		ui.Column().Style(style.Margin(0, 12, cardRowGap, 12)).Children(func() {
 			if len(secs) == 1 && a.route.Peek().page == pageBrowse {

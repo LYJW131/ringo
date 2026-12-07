@@ -583,10 +583,32 @@ func contentRouteKey(r route) route {
 
 func (a *app) content() {
 	// Reset scroll-edge signals outside the DynamicOn view builder to avoid
-	// OwnedWrites diagnostics on route transitions.
+	// OwnedWrites diagnostics on route transitions, and keep a.scrolled in sync
+	// when sort/filter variants stay inside a retained sortable library view.
 	ui.Watch(a.route.Get, func(r, prev route) {
 		if r != prev {
 			a.setEdges(false, false)
+			if contentRouteKey(r) == contentRouteKey(prev) && a.scrolled != r {
+				if slices.Contains(a.history, prev) && a.trackScroll != nil {
+					if a.pagePlaces == nil {
+						a.pagePlaces = map[route]pagePlace{}
+					}
+					saved := ui.NewScrollState()
+					saved.ScrollTo(0, a.trackScroll.Y())
+					a.pagePlaces[prev] = pagePlace{list: saved}
+				}
+				if a.returning == r {
+					if p, ok := a.pagePlaces[r]; ok && p.list != nil && a.trackScroll != nil {
+						a.trackScroll.ScrollTo(0, p.list.Y())
+					}
+					delete(a.pagePlaces, r)
+					a.returning = route{}
+				} else if a.trackScroll != nil {
+					a.trackScroll.ScrollTo(0, 0)
+				}
+				a.shelfSongs = nil
+				a.scrolled = r
+			}
 		}
 	})
 	ui.DynamicOn(func() route { return contentRouteKey(a.route.Get()) }, func(r route) {

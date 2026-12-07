@@ -231,10 +231,14 @@ func (a *app) sortableBrowseView(base string) {
 			pos++
 		}
 		for i, r := range layout {
+			var songTracks []music.Track
+			if r.kind == rowSong && r.section >= 0 && r.section < len(secs) {
+				songTracks = a.sectionTracks(secs, r.section).tracks
+			}
 			items[pos] = browseListItem{
 				key:        browseListKey{kind: 1, index: i + 1},
 				row:        r,
-				contentSig: browseRowSig(secs, r, w),
+				contentSig: browseRowSigWith(secs, r, w, songTracks),
 				end:        pos == rows-1,
 			}
 			pos++
@@ -294,7 +298,7 @@ func (a *app) sortableBrowseView(base string) {
 						a.pendingRow(curPage, it.pendingIdx)
 					}
 				default:
-					a.shelfRow(curSecs, it.row, curWidth)
+					a.shelfRowLive(curSecs, it.row, curWidth, func() []music.Section { return curSecs })
 				}
 				if it.end {
 					a.endMark()
@@ -720,6 +724,10 @@ func browseHeaderSig(page *music.Browse, empty bool) uint64 {
 // only the affected row while pagination and unrelated rev bumps preserve
 // unchanged rows.
 func browseRowSig(secs []music.Section, r browseRow, w float32) uint64 {
+	return browseRowSigWith(secs, r, w, nil)
+}
+
+func browseRowSigWith(secs []music.Section, r browseRow, w float32, songTracks []music.Track) uint64 {
 	if r.section < 0 || r.section >= len(secs) {
 		return 0
 	}
@@ -736,6 +744,22 @@ func browseRowSig(secs []music.Section, r browseRow, w float32) uint64 {
 			b[i] = byte(u >> (8 * i))
 		}
 		_, _ = h.Write(b[:])
+	}
+	writeTrack := func(tr *music.Track) {
+		if tr == nil {
+			return
+		}
+		write(tr.ID)
+		write(tr.Name)
+		write(tr.Album.Name)
+		write(tr.Album.ImageURL)
+		writeInt(int(tr.Duration))
+		if tr.Unavailable {
+			writeInt(1)
+		}
+		for i := range tr.Artists {
+			write(tr.Artists[i].Name)
+		}
 	}
 	writeItem := func(it *music.Item) {
 		write(it.ID)
@@ -783,8 +807,22 @@ func browseRowSig(secs []music.Section, r browseRow, w float32) uint64 {
 			writeItem(&sec.Items[i])
 		}
 	case rowSong:
-		for i := max(0, r.from); i < min(r.to, len(sec.Items)); i++ {
-			writeItem(&sec.Items[i])
+		// shelfLayoutFor emits one rowSong per converted track with from == to.
+		if songTracks != nil {
+			if r.from >= 0 && r.from < len(songTracks) {
+				writeTrack(&songTracks[r.from])
+			}
+		} else if r.from >= 0 {
+			seen := 0
+			for i := range sec.Items {
+				if tr := sec.Items[i].Track; tr != nil && (sec.Items[i].Kind == music.ItemSong || sec.Items[i].Kind == music.ItemVideo) {
+					if seen == r.from {
+						writeTrack(tr)
+						break
+					}
+					seen++
+				}
+			}
 		}
 	case rowLink:
 		writeInt(shelfMetricsFor(w).linkColumns())
@@ -795,10 +833,9 @@ func browseRowSig(secs []music.Section, r browseRow, w float32) uint64 {
 		write(sec.Title)
 		write(sec.Subtitle)
 	case rowTrack:
-		for i := max(0, r.from); i < min(r.to, len(sec.Tracks)); i++ {
-			write(sec.Tracks[i].ID)
-			write(sec.Tracks[i].Name)
-			write(sec.Tracks[i].Album.ImageURL)
+		// Legacy track layout emits one rowTrack per track with from == to.
+		if r.from >= 0 && r.from < len(sec.Tracks) {
+			writeTrack(&sec.Tracks[r.from])
 		}
 	case rowEmpty:
 		write(sec.Empty)
@@ -901,10 +938,14 @@ func (a *app) browseRows(pageFn func() *music.Browse, pageID string, header func
 				}
 			default:
 				r := layout[i-1]
+				var songTracks []music.Track
+				if r.kind == rowSong && r.section >= 0 && r.section < len(secs) {
+					songTracks = a.sectionTracks(secs, r.section).tracks
+				}
 				items[i] = browseListItem{
 					key:        browseListKey{kind: 1, index: i},
 					row:        r,
-					contentSig: browseRowSig(secs, r, w),
+					contentSig: browseRowSigWith(secs, r, w, songTracks),
 					end:        end,
 				}
 			}
@@ -957,7 +998,7 @@ func (a *app) browseRows(pageFn func() *music.Browse, pageID string, header func
 					a.pendingRow(curPage, it.pendingIdx)
 				}
 			default:
-				a.shelfRow(curSecs, it.row, curWidth)
+				a.shelfRowLive(curSecs, it.row, curWidth, func() []music.Section { return curSecs })
 			}
 			if it.end {
 				a.endMark()

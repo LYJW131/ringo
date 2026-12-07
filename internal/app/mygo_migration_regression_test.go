@@ -53,7 +53,7 @@ func settleNoPending(t *testing.T, label string, tt *ui.Tester) {
 }
 
 func testSampleLyrics() []lyrics.Line {
-	return []lyrics.Line{
+	lines := []lyrics.Line{
 		{
 			At: 1 * time.Second, End: 5 * time.Second, Text: "First line of the song",
 			Words: []lyrics.Word{
@@ -62,12 +62,16 @@ func testSampleLyrics() []lyrics.Line {
 				{Start: 3 * time.Second, End: 5 * time.Second, Text: "of the song"},
 			},
 		},
-		{At: 6 * time.Second, End: 10 * time.Second, Text: "Second line of the song"},
-		{At: 11 * time.Second, End: 15 * time.Second, Text: "Third line of the song"},
-		{At: 16 * time.Second, End: 20 * time.Second, Text: "Fourth line of the song"},
-		{At: 21 * time.Second, End: 25 * time.Second, Text: "Fifth line of the song"},
-		{At: 26 * time.Second, End: 30 * time.Second, Text: "Sixth line of the song"},
 	}
+	for i := 1; i < 18; i++ {
+		at := time.Duration(i*5+1) * time.Second
+		lines = append(lines, lyrics.Line{
+			At:   at,
+			End:  at + 4*time.Second,
+			Text: fmt.Sprintf("Lyric line number %d of the song", i+1),
+		})
+	}
+	return lines
 }
 
 func testPNGBytes(t *testing.T, c color.RGBA) []byte {
@@ -552,7 +556,7 @@ func TestLyricsHaloBlurChildAndManualScrollReturn(t *testing.T) {
 	a.npPane.Set(paneLyrics)
 
 	tt := ui.NewTester(a.view, 1200, 800)
-	settled(tt)
+	settleNoPending(t, "lyrics-initial", tt)
 	// Initially CPU (lyricGPU=false, lyricSoft=false), toggling lyricGPU mounts halo.
 	a.lyricGPU.Set(true)
 	tt.Frame()
@@ -561,13 +565,16 @@ func TestLyricsHaloBlurChildAndManualScrollReturn(t *testing.T) {
 	}
 	assertCleanDiagnostics(t, "lyrics-gpu-flip", tt)
 
-	// Scroll manually away while on line 0, then wait past lyricBrowse (3s).
+	// Scroll manually away with wheel input while on line 0, verify browsing
+	// moved the viewport, then wait past lyricBrowse (3s) and verify return.
 	settledY := a.lyricFlow.set
-	a.lyricScroll.ScrollTo(0, settledY+180)
-	a.bars.note("lyrics", barPlace{of: a.lyricTrack, y: settledY + 180, last: -1})
+	tt.Scroll(ui.Point{X: 850, Y: 400}, 0, 220)
 	tt.Frame()
+	if a.lyricScroll.Y() < settledY+50 {
+		t.Fatalf("manual lyrics scroll did not move viewport: y=%v (maxY=%v)", a.lyricScroll.Y(), a.lyricScroll.MaxY())
+	}
 	tt.Advance(lyricBrowse + 500*time.Millisecond)
-	settled(tt)
+	settleNoPending(t, "lyrics-return", tt)
 	if diff := abs32(a.lyricScroll.Y() - settledY); diff > 20 {
 		t.Fatalf("lyrics did not return after manual browse ended: y=%v, want near %v", a.lyricScroll.Y(), settledY)
 	}
@@ -912,4 +919,158 @@ func TestPlayerAttachRadioNotifiesUI(t *testing.T) {
 	if changes.Load() <= before {
 		t.Fatal("AttachRadio did not notify UI change callback")
 	}
+}
+
+// Switching between cached Library Songs sort orders updates retained row
+// signatures and plays from the newly sorted song list instead of the old one.
+func TestLibrarySongsSortUpdatesRetainedRowsAndPlayback(t *testing.T) {
+	a := newTestApp()
+	a.library.account = &music.Account{ID: "u1", Name: "Listener"}
+	a.library.accountAsked = true
+	tAlpha := song("s1", "Alpha Song")
+	tZeta := song("s2", "Zeta Song")
+	ascID := music.LibraryPage(music.PageLibrarySongs, music.LibraryView{Sort: "name"})
+	descID := music.LibraryPage(music.PageLibrarySongs, music.LibraryView{Sort: "-name"})
+	a.library.browses[ascID] = &browseData{page: &music.Browse{
+		Title: "Songs",
+		Sections: []music.Section{{
+			Style: music.ShelfList,
+			Items: []music.Item{
+				{Kind: music.ItemSong, ID: tAlpha.ID, Title: tAlpha.Name, Track: &tAlpha},
+				{Kind: music.ItemSong, ID: tZeta.ID, Title: tZeta.Name, Track: &tZeta},
+			},
+		}},
+	}}
+	a.library.browses[descID] = &browseData{page: &music.Browse{
+		Title: "Songs",
+		Sections: []music.Section{{
+			Style: music.ShelfList,
+			Items: []music.Item{
+				{Kind: music.ItemSong, ID: tZeta.ID, Title: tZeta.Name, Track: &tZeta},
+				{Kind: music.ItemSong, ID: tAlpha.ID, Title: tAlpha.Name, Track: &tAlpha},
+			},
+		}},
+	}}
+
+	a.open(route{page: pageBrowse, id: ascID})
+	tt := ui.NewTester(a.view, 1180, 800)
+	settled(tt)
+	if !tt.HasText("Alpha Song") {
+		t.Fatal("expected ascending sort to display Alpha Song")
+	}
+
+	// Switch to cached descending sort and click the first row (Zeta Song).
+	a.showLibrary(music.PageLibrarySongs, music.LibraryView{Sort: "-name"})
+	settled(tt)
+	if err := tt.Click("Zeta Song"); err != nil {
+		t.Fatalf("expected Zeta Song row after switching cached sort: %v", err)
+	}
+	tt.Frame()
+	q := a.pl.Queue()
+	if len(q) != 2 || q[0].ID != "s2" || q[1].ID != "s1" {
+		t.Fatalf("queue after descending sort click = %v, want [s2 s1]", trackIDs(q))
+	}
+
+	// Switch back to cached ascending sort and verify the first row updates and plays [s1 s2].
+	a.showLibrary(music.PageLibrarySongs, music.LibraryView{Sort: "name"})
+	settled(tt)
+	if err := tt.Click("Alpha Song"); err != nil {
+		t.Fatalf("expected Alpha Song row after switching back to ascending sort: %v", err)
+	}
+	tt.Frame()
+	q = a.pl.Queue()
+	if len(q) != 2 || q[0].ID != "s1" || q[1].ID != "s2" {
+		t.Fatalf("queue after ascending sort click = %v, want [s1 s2]", trackIDs(q))
+	}
+	assertCleanDiagnostics(t, "library-songs-sort", tt)
+}
+
+// Clicking a retained Favorite Songs row queues the current favorites slice
+// after a later favorite is removed or another page of favorites is appended.
+func TestFavoriteSongsRetainedRowPlaysUpdatedListAfterRemovalAndPagination(t *testing.T) {
+	a := newTestApp()
+	a.library.account = &music.Account{ID: "u1", Name: "Listener"}
+	a.library.accountAsked = true
+	a.library.likedPaged.loaded = true
+	a.library.likedList = []music.Track{song("a", "Song A"), song("b", "Song B"), song("c", "Song C")}
+	a.library.liked = map[string]bool{"a": true, "b": true, "c": true}
+	a.open(route{page: pageLiked})
+	tt := ui.NewTester(a.view, 1180, 800)
+	settled(tt)
+
+	// Remove the last favorite (C), leaving retained row A in place.
+	a.toggleLike(&a.library.likedList[2])
+	settled(tt)
+	if err := tt.Click("Song A"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := trackIDs(a.pl.Queue()); len(got) != 2 || got[0] != "a" || got[1] != "b" {
+		t.Fatalf("queue after removing favorite C = %v, want [a b]", got)
+	}
+
+	// Append a newly loaded page containing Song D, then click retained row A again.
+	a.library.likedList = append(append([]music.Track(nil), a.library.likedList...), song("d", "Song D"))
+	a.bumpDetail()
+	settled(tt)
+	if err := tt.Click("Song A"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := trackIDs(a.pl.Queue()); len(got) != 3 || got[2] != "d" {
+		t.Fatalf("queue after appending favorite D = %v, want [a b d]", got)
+	}
+	assertCleanDiagnostics(t, "liked-retained-playback", tt)
+}
+
+// Filtering Library Albums, scrolling down, opening an album, and navigating
+// Back restores the filtered list's scroll offset instead of jumping to top.
+func TestFilteredLibraryBackPreservesScrollPosition(t *testing.T) {
+	a := libraryApp()
+	items := make([]music.Item, 40)
+	for i := range items {
+		id := fmt.Sprintf("alb-%02d", i)
+		items[i] = music.Item{Kind: music.ItemAlbum, ID: id, Title: fmt.Sprintf("Blue Album %02d", i)}
+	}
+	filteredID := music.LibraryPage(music.PageLibraryAlbums, music.LibraryView{Sort: libraryDefault.Sort, Term: "blue"})
+	a.library.browses[filteredID] = &browseData{page: &music.Browse{
+		Title:    "Albums",
+		Sections: []music.Section{{Style: music.ShelfGrid, Items: items}},
+	}}
+	a.library.albums["alb-25"] = &albumData{album: &music.AlbumPage{
+		Album:  music.Album{ID: "alb-25", Name: "Blue Album 25"},
+		Tracks: []music.Track{song("t1", "Track 1")},
+	}}
+
+	a.open(route{page: pageBrowse, id: a.libraryPage(music.PageLibraryAlbums)})
+	tt := ui.NewTester(a.view, 1180, 800)
+	settled(tt)
+
+	// Filter in place while keeping the library list mounted.
+	a.showLibrary(music.PageLibraryAlbums, music.LibraryView{Sort: libraryDefault.Sort, Term: "blue"})
+	settled(tt)
+	a.trackScroll.ScrollTo(0, 320)
+	tt.Frame()
+	scrolledY := a.trackScroll.Y()
+	if scrolledY < 200 {
+		t.Fatalf("expected filtered album list to scroll down, got y=%v (maxY=%v)", scrolledY, a.trackScroll.MaxY())
+	}
+
+	// Open an album detail page and navigate Back.
+	a.open(route{page: pageAlbum, id: "alb-25"})
+	settled(tt)
+	a.back()
+	settled(tt)
+	if got := a.trackScroll.Y(); abs32(got-scrolledY) > 10 {
+		t.Fatalf("Back lost filtered library scroll position: got y=%v, want near %v", got, scrolledY)
+	}
+	assertCleanDiagnostics(t, "filtered-library-back", tt)
+}
+
+func trackIDs(tracks []music.Track) []string {
+	ids := make([]string, len(tracks))
+	for i := range tracks {
+		ids[i] = tracks[i].ID
+	}
+	return ids
 }
