@@ -41,7 +41,7 @@ func TestTurnOffUpdateChecks(t *testing.T) {
 	defer fakeUpdater(&checks, &downloads, &checked)()
 	a := newTestApp()
 	a.updates = true
-	a.settingsPage = "general"
+	a.settingsPage.Set("general")
 	tt := ui.NewTester(a.settingsView, 760, 2000)
 	tt.Frame()
 	// The row's title is labelled as its switch is: click the switch, at
@@ -53,7 +53,7 @@ func TestTurnOffUpdateChecks(t *testing.T) {
 		if !ok1 || !ok2 {
 			t.Fatalf("no row %s", title)
 		}
-		tt.ClickAt(760-28-16-12, (top.Y+bottom.Y+bottom.H)/2)
+		tt.ClickAt(ui.Point{X: 760 - 28 - 16 - 12, Y: (top.Y + bottom.Y + bottom.H) / 2})
 		tt.Frame()
 	}
 	toggle("Check for Updates Automatically", "Check for a new version once a day")
@@ -66,6 +66,7 @@ func TestTurnOffUpdateChecks(t *testing.T) {
 	}
 	// It does turn on while the updater checks.
 	checks = true
+	a.bumpSettings()
 	tt.Frame()
 	toggle("Download and Install Automatically", "Download new versions in the background, to take effect the next time the app opens")
 	if !downloads {
@@ -79,7 +80,7 @@ func TestCheckForUpdatesFromSettings(t *testing.T) {
 	defer fakeUpdater(&checks, &downloads, &checked)()
 	a := newTestApp()
 	a.updates = true
-	a.settingsPage = "general"
+	a.settingsPage.Set("general")
 	tt := ui.NewTester(a.settingsView, 760, 2000)
 	tt.Frame()
 	if err := tt.Click("Check for Updates"); err != nil {
@@ -195,7 +196,7 @@ func TestReadOnlyUpdateCheckOpensReleasesPage(t *testing.T) {
 
 	a := newTestApp()
 	a.updates = true
-	a.settingsPage = "general"
+	a.settingsPage.Set("general")
 	posts := make(chan func(), 8)
 	a.postFn = func(fn func()) { posts <- fn }
 

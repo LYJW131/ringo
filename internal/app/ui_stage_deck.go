@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 
@@ -305,29 +306,29 @@ const (
 // from dark to light, and the two set in it.
 type pressing struct {
 	kind               int
-	deep, base, bright ui.Color
-	second, third      ui.Color
+	deep, base, bright style.Color
+	second, third      style.Color
 	hue                float32 // of base, in degrees; -1 for one without color
 	seed               float32 // which tells one album's from another's
 }
 
 var pressings = []pressing{
-	{kind: pressMarble, deep: ui.RGB(150, 38, 100), base: ui.RGB(212, 50, 132), bright: ui.RGB(236, 52, 142), second: ui.RGB(75, 38, 112), third: ui.RGB(232, 114, 60), hue: 330},
-	{kind: pressMarble, deep: ui.RGB(20, 66, 150), base: ui.RGB(36, 118, 214), bright: ui.RGB(72, 164, 242), second: ui.RGB(18, 40, 104), third: ui.RGB(126, 232, 222), hue: 212},
-	{kind: pressMarble, deep: ui.RGB(16, 104, 84), base: ui.RGB(28, 164, 128), bright: ui.RGB(84, 214, 170), second: ui.RGB(12, 58, 72), third: ui.RGB(240, 214, 120), hue: 164},
-	{kind: pressSplatter, deep: ui.RGB(214, 150, 38), base: ui.RGB(245, 192, 62), bright: ui.RGB(255, 218, 104), second: ui.RGB(226, 70, 58), third: ui.RGB(34, 30, 40), hue: 43},
-	{kind: pressSplatter, deep: ui.RGB(212, 218, 222), base: ui.RGB(238, 240, 240), bright: ui.RGB(252, 252, 250), second: ui.RGB(60, 120, 230), third: ui.RGB(240, 90, 130), hue: -1},
-	{kind: pressSplatter, deep: ui.RGB(196, 76, 150), base: ui.RGB(244, 132, 190), bright: ui.RGB(255, 176, 214), second: ui.RGB(120, 220, 200), third: ui.RGB(250, 246, 240), hue: 325},
-	{kind: pressSmoke, deep: ui.RGB(22, 14, 38), base: ui.RGB(128, 80, 222), bright: ui.RGB(192, 152, 255), second: ui.RGB(50, 24, 96), third: ui.RGB(255, 132, 200), hue: 262},
-	{kind: pressSmoke, deep: ui.RGB(22, 12, 10), base: ui.RGB(228, 88, 40), bright: ui.RGB(255, 170, 82), second: ui.RGB(110, 28, 20), third: ui.RGB(255, 222, 152), hue: 16},
-	{kind: pressSmoke, deep: ui.RGB(10, 10, 13), base: ui.RGB(46, 46, 54), bright: ui.RGB(96, 96, 110), second: ui.RGB(20, 20, 26), third: ui.RGB(150, 150, 170), hue: -1},
-	{kind: pressInset, deep: ui.RGB(16, 120, 116), base: ui.RGB(30, 172, 162), bright: ui.RGB(96, 216, 204), second: ui.RGB(246, 236, 212), third: ui.RGB(240, 122, 62), hue: 176},
-	{kind: pressInset, deep: ui.RGB(150, 18, 36), base: ui.RGB(204, 32, 52), bright: ui.RGB(240, 80, 90), second: ui.RGB(22, 20, 24), third: ui.RGB(240, 202, 122), hue: 353},
-	{kind: pressInset, deep: ui.RGB(40, 44, 150), base: ui.RGB(70, 78, 220), bright: ui.RGB(130, 140, 250), second: ui.RGB(250, 196, 70), third: ui.RGB(250, 250, 250), hue: 236},
+	{kind: pressMarble, deep: style.RGB(150, 38, 100), base: style.RGB(212, 50, 132), bright: style.RGB(236, 52, 142), second: style.RGB(75, 38, 112), third: style.RGB(232, 114, 60), hue: 330},
+	{kind: pressMarble, deep: style.RGB(20, 66, 150), base: style.RGB(36, 118, 214), bright: style.RGB(72, 164, 242), second: style.RGB(18, 40, 104), third: style.RGB(126, 232, 222), hue: 212},
+	{kind: pressMarble, deep: style.RGB(16, 104, 84), base: style.RGB(28, 164, 128), bright: style.RGB(84, 214, 170), second: style.RGB(12, 58, 72), third: style.RGB(240, 214, 120), hue: 164},
+	{kind: pressSplatter, deep: style.RGB(214, 150, 38), base: style.RGB(245, 192, 62), bright: style.RGB(255, 218, 104), second: style.RGB(226, 70, 58), third: style.RGB(34, 30, 40), hue: 43},
+	{kind: pressSplatter, deep: style.RGB(212, 218, 222), base: style.RGB(238, 240, 240), bright: style.RGB(252, 252, 250), second: style.RGB(60, 120, 230), third: style.RGB(240, 90, 130), hue: -1},
+	{kind: pressSplatter, deep: style.RGB(196, 76, 150), base: style.RGB(244, 132, 190), bright: style.RGB(255, 176, 214), second: style.RGB(120, 220, 200), third: style.RGB(250, 246, 240), hue: 325},
+	{kind: pressSmoke, deep: style.RGB(22, 14, 38), base: style.RGB(128, 80, 222), bright: style.RGB(192, 152, 255), second: style.RGB(50, 24, 96), third: style.RGB(255, 132, 200), hue: 262},
+	{kind: pressSmoke, deep: style.RGB(22, 12, 10), base: style.RGB(228, 88, 40), bright: style.RGB(255, 170, 82), second: style.RGB(110, 28, 20), third: style.RGB(255, 222, 152), hue: 16},
+	{kind: pressSmoke, deep: style.RGB(10, 10, 13), base: style.RGB(46, 46, 54), bright: style.RGB(96, 96, 110), second: style.RGB(20, 20, 26), third: style.RGB(150, 150, 170), hue: -1},
+	{kind: pressInset, deep: style.RGB(16, 120, 116), base: style.RGB(30, 172, 162), bright: style.RGB(96, 216, 204), second: style.RGB(246, 236, 212), third: style.RGB(240, 122, 62), hue: 176},
+	{kind: pressInset, deep: style.RGB(150, 18, 36), base: style.RGB(204, 32, 52), bright: style.RGB(240, 80, 90), second: style.RGB(22, 20, 24), third: style.RGB(240, 202, 122), hue: 353},
+	{kind: pressInset, deep: style.RGB(40, 44, 150), base: style.RGB(70, 78, 220), bright: style.RGB(130, 140, 250), second: style.RGB(250, 196, 70), third: style.RGB(250, 250, 250), hue: 236},
 }
 
 // hueOf is a color's hue in degrees, and how colorful it is, from 0 to 1.
-func hueOf(c ui.Color) (hue, chroma float32) {
+func hueOf(c style.Color) (hue, chroma float32) {
 	r, g, b := float32(c.R)/255, float32(c.G)/255, float32(c.B)/255
 	hi, lo := max(r, g, b), min(r, g, b)
 	chroma = hi - lo
@@ -349,7 +350,7 @@ func hueOf(c ui.Color) (hue, chroma float32) {
 // three nearest its cover's color, accent, by its album, so that an album
 // keeps its record, and albums of a color do not all get the same; a
 // cover without color gets one of those without.
-func pressingFor(accent ui.Color, tr *music.Track) pressing {
+func pressingFor(accent style.Color, tr *music.Track) pressing {
 	key := tr.Album.ID
 	if key == "" {
 		key = tr.Album.Name + tr.ID
@@ -387,23 +388,23 @@ func pressingFor(accent ui.Color, tr *music.Track) pressing {
 	return p
 }
 
-func gray(v uint8) ui.Color { return ui.RGB(v, v, v) }
+func gray(v uint8) style.Color { return style.RGB(v, v, v) }
 
 func stops(at ...any) []ui.GradientStop {
 	s := make([]ui.GradientStop, 0, len(at)/2)
 	for i := 0; i+1 < len(at); i += 2 {
-		s = append(s, ui.GradientStop{At: float32(at[i].(float64)), Color: at[i+1].(ui.Color)})
+		s = append(s, ui.GradientStop{At: float32(at[i].(float64)), Color: at[i+1].(style.Color)})
 	}
 	return s
 }
 
 // The metals of the tonearm, across a tube lit from the left.
 var (
-	armTube   = stops(0.0, ui.RGB(142, 142, 145), 0.08, gray(214), 0.2, white, 0.3, gray(233), 0.42, gray(169), 0.5, ui.RGB(124, 124, 127), 0.58, gray(185), 0.7, gray(251), 0.82, gray(220), 0.93, ui.RGB(178, 176, 181), 1.0, ui.RGB(126, 126, 130))
-	armChrome = stops(0.0, ui.RGB(111, 111, 114), 0.18, gray(217), 0.32, white, 0.5, ui.RGB(162, 162, 165), 0.68, gray(241), 0.85, ui.RGB(189, 189, 192), 1.0, ui.RGB(108, 108, 112))
-	armYoke   = stops(0.0, ui.RGB(86, 86, 90), 0.15, ui.RGB(62, 62, 66), 0.85, ui.RGB(44, 44, 47), 1.0, ui.RGB(68, 68, 72))
-	armShell  = stops(0.0, ui.RGB(21, 21, 23), 0.2, ui.RGB(47, 47, 51), 0.45, ui.RGB(56, 56, 60), 0.8, ui.RGB(35, 35, 38), 1.0, ui.RGB(20, 20, 22))
-	armCopper = stops(0.0, ui.RGB(122, 60, 22), 0.35, ui.RGB(217, 130, 43), 0.55, ui.RGB(242, 176, 103), 0.8, ui.RGB(184, 98, 31), 1.0, ui.RGB(109, 52, 18))
+	armTube   = stops(0.0, style.RGB(142, 142, 145), 0.08, gray(214), 0.2, white, 0.3, gray(233), 0.42, gray(169), 0.5, style.RGB(124, 124, 127), 0.58, gray(185), 0.7, gray(251), 0.82, gray(220), 0.93, style.RGB(178, 176, 181), 1.0, style.RGB(126, 126, 130))
+	armChrome = stops(0.0, style.RGB(111, 111, 114), 0.18, gray(217), 0.32, white, 0.5, style.RGB(162, 162, 165), 0.68, gray(241), 0.85, style.RGB(189, 189, 192), 1.0, style.RGB(108, 108, 112))
+	armYoke   = stops(0.0, style.RGB(86, 86, 90), 0.15, style.RGB(62, 62, 66), 0.85, style.RGB(44, 44, 47), 1.0, style.RGB(68, 68, 72))
+	armShell  = stops(0.0, style.RGB(21, 21, 23), 0.2, style.RGB(47, 47, 51), 0.45, style.RGB(56, 56, 60), 0.8, style.RGB(35, 35, 38), 1.0, style.RGB(20, 20, 22))
+	armCopper = stops(0.0, style.RGB(122, 60, 22), 0.35, style.RGB(217, 130, 43), 0.55, style.RGB(242, 176, 103), 0.8, style.RGB(184, 98, 31), 1.0, style.RGB(109, 52, 18))
 	// The cap over the pivot, spun metal: bands of light around it.
 	armSpun = func() []ui.GradientStop {
 		const n = 48
@@ -454,12 +455,12 @@ func arcPoints(cx, cy, r, a0, a1 float32) [][2]float32 {
 	return pts
 }
 
-func disc(p *ui.Painter, cx, cy, r float32, c ui.Color) {
+func disc(p *ui.Painter, cx, cy, r float32, c style.Color) {
 	p.Fill(ui.Rect{X: cx - r, Y: cy - r, W: 2 * r, H: 2 * r}, c, r)
 }
 
-func circle(p *ui.Painter, cx, cy, r, width float32, c ui.Color) {
-	p.Stroke(ui.Rect{X: cx - r, Y: cy - r, W: 2 * r, H: 2 * r}, c, r, width)
+func circle(p *ui.Painter, cx, cy, r, width float32, c style.Color) {
+	p.Border(ui.Rect{X: cx - r, Y: cy - r, W: 2 * r, H: 2 * r}, c, width, r)
 }
 
 // vinylAccent is what the accents of the lyrics make of the deck at a
@@ -524,13 +525,13 @@ func (a *app) paintDeck(p *ui.Painter, r ui.Rect, s float32, tr *music.Track, pr
 		was = press
 	}
 	deep, base, bright, second, third := was.deep.Mix(press.deep, k), was.base.Mix(press.base, k), was.bright.Mix(press.bright, k), was.second.Mix(press.second, k), was.third.Mix(press.third, k)
-	ink := base.Mix(ui.RGB(0, 0, 0), 0.7)
+	ink := base.Mix(style.RGB(0, 0, 0), 0.7)
 
 	// The dark the record sits in, and the glow an accent throws off it.
 	reach := float32(365) * s
 	p.FillRadialGradient(ui.Rect{X: cx - reach, Y: cy - reach, W: 2 * reach, H: 2 * reach}, ui.RadialGradient{
 		Radius: reach,
-		Stops:  stops(0.0, ui.RGB(12, 6, 10).Alpha(0.5), float64(vinylRecord/365), ui.RGB(12, 6, 10).Alpha(0.5), 1.0, ui.RGB(12, 6, 10).Alpha(0)),
+		Stops:  stops(0.0, style.RGB(12, 6, 10).Alpha(0.5), float64(vinylRecord/365), style.RGB(12, 6, 10).Alpha(0.5), 1.0, style.RGB(12, 6, 10).Alpha(0)),
 	}, 0)
 	if g := ac.glow; g > 0.01 {
 		reach := float32(vinylRecord+130) * s
@@ -584,13 +585,13 @@ func (a *app) paintDeck(p *ui.Painter, r ui.Rect, s float32, tr *music.Track, pr
 			Angle: spin,
 			Stops: stops(0.0, base, 0.16, second, 0.3, base, 0.52, base.Mix(third, 0.7), 0.6, base, 0.8, second, 1.0, base),
 		}, R)
-		disc(p, cx, cy, float32(vinylLabel+5)*s, ui.RGB(8, 8, 11))
+		disc(p, cx, cy, float32(vinylLabel+5)*s, style.RGB(8, 8, 11))
 		disc(p, cx, cy, float32(vinylLabel)*s, white.Mix(base, 0.24))
-		disc(p, cx, cy, 3.8*s, ui.RGB(5, 5, 3))
+		disc(p, cx, cy, 3.8*s, style.RGB(5, 5, 3))
 	}
 
-	p.Transform(ui.Scaling(s, s), cx, cy, func() {
-		p.Transform(ui.Rotation(spin), cx, cy, func() {
+	p.Transform(ui.Scaling(s, s).Around(cx, cy), func() {
+		p.Transform(ui.Rotation(spin).Around(cx, cy), func() {
 			if k < 1 {
 				paintLabel(p, cx, cy, dk.labelBefore, ink, 1-k)
 			}
@@ -617,26 +618,26 @@ type labelText struct {
 	mono   bool
 }
 
-func (t labelText) span(s string, c ui.Color) ui.Span {
-	sp := ui.Span{Text: s, Size: t.size, Weight: t.weight, Color: c}
+func (t labelText) span(s string, c style.Color) ui.Span {
+	attrs := []style.Attr{style.FontSize(t.size), style.FontWeight(style.Weight(t.weight)), style.TextColor(c)}
 	if t.mono {
-		sp.Font = "monospace"
+		attrs = append(attrs, style.Font("monospace"))
 	}
-	return sp
+	return ui.Span{Text: s, Style: style.Of(attrs...)}
 }
 
 // arcText sets t around (cx, cy) at radius r, its middle at degrees
 // clockwise from the top, each character spaced by tracking more than its
 // width: over the top, reading clockwise, or under it, reading from the
 // left, its characters' heads to the center.
-func arcText(p *ui.Painter, cx, cy, r, at float32, t labelText, tracking float32, under bool, c ui.Color) {
+func arcText(p *ui.Painter, cx, cy, r, at float32, t labelText, tracking float32, under bool, c style.Color) {
 	widths, ok := labelGlyphs[t]
 	if !ok {
 		if len(labelGlyphs) > 64 {
 			clear(labelGlyphs)
 		}
 		for _, ch := range t.text {
-			w, _ := p.MeasureText(0, t.span(string(ch), c))
+			w := ui.ShapeRichText([]ui.Span{t.span(string(ch), c)}, style.Attr{}, 0).Width
 			if ch == ' ' {
 				w = t.size * 0.3 // a space alone measures nothing
 			}
@@ -648,7 +649,7 @@ func arcText(p *ui.Painter, cx, cy, r, at float32, t labelText, tracking float32
 	for _, w := range widths {
 		total += w + tracking
 	}
-	_, h := p.MeasureText(0, t.span("A", c))
+	h := ui.ShapeRichText([]ui.Span{t.span("A", c)}, style.Attr{}, 0).Height
 	x, i := -total/2, 0
 	for _, ch := range t.text {
 		w := widths[i]
@@ -656,17 +657,17 @@ func arcText(p *ui.Painter, cx, cy, r, at float32, t labelText, tracking float32
 		mid := (x + (w+tracking)/2) / r * 180 / math.Pi
 		x += w + tracking
 		if under {
-			p.Transform(ui.Rotation(at-mid), cx, cy, func() { p.RichText(cx-w/2, cy+r-h/2, 0, t.span(string(ch), c)) })
+			p.Transform(ui.Rotation(at-mid).Around(cx, cy), func() { p.RichText(cx-w/2, cy+r-h/2, 0, t.span(string(ch), c)) })
 		} else {
-			p.Transform(ui.Rotation(at+mid), cx, cy, func() { p.RichText(cx-w/2, cy-r-h/2, 0, t.span(string(ch), c)) })
+			p.Transform(ui.Rotation(at+mid).Around(cx, cy), func() { p.RichText(cx-w/2, cy-r-h/2, 0, t.span(string(ch), c)) })
 		}
 	}
 }
 
 // centered draws s with its middle at (x, y).
 func centered(p *ui.Painter, x, y float32, sp ui.Span) {
-	w, h := p.MeasureText(0, sp)
-	p.RichText(x-w/2, y-h/2, 0, sp)
+	l := ui.ShapeRichText([]ui.Span{sp}, style.Attr{}, 0)
+	p.RichText(x-l.Width/2, y-l.Height/2, 0, sp)
 }
 
 // short is s, cut to n characters at most.
@@ -681,20 +682,20 @@ func short(s string, n int) string {
 // of it showing as fade: the song over the top, its artist under, its
 // album between, the side and the speed either side of the hole, and the
 // three of them again around the rim.
-func paintLabel(p *ui.Painter, cx, cy float32, l deckLabel, ink ui.Color, fade float32) {
+func paintLabel(p *ui.Painter, cx, cy float32, l deckLabel, ink style.Color, fade float32) {
 	if fade <= 0.004 {
 		return
 	}
-	at := func(a float32) ui.Color { return ink.Alpha(a * fade) }
+	at := func(a float32) style.Color { return ink.Alpha(a * fade) }
 	soft, pale := at(0.62), at(0.55)
 	arcText(p, cx, cy, 71, 0, labelText{text: l.name, size: 14.5, weight: 700}, 0.3, false, at(1))
 	if l.album != "" {
-		centered(p, cx, cy-28, ui.Span{Text: short(l.album, 24), Size: 7.5, Color: soft})
+		centered(p, cx, cy-28, ui.Span{Text: short(l.album, 24), Style: style.Of(style.FontSize(7.5), style.TextColor(soft))})
 	}
-	centered(p, cx-33, cy-11, ui.Span{Text: "Side", Size: 6.5, Color: soft})
-	centered(p, cx-33, cy+3, ui.Span{Text: "A", Size: 19, Weight: 800, Color: at(0.92)})
-	centered(p, cx+33, cy-1, ui.Span{Text: "33⅓", Size: 15, Weight: 700, Color: at(0.85)})
-	centered(p, cx+33, cy+11, ui.Span{Text: "rpm", Size: 6.5, Color: soft})
+	centered(p, cx-33, cy-11, ui.Span{Text: "Side", Style: style.Of(style.FontSize(6.5), style.TextColor(soft))})
+	centered(p, cx-33, cy+3, ui.Span{Text: "A", Style: style.Of(style.FontSize(19), style.FontWeight(800), style.TextColor(at(0.92)))})
+	centered(p, cx+33, cy-1, ui.Span{Text: "33⅓", Style: style.Of(style.FontSize(15), style.FontWeight(700), style.TextColor(at(0.85)))})
+	centered(p, cx+33, cy+11, ui.Span{Text: "rpm", Style: style.Of(style.FontSize(6.5), style.TextColor(soft))})
 	if l.artist != "" {
 		arcText(p, cx, cy, 71, 0, labelText{text: l.artist, size: 10, weight: 600}, 0.3, true, at(0.8))
 	}
@@ -713,7 +714,7 @@ func paintLabel(p *ui.Painter, cx, cy float32, l deckLabel, ink ui.Color, fade f
 		// Spaced to go once around.
 		widths := float32(0)
 		for _, ch := range rim {
-			w, _ := p.MeasureText(0, t.span(string(ch), pale))
+			w := ui.ShapeRichText([]ui.Span{t.span(string(ch), pale)}, style.Attr{}, 0).Width
 			if ch == ' ' {
 				w = t.size * 0.3
 			}
@@ -728,7 +729,7 @@ func paintLabel(p *ui.Painter, cx, cy float32, l deckLabel, ink ui.Color, fade f
 // own sizes: short and dim around most of it, long and lit where the
 // lyrics are, in the middle, as loud as the music is there, low notes
 // nearest the middle; and along the ring within them, how far the song is.
-func (a *app) paintRing(p *ui.Painter, cx, cy float32, lit ui.Color, progress float32, playing bool, pulse float32) {
+func (a *app) paintRing(p *ui.Painter, cx, cy float32, lit style.Color, progress float32, playing bool, pulse float32) {
 	lv, live := a.pl.Levels()
 	st := &a.deck.levels
 	st.step(p.Now(), lv, live && playing)
@@ -761,7 +762,7 @@ func (a *app) paintRing(p *ui.Painter, cx, cy float32, lit ui.Color, progress fl
 	}
 	rad := float64(at) * math.Pi / 180
 	mx, my := cx+vinylRing*float32(math.Cos(rad)), cy+vinylRing*float32(math.Sin(rad))
-	disc(p, mx, my, 6, ui.RGB(11, 9, 8))
+	disc(p, mx, my, 6, style.RGB(11, 9, 8))
 	circle(p, mx, my, 6, 1.5, lit.Mix(white, 0.2))
 	disc(p, mx, my, 2, lit.Mix(white, 0.35))
 }
@@ -771,8 +772,8 @@ func screw(p *ui.Painter, x, y, r, turn float32) {
 	disc(p, x, y, r+0.6, gray(21))
 	disc(p, x, y, r, gray(196))
 	disc(p, x-r*0.25, y-r*0.3, r*0.45, gray(240))
-	p.Transform(ui.Rotation(turn), x, y, func() {
-		p.Fill(ui.Rect{X: x - r*0.75, Y: y - r*0.19, W: r * 1.5, H: r * 0.38}, ui.RGB(60, 60, 62), 0)
+	p.Transform(ui.Rotation(turn).Around(x, y), func() {
+		p.Fill(ui.Rect{X: x - r*0.75, Y: y - r*0.19, W: r * 1.5, H: r * 0.38}, style.RGB(60, 60, 62), 0)
 	})
 }
 
@@ -783,31 +784,31 @@ func screw(p *ui.Painter, x, y, r, turn float32) {
 // headshell, askew, with its finger lift, the cartridge's wires and screws,
 // and the cartridge under it; and over the pivot, a cap of spun metal.
 func paintArm(p *ui.Painter, px, py, lean float32) {
-	shadow := ui.RGB(0, 0, 0).Alpha(0.45)
+	shadow := style.RGB(0, 0, 0).Alpha(0.45)
 	across := func(s []ui.GradientStop) ui.LinearGradient { return ui.LinearGradient{Stops: s, Angle: 90} }
 
 	// The plinth, which stays.
 	p.Shadow(ui.Rect{X: px - 40.5, Y: py - 40.5, W: 81, H: 81}, 40.5, 6, 4, 14, 0, shadow)
 	p.FillRadialGradient(ui.Rect{X: px - 40.5, Y: py - 40.5, W: 81, H: 81}, ui.RadialGradient{
 		Center: ui.Point{X: 0.45, Y: 0.4}, Radius: 48,
-		Stops: stops(0.0, ui.RGB(84, 84, 87), 0.75, ui.RGB(63, 63, 66), 1.0, ui.RGB(43, 43, 45)),
+		Stops: stops(0.0, style.RGB(84, 84, 87), 0.75, style.RGB(63, 63, 66), 1.0, style.RGB(43, 43, 45)),
 	}, 40.5)
-	circle(p, px, py, 40.5, 1, ui.RGB(98, 98, 101))
+	circle(p, px, py, 40.5, 1, style.RGB(98, 98, 101))
 	circle(p, px, py, 34.7, 3, gray(205))
 	circle(p, px, py, 34.7, 0.8, gray(247))
-	disc(p, px, py, 31.4, ui.RGB(38, 38, 40))
-	p.StrokePolyline(arcPoints(px, py, 29.5, 140, 172), 3.2, ui.RGB(15, 15, 16))
+	disc(p, px, py, 31.4, style.RGB(38, 38, 40))
+	p.StrokePolyline(arcPoints(px, py, 29.5, 140, 172), 3.2, style.RGB(15, 15, 16))
 	for _, deg := range []float32{-128, -52} {
 		rad := float64(deg) * math.Pi / 180
 		x, y := px+28.5*float32(math.Cos(rad)), py+28.5*float32(math.Sin(rad))
-		p.Transform(ui.Rotation(deg+90), x, y, func() {
+		p.Transform(ui.Rotation(deg+90).Around(x, y), func() {
 			p.FillGradient(ui.Rect{X: x - 1.6, Y: y - 3.6, W: 3.2, H: 7.2}, across(armChrome), 0.6)
 		})
 	}
 	screw(p, px+27*float32(math.Cos(2.27)), py+27*float32(math.Sin(2.27)), 2.4, 30)
 	screw(p, px+27*float32(math.Cos(0.87)), py+27*float32(math.Sin(0.87)), 2.4, -20)
 
-	p.Transform(ui.Rotation(-lean), px, py, func() {
+	p.Transform(ui.Rotation(-lean).Around(px, py), func() {
 		at := func(x, y, w, h float32) ui.Rect { return ui.Rect{X: px + x, Y: py + y, W: w, H: h} }
 		// What it throws on the record under it.
 		p.Shadow(at(-6.5, 60, 13, 220), 3, 7, 4, 12, 0, shadow)
@@ -819,26 +820,26 @@ func paintArm(p *ui.Painter, px, py, lean float32) {
 		p.FillGradient(at(-5.6, 6, 11.2, 84), across(armTube), 0)
 		p.Fill(at(4.4, 78, 4, 9.5), gray(21), 0.8)
 		p.Fill(at(-8.4, 78, 4, 9.5), gray(21), 0.8)
-		p.Fill(at(4.9, 78.6, 1, 8.3), ui.RGB(58, 58, 61), 0)
-		p.Fill(at(-7.9, 78.6, 1, 8.3), ui.RGB(58, 58, 61), 0)
+		p.Fill(at(4.9, 78.6, 1, 8.3), style.RGB(58, 58, 61), 0)
+		p.Fill(at(-7.9, 78.6, 1, 8.3), style.RGB(58, 58, 61), 0)
 		p.FillGradient(at(-6.5, 88, 13, 190), across(armTube), 1.2)
 		p.Fill(at(-3.2, 90, 0.6, 186), white.Alpha(0.65), 0)
-		p.Fill(at(-6.5, 88, 13, 3), ui.RGB(0, 0, 0).Alpha(0.18), 0)
+		p.Fill(at(-6.5, 88, 13, 3), style.RGB(0, 0, 0).Alpha(0.18), 0)
 		p.FillGradient(at(-7.8, 274, 15.6, 19), across(armChrome), 1.6)
-		p.Fill(at(-7.8, 278.5, 15.6, 0.8), ui.RGB(109, 109, 112), 0)
+		p.Fill(at(-7.8, 278.5, 15.6, 0.8), style.RGB(109, 109, 112), 0)
 		p.Fill(at(-7.8, 289.5, 15.6, 0.8), gray(232), 0)
 
 		// The headshell, askew on the tube's end.
 		hx, hy := px, py+292
-		p.Transform(ui.Rotation(-7), hx, hy, func() {
-			wire := func(c ui.Color, x0, y0, c1x, c1y, c2x, c2y, mx, my, c3x, c3y, x1, y1 float32) {
+		p.Transform(ui.Rotation(-7).Around(hx, hy), func() {
+			wire := func(c style.Color, x0, y0, c1x, c1y, c2x, c2y, mx, my, c3x, c3y, x1, y1 float32) {
 				w := new(ui.Path).MoveTo(hx+x0, hy+y0).CubeTo(hx+c1x, hy+c1y, hx+c2x, hy+c2y, hx+mx, hy+my).
 					CubeTo(hx+c3x, hy+c3y, hx+c3x, hy+c3y+4, hx+x1, hy+y1)
 				p.StrokePath(w, 0.75, c)
 			}
-			wire(ui.RGB(233, 226, 218), 8, 4, 15, 6, 16, 13, 11.5, 18, 9.5, 20.5, 12.5, 27)
-			wire(ui.RGB(196, 64, 47), 7.5, 6, 17, 9, 17.5, 15, 12.6, 19.5, 10.8, 21.6, 13.4, 28)
-			wire(ui.RGB(42, 42, 44), 7, 8, 14, 11, 14.5, 16, 11, 20, 9.6, 22, 11.6, 27.5)
+			wire(style.RGB(233, 226, 218), 8, 4, 15, 6, 16, 13, 11.5, 18, 9.5, 20.5, 12.5, 27)
+			wire(style.RGB(196, 64, 47), 7.5, 6, 17, 9, 17.5, 15, 12.6, 19.5, 10.8, 21.6, 13.4, 28)
+			wire(style.RGB(42, 42, 44), 7, 8, 14, 11, 14.5, 16, 11, 20, 9.6, 22, 11.6, 27.5)
 			shell := new(ui.Path).MoveTo(hx-6.4, hy).LineTo(hx+6.4, hy).LineTo(hx+7.4, hy+10).QuadTo(hx+10, hy+12, hx+10.2, hy+16).
 				LineTo(hx+10.6, hy+50).QuadTo(hx+10.6, hy+58, hx+6, hy+61).LineTo(hx-7.5, hy+61).QuadTo(hx-10.6, hy+58, hx-10.6, hy+50).
 				LineTo(hx-10.2, hy+16).QuadTo(hx-9.6, hy+12, hx-7.4, hy+10).Close()
@@ -846,29 +847,29 @@ func paintArm(p *ui.Painter, px, py, lean float32) {
 			lift := new(ui.Path).MoveTo(hx+10, hy+30).LineTo(hx+34, hy+46).QuadTo(hx+37.5, hy+48.5, hx+35.2, hy+51.2).
 				QuadTo(hx+33.4, hy+53, hx+30.8, hy+51).LineTo(hx+9.8, hy+37.6).Close()
 			p.FillPathGradient(lift, across(armShell))
-			p.StrokePolyline([][2]float32{{hx + 11, hy + 30.8}, {hx + 34, hy + 46.2}}, 0.6, ui.RGB(84, 84, 88))
+			p.StrokePolyline([][2]float32{{hx + 11, hy + 30.8}, {hx + 34, hy + 46.2}}, 0.6, style.RGB(84, 84, 88))
 			for _, at := range [][2]float32{{-4.6, 38}, {4.4, 41.5}} {
 				x, y := hx+at[0], hy+at[1]
-				p.Transform(ui.Rotation(-12), x, y, func() {
-					p.Fill(ui.Rect{X: x - 2.6, Y: y - 6, W: 5.2, H: 12}, ui.RGB(11, 11, 12), 2.6)
+				p.Transform(ui.Rotation(-12).Around(x, y), func() {
+					p.Fill(ui.Rect{X: x - 2.6, Y: y - 6, W: 5.2, H: 12}, style.RGB(11, 11, 12), 2.6)
 				})
-				p.StrokePolyline([][2]float32{{x, y + 1}, {x + 0.6, y + 6}}, 0.9, ui.RGB(191, 191, 194))
+				p.StrokePolyline([][2]float32{{x, y + 1}, {x + 0.6, y + 6}}, 0.9, style.RGB(191, 191, 194))
 				screw(p, x, y-1, 2.3, 35)
 			}
-			p.Fill(ui.Rect{X: hx - 8.8, Y: hy + 52, W: 15.6, H: 14}, ui.RGB(27, 27, 29), 1.4)
+			p.Fill(ui.Rect{X: hx - 8.8, Y: hy + 52, W: 15.6, H: 14}, style.RGB(27, 27, 29), 1.4)
 			p.FillGradient(ui.Rect{X: hx - 4.8, Y: hy + 56.5, W: 7.6, H: 8.5}, across(armCopper), 0.8)
-			p.Fill(ui.Rect{X: hx - 8.8, Y: hy + 52, W: 15.6, H: 1.2}, ui.RGB(59, 59, 62), 0)
-			disc(p, hx-1, hy+66.5, 0.9, ui.RGB(207, 207, 210))
+			p.Fill(ui.Rect{X: hx - 8.8, Y: hy + 52, W: 15.6, H: 1.2}, style.RGB(59, 59, 62), 0)
+			disc(p, hx-1, hy+66.5, 0.9, style.RGB(207, 207, 210))
 		})
 
-		disc(p, px, py, 26, ui.RGB(26, 26, 27))
+		disc(p, px, py, 26, style.RGB(26, 26, 27))
 		p.FillConicGradient(ui.Rect{X: px - 25, Y: py - 25, W: 50, H: 50}, ui.ConicGradient{Stops: armSpun}, 25)
 		p.FillRadialGradient(ui.Rect{X: px - 25, Y: py - 25, W: 50, H: 50}, ui.RadialGradient{
 			Center: ui.Point{X: 0.38, Y: 0.3}, Radius: 35,
-			Stops: stops(0.0, white.Alpha(0.28), 0.5, white.Alpha(0.06), 1.0, ui.RGB(0, 0, 0).Alpha(0.25)),
+			Stops: stops(0.0, white.Alpha(0.28), 0.5, white.Alpha(0.06), 1.0, style.RGB(0, 0, 0).Alpha(0.25)),
 		}, 25)
-		circle(p, px, py, 25, 0.8, ui.RGB(32, 32, 34))
-		disc(p, px, py, 3.4, ui.RGB(59, 59, 62))
+		circle(p, px, py, 25, 0.8, style.RGB(32, 32, 34))
+		disc(p, px, py, 3.4, style.RGB(59, 59, 62))
 		disc(p, px, py, 1.4, gray(21))
 	})
 }

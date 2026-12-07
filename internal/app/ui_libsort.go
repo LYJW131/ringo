@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/music"
@@ -37,11 +38,12 @@ var librarySorts = []struct {
 // findPause is how long the field waits after a key before it looks.
 const findPause = 300 * time.Millisecond
 
-// libraryFind is what the field of a list holds: text as typed, seen at,
-// and applied, the word the page shown looks for.
+// libraryFind is what the field of a list holds: text as typed, and applied,
+// the word the page shown looks for.
 type libraryFind struct {
-	base, text, seen, applied string
-	at                        time.Time
+	base, applied string
+	text          *ui.Signal[string]
+	cancel        func()
 }
 
 // libraryDefault is how a list shows until the listener says how: what was
@@ -88,7 +90,7 @@ func (a *app) showLibrary(base string, v music.LibraryView) {
 
 // libraryHeader heads a list that sorts: its title, then its button and its
 // field, as Music's toolbar has them. It reports whether page is one.
-func (a *app) libraryHeader(c *ui.Context, page *music.Browse, id string) bool {
+func (a *app) libraryHeader(page *music.Browse, id string) bool {
 	base, v := music.ParseLibraryPage(id)
 	w, ok := libraryWords[base]
 	if !ok {
@@ -98,100 +100,155 @@ func (a *app) libraryHeader(c *ui.Context, page *music.Browse, id string) bool {
 	if title == "" {
 		title = T(pageTitles[base])
 	}
-	ui.Row(c).AlignItems(ui.Center).Gap(10).Margin(0, 0, 18, 0).Children(func() {
-		ui.Text(c, title).FontSize(30).FontWeight(700).LetterSpacing(-0.6).SingleLine().Grow(1).Shrink(1).MinWidth(0)
-		a.libraryMenu(c, base, v, w.all)
-		a.libraryField(c, base, v, w.find)
+	ui.Row().Style(style.Align(style.Center), style.Gap(10), style.Margin(0, 0, 18, 0)).Children(func() {
+		ui.Text(title).Style(style.FontSize(30), style.FontWeight(700), style.LetterSpacing(-0.6), style.SingleLine(true), style.Grow(1), style.Shrink(1), style.MinWidth(0))
+		a.libraryMenu(base, v, w.all)
+		a.libraryField(base, v, w.find)
 	})
 	return true
 }
 
 // libraryMenu is the button of a list's menu of how it shows.
-func (a *app) libraryMenu(c *ui.Context, base string, v music.LibraryView, all string) {
-	b := iconButton(c.Key("view"), iconFilter, 17, a.pal.muted, T("Sort Options"))
+func (a *app) libraryMenu(base string, v music.LibraryView, all string) {
+	b := iconButton(iconFilter, 17, appPalette.muted, T("Sort Options")).Key("sort")
 	b.Menu(func(m *ui.Menu) {
 		with := func(change func(*music.LibraryView)) {
 			next := v
 			change(&next)
 			a.showLibrary(base, next)
 		}
-		if m.Item(T(all)).Checked(!v.Favorites).Chosen() {
+		m.Item(T(all)).Checked(!v.Favorites).OnClick(func() {
 			with(func(n *music.LibraryView) { n.Favorites = false })
-		}
-		if m.Item(T("Favorites Only")).Checked(v.Favorites).Chosen() {
+		})
+		m.Item(T("Favorites Only")).Checked(v.Favorites).OnClick(func() {
 			with(func(n *music.LibraryView) { n.Favorites = true })
-		}
+		})
 		m.Separator()
 		m.Submenu(T("Sort Options"), func(m *ui.Menu) {
 			for _, s := range librarySorts {
-				if m.Item(T(s.label)).Checked(v.Sort == s.key).Chosen() {
+				s := s
+				m.Item(T(s.label)).Checked(v.Sort == s.key).OnClick(func() {
 					with(func(n *music.LibraryView) { n.Sort, n.Descending = s.key, s.descending })
-				}
+				})
 			}
 			m.Separator()
-			if m.Item(T("Ascending")).Checked(!v.Descending).Chosen() {
+			m.Item(T("Ascending")).Checked(!v.Descending).OnClick(func() {
 				with(func(n *music.LibraryView) { n.Descending = false })
-			}
-			if m.Item(T("Descending")).Checked(v.Descending).Chosen() {
+			})
+			m.Item(T("Descending")).Checked(v.Descending).OnClick(func() {
 				with(func(n *music.LibraryView) { n.Descending = true })
-			}
+			})
 		})
 	})
 }
 
 // libraryField finds what of a list has a word, as Music's field does, a
 // moment after the last key: the page shown is then the list looking for it.
-func (a *app) libraryField(c *ui.Context, base string, v music.LibraryView, placeholder string) {
-	p := a.pal
+func (a *app) libraryField(base string, v music.LibraryView, placeholder string) {
+	c := ui.Current()
+	p := appPalette
 	f := &a.libFind
+	if f.text == nil {
+		f.text = ui.NewSignal("")
+	}
 	if f.base != base || v.Term != f.applied {
 		// Another list, or this one opened anew from the sidebar.
-		*f = libraryFind{base: base, text: v.Term, seen: v.Term, applied: v.Term}
-	}
-	field := ui.Row(c).Width(220).Height(30).Radius(8).AlignItems(ui.Stretch).Shrink(0)
-	if c.Focused(a.libFindBox) {
-		field.Background(p.bg).Shadow(0, 0, 0, 3, p.accent.Alpha(0.25)).Border(1, p.accent)
-	} else {
-		field.Background(p.hover).Border(1, p.hairline)
-	}
-	field.Children(func() {
-		end := float32(9)
-		if f.text != "" {
-			end = 2
+		if f.cancel != nil {
+			f.cancel()
+			f.cancel = nil
 		}
-		ui.TextInputBase(c.Key("find"), &f.text).Bind(&a.libFindBox).Grow(1).MinWidth(0).PaddingStart(29).PaddingEnd(end).
-			Placeholder(T(placeholder)).FontSize(13).Label(T(placeholder))
-		ui.Icon(c, iconSearch).Size(13, 13).TextColor(p.muted).Absolute().Left(9).Top(7.5).IgnoreInput(true)
-		if f.text != "" {
-			x := ui.ButtonBase(c.Key("clear")).Size(22, 22).Shrink(0).Center().AlignSelf(ui.Center).Margin(0, 4, 0, 0).
-				KeepFocus().FocusRing(false).Label(T("Clear"))
-			fill := p.faint
-			if x.Hovered() {
-				fill = p.muted
+		f.base, f.applied = base, v.Term
+		if f.text.Peek() != v.Term {
+			// Sync input outside reactive tracking via Post to avoid owned writes during mount.
+			term := v.Term
+			c.Post(func() {
+				if f.base == base && f.applied == term {
+					f.text.Set(term)
+				}
+			})
+		}
+	}
+	focused := ui.NewSignal(false)
+	field := ui.Row().Style(
+		style.Width(220), style.Height(30), style.Radius(8), style.Align(style.Stretch), style.NoShrink(true),
+		style.Dynamic(func() style.Attr {
+			if focused.Get() {
+				return style.Of(
+					style.Background(p.bg),
+					style.Shadow(style.BoxShadow{Spread: 3, Color: accentRingColor}),
+					style.BorderWidth(1), style.BorderColor(p.accent),
+				)
 			}
+			return style.Of(style.Background(p.hover), style.BorderWidth(1), style.BorderColor(p.hairline))
+		}),
+	)
+	field.Children(func() {
+		in := ui.TextInputBase(f.text)
+		a.libFindBox = in
+		in.Placeholder(T(placeholder)).Key("find").Style(
+			style.Grow(1), style.MinWidth(0), style.PaddingStart(29), style.FontSize(13),
+			style.PaddingEnd(func() float32 {
+				if f.text.Get() != "" {
+					return 2
+				}
+				return 9
+			}),
+		).Label(T(placeholder)).OnFocus(focused.Set)
+		ui.Icon(iconSearch).Style(style.Width(13), style.Height(13), style.TextColor(p.muted), style.Position(style.Absolute), style.Left(9), style.Top(7.5)).IgnoreInput(true)
+		ui.Show(func() bool { return f.text.Get() != "" }, func() {
+			hov := ui.NewSignal(false)
+			x := ui.ButtonBase().Key("clear").Style(
+				style.Width(22), style.Height(22), style.NoShrink(true),
+				style.Align(style.Center), style.Justify(style.Center),
+				style.AlignSelf(style.Center), style.Margin(0, 4, 0, 0),
+			).KeepFocus().FocusRing(false).Label(T("Clear")).OnHover(hov.Set)
 			x.Children(func() {
-				ui.Box(c).Size(14, 14).Radius(7).Center().Background(fill).Children(func() {
-					ui.Icon(c, iconX).Size(8, 8).TextColor(p.bg)
+				ui.Box().Style(
+					style.Width(14), style.Height(14), style.Radius(7),
+					style.Align(style.Center), style.Justify(style.Center),
+					style.Background(func() style.Color {
+						if hov.Get() {
+							return p.muted
+						}
+						return p.faint
+					}),
+				).Children(func() {
+					ui.Icon(iconX).Style(style.Width(8), style.Height(8), style.TextColor(p.bg))
 				})
 			})
-			if x.Clicked() {
-				f.text = ""
-			}
+			x.OnClick(func() {
+				f.text.Set("")
+			})
+		})
+	})
+
+	ui.Watch(f.text.Get, func(txt, _ string) {
+		if f.cancel != nil {
+			f.cancel()
+			f.cancel = nil
+		}
+		trimmed := strings.TrimSpace(txt)
+		if trimmed == strings.TrimSpace(f.applied) {
+			return
+		}
+		apply := func() {
+			f.cancel = nil
+			f.applied = txt
+			next := v
+			next.Term = strings.TrimSpace(txt)
+			a.showLibrary(base, next)
+		}
+		// Emptied, the whole list comes back at once.
+		if txt == "" {
+			apply()
+			return
+		}
+		f.cancel = c.After(findPause, apply)
+	})
+	ui.OnCleanup(func() {
+		if f.cancel != nil {
+			f.cancel()
+			f.cancel = nil
 		}
 	})
-	now := c.Now()
-	if f.text != f.seen {
-		f.seen, f.at = f.text, now
-	}
-	if strings.TrimSpace(f.text) == strings.TrimSpace(f.applied) {
-		return
-	}
-	// Emptied, the whole list comes back at once.
-	if wait := findPause - now.Sub(f.at); wait > 0 && f.text != "" {
-		c.After(wait)
-		return
-	}
-	f.applied = f.text
-	v.Term = strings.TrimSpace(f.text)
-	a.showLibrary(base, v)
 }

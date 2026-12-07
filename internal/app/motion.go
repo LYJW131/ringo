@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/music"
@@ -126,6 +127,9 @@ type motionArt struct {
 	players int
 	// sighted is when each cover last said it shows, by its clip's key.
 	sighted map[string]time.Time
+	// visible counts mounted covers currently showing each clip key so
+	// reactive views keep their players alive without per-frame rebuilds.
+	visible map[string]int
 	// unsupported is set once the system media framework reports ErrUnsupported.
 	unsupported bool
 	// closed is set by close() during shutdown so no further loads start.
@@ -209,13 +213,19 @@ func loadMotion(ctx context.Context, url string, w, h int, size motionSize) (*ui
 
 // motionOn reports whether covers move: the listener wants them to, the
 // desktop doesn't ask for less motion, and this machine can decode them.
-func (a *app) motionOn(c *ui.Context) bool {
+func (a *app) motionOn() bool {
+	c := ui.Current()
 	return a.settings.AnimatedArt && !c.Preferences().ReduceMotion && video.Supported() && (a.motion == nil || !a.motion.unsupported)
 }
 
 func (a *app) motionArt() *motionArt {
 	if a.motion == nil {
-		a.motion = newMotionArt(a.post)
+		a.motion = newMotionArt(func(fn func()) {
+			a.post(func() {
+				fn()
+				a.bumpMotion()
+			})
+		})
 		if a.postFn == nil {
 			a.motion.later = func(d time.Duration, fn func()) {
 				time.AfterFunc(d, func() { mygo.RunOnMain(fn) })
@@ -228,42 +238,141 @@ func (a *app) motionArt() *motionArt {
 // motionOver plays the cover of mv moving over the still that el shows,
 // w×h, its corners rounded by radius, once it has a frame, and only while
 // el shows. Nothing is fetched or decoded while covers don't move.
-func (a *app) motionOver(c *ui.Context, el ui.Element, mv moving, w, h float32, size motionSize, radius float32, focus ...float32) {
-	var p *ui.VideoPlayer
-	if a.motionOn(c) {
-		if url := a.movingURL(mv); url != "" {
-			// Sharp on a Retina display: twice the place, as far as size goes.
-			var again bool
-			p, again = a.motionArt().player(c.Now(), url, int(w*2), int(h*2), size, el.InView())
-			if again {
-				// Seen once: the next frame says whether it shows on.
-				c.Invalidate()
+func (a *app) motionOver(el ui.Element, mv moving, w, h float32, size motionSize, radius float32, focus ...float32) {
+	a.motionOverDynamic(el, func() moving { return mv }, w, h, size, radius, focus...)
+}
+
+// motionOverDynamic is motionOver whose cover target comes from mvFn.
+func (a *app) motionOverDynamic(el ui.Element, mvFn func() moving, w, h float32, size motionSize, radius float32, focus ...float32) {
+	c := ui.Current()
+	inView := el.InView(ui.InViewOptions{})
+	playerSig := ui.NewSignal[*ui.VideoPlayer](nil)
+	recheck := ui.NewSignal(0)
+	var cancelRecheck func()
+	activeKey := ""
+	updateVisible := func(nextKey string, now time.Time) {
+		if nextKey == activeKey {
+			return
+		}
+		a.motionArt().setVisible(activeKey, nextKey, now)
+		activeKey = nextKey
+	}
+
+	type motionInput struct {
+		mv      moving
+		shows   bool
+		on      bool
+		rev     int
+		recheck int
+	}
+	ui.Watch(func() motionInput {
+		a.settingsRev.Get()
+		return motionInput{
+			mv:      mvFn(),
+			shows:   inView.Get(),
+			on:      a.motionOn(),
+			rev:     a.motionRev.Get(),
+			recheck: recheck.Get(),
+		}
+	}, func(in, _ motionInput) {
+		if cancelRecheck != nil {
+			cancelRecheck()
+			cancelRecheck = nil
+		}
+		now := c.Now()
+		var p *ui.VideoPlayer
+		nextKey := ""
+		if in.on {
+			if url := a.movingURL(in.mv); url != "" {
+				var again bool
+				// Sharp on a Retina display: twice the place, as far as size goes.
+				p, again = a.motionArt().player(now, url, int(w*2), int(h*2), size, in.shows)
+				if in.shows && !again {
+					nextKey = motionKey(url, size)
+				}
+				if again {
+					// Seen once: check again on the next frame to confirm it stays in view.
+					cancelRecheck = c.After(16*time.Millisecond, func() {
+						cancelRecheck = nil
+						bump(recheck)
+					})
+				}
+			}
+		}
+		updateVisible(nextKey, now)
+		playerSig.Set(p)
+	})
+	ui.OnCleanup(func() {
+		if cancelRecheck != nil {
+			cancelRecheck()
+			cancelRecheck = nil
+		}
+		if activeKey != "" {
+			updateVisible("", c.Now())
+		}
+	})
+
+	ui.DynamicOn(playerSig.Get, func(p *ui.VideoPlayer) {
+		if p == nil {
+			return
+		}
+		ui.Show(func() bool { return p.Err() == nil }, func() {
+			in := ui.AnimateTo(func() float32 {
+				if p.Ready() {
+					return 1
+				}
+				return 0
+			}, motionFade)
+			// Build ui.Video even before Ready() so MyGo's system engine un-holds the
+			// player, binds window wakeup, and decodes its first frame while staying
+			// transparent until Ready() turns true.
+			v := ui.Video(p).Fit(ui.Cover)
+			if len(focus) == 2 {
+				v.ObjectPosition(focus[0], focus[1])
+			}
+			v.Key("motion").Style(
+				s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0),
+				s.Radius(radius),
+				ui.LiveOpacity(in),
+			)
+		})
+	})
+}
+
+func motionKey(url string, size motionSize) string {
+	return fmt.Sprintf("%s|%dx%d", url, size.w, size.h)
+}
+
+func (m *motionArt) isVisible(key string) bool {
+	return m.visible[key] > 0
+}
+
+// setVisible updates active visibility refcounts for a mounted cover. When the
+// last visible cover using a clip leaves view or unmounts, its grace period
+// begins from now.
+func (m *motionArt) setVisible(prevKey, nextKey string, now time.Time) {
+	if prevKey == nextKey {
+		return
+	}
+	if prevKey != "" {
+		if n := m.visible[prevKey] - 1; n > 0 {
+			m.visible[prevKey] = n
+		} else {
+			delete(m.visible, prevKey)
+			if cl := m.clips[prevKey]; cl != nil {
+				cl.seen = now
+				m.sweepLater()
 			}
 		}
 	}
-	if p == nil || p.Err() != nil {
-		el.Jump("motion", 0)
-		return
-	}
-	wasReady := p.Ready()
-	var in float32
-	if wasReady {
-		in = el.AnimateTo("motion", 1, motionFade)
-	} else {
-		el.Jump("motion", 0)
-	}
-	// Build ui.Video even before Ready() so MyGo's system engine un-holds the
-	// player, binds window wakeup, and decodes its first frame while staying
-	// transparent until Ready() turns true.
-	v := ui.Video(c.Key("motion"), p).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Radius(radius)
-	if len(focus) == 2 {
-		v.ObjectPosition(focus[0], focus[1])
-	}
-	if in < 1 {
-		v.Opacity(in)
-	}
-	if (!wasReady && p.Ready() && p.Err() == nil) || p.Err() != nil {
-		c.Invalidate()
+	if nextKey != "" {
+		if m.visible == nil {
+			m.visible = map[string]int{}
+		}
+		m.visible[nextKey]++
+		if cl := m.clips[nextKey]; cl != nil {
+			cl.seen = now
+		}
 	}
 }
 
@@ -278,14 +387,14 @@ func (m *motionArt) player(now time.Time, url string, w, h int, size motionSize,
 	if m.closed || m.unsupported {
 		return nil, false
 	}
-	key := fmt.Sprintf("%s|%dx%d", url, size.w, size.h)
+	key := motionKey(url, size)
 	if shows {
 		last, seen := m.sighted[key]
 		if m.sighted == nil {
 			m.sighted = map[string]time.Time{}
 		}
 		m.sighted[key] = now
-		if !seen || now.Sub(last) > motionStale {
+		if !m.isVisible(key) && (!seen || now.Sub(last) > motionStale) {
 			shows, again = false, true
 		}
 	}
@@ -377,7 +486,7 @@ func (m *motionArt) room(now time.Time, prime bool) bool {
 			continue
 		}
 		busy++
-		if now.Sub(cl.seen) >= motionStale && (oldest == "" || cl.seen.Before(m.clips[oldest].seen)) {
+		if !m.isVisible(key) && now.Sub(cl.seen) >= motionStale && (oldest == "" || cl.seen.Before(m.clips[oldest].seen)) {
 			oldest = key
 		}
 		if !cl.prime && !cl.loading && (minor == "" || cl.seen.Before(m.clips[minor].seen)) {
@@ -437,12 +546,12 @@ func (m *motionArt) sweep(now time.Time) {
 			}
 			cl.failed = true
 			cl.seen = now
-		case !cl.failed && !cl.loading && now.Sub(cl.seen) >= motionKeep:
+		case !cl.failed && !cl.loading && !m.isVisible(key) && now.Sub(cl.seen) >= motionKeep:
 			m.drop(key)
 		}
 	}
 	for key, at := range m.sighted {
-		if now.Sub(at) >= motionKeep {
+		if !m.isVisible(key) && now.Sub(at) >= motionKeep {
 			delete(m.sighted, key)
 		}
 	}
@@ -504,4 +613,5 @@ func (m *motionArt) close() {
 		m.drop(key)
 	}
 	clear(m.sighted)
+	clear(m.visible)
 }

@@ -101,7 +101,9 @@ jobs:
         run: test -z "$(gofmt -l internal icon main.go | tee /dev/stderr)"
       - name: Vet
         if: matrix.primary
-        run: go vet ./...
+        run: |
+          go vet ./...
+          go tool mygo vet .
       - name: Build
         if: matrix.primary
         run: go build -o /dev/null .

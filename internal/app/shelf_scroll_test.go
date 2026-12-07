@@ -18,7 +18,7 @@ func shelfAt(t *testing.T) (*app, *ui.Tester, ui.Rect) {
 	if !ok {
 		t.Fatal("no shelf")
 	}
-	tt.Move(r.X+r.W/2, r.Y+10)
+	tt.MoveTo(ui.Point{X: r.X + r.W/2, Y: r.Y + 10})
 	tt.Frame()
 	return a, tt, r
 }
@@ -26,7 +26,7 @@ func shelfAt(t *testing.T) (*app, *ui.Tester, ui.Rect) {
 // touchpad sends n scrolls of a touchpad with the pointer over the card at r.
 func touchpad(tt *ui.Tester, r ui.Rect, n int, dx, dy float32) {
 	for range n {
-		tt.Scroll(r.X+r.W/2, r.Y+10, dx, dy)
+		tt.Scroll(ui.Point{X: r.X + r.W/2, Y: r.Y + 10}, dx, dy)
 	}
 }
 
@@ -109,7 +109,7 @@ func TestTouchpadPastShelfEndKeepsPage(t *testing.T) {
 // and gives the page nothing.
 func TestWheelAcrossScrollsShelf(t *testing.T) {
 	_, tt, r := shelfAt(t)
-	tt.Wheel(r.X+r.W/2, r.Y+10, 120, 0)
+	tt.Wheel(ui.Point{X: r.X + r.W/2, Y: r.Y + 10}, 120, 0, false, 0)
 	tt.Advance(time.Second)
 	tt.Frame()
 	if dx, dy := moved(t, tt, r); dx > -60 || dy != 0 {
@@ -126,8 +126,8 @@ func TestShelfFocusComesIntoView(t *testing.T) {
 	if !ok || last.X < 1180-pagePad {
 		t.Fatalf("the last card is at %+v, in view already", last)
 	}
-	tt.Press(r.X+r.W/2, r.Y+10)
-	tt.Release(5, 5)
+	tt.Press(ui.Point{X: r.X + r.W/2, Y: r.Y + 10}, 0)
+	tt.Release(ui.Point{X: 5, Y: 5})
 	for range 12 {
 		if tt.Focused("Mosaic") {
 			break
@@ -148,7 +148,7 @@ func TestShelfFocusComesIntoView(t *testing.T) {
 	_, tt, r = shelfAt(t)
 	touchpad(tt, r, 10, 10, 0)
 	first, _ := tt.Find("Young Manhood and Other Donatable Organs")
-	tt.Press(first.X+first.W-10, first.Y+10)
+	tt.Press(ui.Point{X: first.X + first.W - 10, Y: first.Y + 10}, 0)
 	tt.Advance(time.Second)
 	tt.Frame()
 	if now, _ := tt.Find("Young Manhood and Other Donatable Organs"); now != first {
@@ -162,13 +162,13 @@ func TestShelfClippedCardTakesNoClick(t *testing.T) {
 	a, tt, r := shelfAt(t)
 	touchpad(tt, r, 10, 10, 0)
 	first, _ := tt.Find("Young Manhood and Other Donatable Organs")
-	// What shows of it is what is not under the sidebar.
-	if first.X != sidebarWidth || first.W > 120 {
+	// It is scrolled halfway behind the sidebar.
+	if first.X >= sidebarWidth || first.X+first.W <= sidebarWidth || first.X+first.W-sidebarWidth > 120 {
 		t.Fatalf("the first card shows as %+v, not half out of view", first)
 	}
-	tt.ClickAt(sidebarWidth-10, first.Y+first.H/2)
-	if a.route.page == pageAlbum {
-		t.Errorf("the card out of view opened %+v", a.route)
+	tt.ClickAt(ui.Point{X: sidebarWidth - 10, Y: first.Y + first.H/2})
+	if a.route.Peek().page == pageAlbum {
+		t.Errorf("the card out of view opened %+v", a.route.Peek())
 	}
 }
 
@@ -176,34 +176,39 @@ func TestShelfClippedCardTakesNoClick(t *testing.T) {
 // Tester cannot send, as momentum and Shift held.
 func TestGestureWays(t *testing.T) {
 	at := time.Now()
-	scroll := func(after time.Duration, dx, dy float32, momentum bool) ui.InputEvent {
+	scroll := func(after time.Duration, dx, dy float32, momentum bool) (ui.ScrollEvent, time.Time) {
 		at = at.Add(after)
-		return ui.InputEvent{Kind: ui.InputScroll, DX: dx, DY: dy, Precise: true, Momentum: momentum, Time: at}
+		return ui.ScrollEvent{DX: dx, DY: dy, Precise: true, Momentum: momentum}, at
 	}
 	var g touchGesture
-	if way, _ := g.feed(scroll(0, 1, 1, false)); way != wayUnknown {
+	if ev, now := scroll(0, 1, 1, false); func() gestureWay { w, _ := g.feed(ev, now); return w }() != wayUnknown {
 		t.Error("told the way of a gesture before it had gone far")
 	}
-	if way, dx := g.feed(scroll(10*time.Millisecond, 4, 1, false)); way != wayAcross || dx != 5 {
-		t.Errorf("went %v, %v across: not all it had gone so far", way, dx)
+	if ev, now := scroll(10*time.Millisecond, 4, 1, false); func() bool {
+		way, dx := g.feed(ev, now)
+		if way != wayAcross || dx != 5 {
+			t.Errorf("went %v, %v across: not all it had gone so far", way, dx)
+		}
+		return false
+	}() {
 	}
 	// It goes on with its momentum past a pause, and until the fingers come
 	// down again.
-	if way, _ := g.feed(scroll(400*time.Millisecond, 3, 3, true)); way != wayAcross {
+	if ev, now := scroll(400*time.Millisecond, 3, 3, true); func() gestureWay { w, _ := g.feed(ev, now); return w }() != wayAcross {
 		t.Error("momentum after a pause began another gesture")
 	}
-	if way, _ := g.feed(scroll(10*time.Millisecond, 0, 30, false)); way != wayDown {
+	if ev, now := scroll(10*time.Millisecond, 0, 30, false); func() gestureWay { w, _ := g.feed(ev, now); return w }() != wayDown {
 		t.Error("the fingers coming down on momentum did not begin another gesture")
 	}
-	if way, _ := g.feed(scroll(300*time.Millisecond, 20, 3, false)); way != wayAcross {
+	if ev, now := scroll(300*time.Millisecond, 20, 3, false); func() gestureWay { w, _ := g.feed(ev, now); return w }() != wayAcross {
 		t.Error("a gesture after a pause was not its own")
 	}
-	if way, _ := g.feed(scroll(300*time.Millisecond, 10, 8, false)); way != wayDown {
+	if ev, now := scroll(300*time.Millisecond, 10, 8, false); func() gestureWay { w, _ := g.feed(ev, now); return w }() != wayDown {
 		t.Error("a gesture across and down as much went across")
 	}
 
 	notch := func(dx, dy float32, mods ui.Modifiers) float32 {
-		d, _ := wheelAcross(ui.InputEvent{Kind: ui.InputScroll, DX: dx, DY: dy, Mods: mods})
+		d, _ := wheelAcross(ui.ScrollEvent{DX: dx, DY: dy, Mods: mods})
 		return d
 	}
 	if notch(0, 40, 0) != 0 || notch(0, 40, ui.Shift) != 40 || notch(30, 0, 0) != 30 {

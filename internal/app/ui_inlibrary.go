@@ -50,6 +50,7 @@ func (a *app) wantInLibrary(tr *music.Track) {
 		return
 	}
 	lib.wantKept = append(lib.wantKept, keptSong{trackKind(tr), tr.ID})
+	a.scheduleAsk()
 }
 
 // askInLibrary asks the source about the songs this frame showed, as it
@@ -94,6 +95,7 @@ func (a *app) askInLibrary() {
 							lib.unsaid[itemKey(kind, id)] = true
 						}
 					}
+					a.bumpInLib()
 				})
 				return
 			}
@@ -115,6 +117,7 @@ func (a *app) askInLibrary() {
 					lib.kept[key] = in[id]
 				}
 			}
+			a.bumpInLib()
 		})
 	}()
 }
@@ -166,6 +169,7 @@ func (a *app) albumInLibrary(id string) (in, known bool) {
 	}
 	if !lib.askedKept[key] {
 		lib.wantKept = append(lib.wantKept, keptSong{music.ItemAlbum, id})
+		a.scheduleAsk()
 	}
 	return false, false
 }

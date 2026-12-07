@@ -21,7 +21,7 @@ func TestNowPlayingClosesAsOneLayer(t *testing.T) {
 	a.pl.SetLyrics(nil)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.SetDark(false)
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
@@ -29,10 +29,8 @@ func TestNowPlayingClosesAsOneLayer(t *testing.T) {
 		t.Fatal("now playing did not open")
 	}
 	// Mid-way out, it still covers the page and the sidebar alike.
-	a.nowPlaying = false
-	tt.Frame()
-	tt.Advance(60 * time.Millisecond)
-	tt.Frame()
+	a.nowPlaying.Set(false)
+	tt.Advance(44 * time.Millisecond)
 	img := tt.Image()
 	sx, sy := img.Bounds().Dx(), img.Bounds().Dy()
 	dark := func(x, y float32) bool {
@@ -57,7 +55,8 @@ func TestQueueStaysAsATrackIsPlayed(t *testing.T) {
 		tracks = append(tracks, song(fmt.Sprint(i+1), fmt.Sprintf("歌%02d", i)))
 	}
 	a.pl.Cue(tracks)
-	a.nowPlaying, a.npPane = true, paneQueue
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneQueue)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Frame()
@@ -93,7 +92,7 @@ func TestPrevGoesBackASong(t *testing.T) {
 	a.pl.Cue([]music.Track{song("1", "一"), song("2", "二")})
 	a.pl.SetLyrics(nil)
 	a.pl.Hold(30 * time.Second)
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)
@@ -113,7 +112,7 @@ func TestNowPlayingHoldsStillWithoutBadge(t *testing.T) {
 	a := newTestApp()
 	a.pl.Cue([]music.Track{song("1", "一")})
 	a.pl.SetLyrics(nil)
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	var at []float32
 	for _, st := range []*music.Stream{{Quality: "lossless"}, nil} {
@@ -144,7 +143,7 @@ func TestCmdNumberChoosesTab(t *testing.T) {
 		a := newTestApp()
 		a.pl.Cue([]music.Track{c.track})
 		a.pl.SetLyrics(nil)
-		a.nowPlaying = true
+		a.nowPlaying.Set(true)
 		tt := ui.NewTester(a.view, 1200, 800)
 		tt.Frame()
 		for i, n := range c.keys {
@@ -153,8 +152,8 @@ func TestCmdNumberChoosesTab(t *testing.T) {
 			}
 			tt.Key(ui.Cmd, ui.Key1+ui.Key(n-1))
 			tt.Frame()
-			if a.npPane != c.panes[i] {
-				t.Errorf("%s: ⌘%d chose pane %d, want %d", c.track.Name, n, a.npPane, c.panes[i])
+			if a.npPane.Peek() != c.panes[i] {
+				t.Errorf("%s: ⌘%d chose pane %d, want %d", c.track.Name, n, a.npPane.Peek(), c.panes[i])
 			}
 		}
 	}
@@ -167,7 +166,7 @@ func TestNowPlayingTabsStayPut(t *testing.T) {
 	a := newTestApp()
 	a.pl.Cue([]music.Track{song("1", "一")})
 	a.pl.SetLyrics(nil)
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1200, 800)
 	settle := func() {
 		tt.Frame()
@@ -182,7 +181,7 @@ func TestNowPlayingTabsStayPut(t *testing.T) {
 	for _, tab := range []string{"Stage", "Up Next", "Wall", "Lyrics"} {
 		tt.Click(tab)
 		settle()
-		if a.npPane == paneLyrics && tab != "Lyrics" {
+		if a.npPane.Peek() == paneLyrics && tab != "Lyrics" {
 			t.Fatalf("%s was not chosen", tab)
 		}
 		if r, _ := tt.Find("Lyrics"); r.X != first.X || r.Y != first.Y {
@@ -200,19 +199,21 @@ func pullNowPlaying(t *testing.T, dy float32, steps int, rest time.Duration) (*a
 	a := newTestApp()
 	a.pl.Cue([]music.Track{song("1", "宝船", "DOUDOU")})
 	a.pl.SetLyrics(nil)
-	a.nowPlaying, a.npPane = true, paneQueue
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneQueue)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Advance(time.Second)
 	x, y := float32(450), float32(300)
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	tt.Frame()
 	for i := 1; i <= steps; i++ {
-		tt.Advance(16 * time.Millisecond)
-		tt.Move(x, y+dy*float32(i)/float32(steps))
+		tt.MoveTo(ui.Point{X: x, Y: y + dy*float32(i)/float32(steps)})
 		tt.Frame()
 	}
-	tt.Advance(rest)
-	tt.Release(x, y+dy)
+	if rest > 0 {
+		tt.Advance(rest)
+	}
+	tt.Release(ui.Point{X: x, Y: y + dy})
 	tt.Frame()
 	tt.Advance(time.Second)
 	return a, tt
@@ -221,7 +222,7 @@ func pullNowPlaying(t *testing.T, dy float32, steps int, rest time.Duration) (*a
 // Pulled down far and let go, Now Playing closes.
 func TestPullNowPlayingDownCloses(t *testing.T) {
 	a, tt := pullNowPlaying(t, 320, 12, 300*time.Millisecond)
-	if a.nowPlaying || tt.HasText("Wall") {
+	if a.nowPlaying.Peek() || tt.HasText("Wall") {
 		t.Error("still open after a long pull")
 	}
 }
@@ -229,7 +230,7 @@ func TestPullNowPlayingDownCloses(t *testing.T) {
 // A short, slow pull springs back, Now Playing still open and at rest.
 func TestShortPullSpringsBack(t *testing.T) {
 	a, tt := pullNowPlaying(t, 60, 6, 300*time.Millisecond)
-	if !a.nowPlaying || !tt.HasText("Wall") {
+	if !a.nowPlaying.Peek() || !tt.HasText("Wall") {
 		t.Fatal("closed after a short pull")
 	}
 	if a.npShift != 0 || a.npPull != 0 {
@@ -240,7 +241,7 @@ func TestShortPullSpringsBack(t *testing.T) {
 // A flick down closes Now Playing, though it went only a little way.
 func TestFlickNowPlayingDownCloses(t *testing.T) {
 	a, _ := pullNowPlaying(t, 80, 3, 0)
-	if a.nowPlaying {
+	if a.nowPlaying.Peek() {
 		t.Error("still open after a flick")
 	}
 }
@@ -253,10 +254,11 @@ func TestClosingCoverLandsWithoutABlink(t *testing.T) {
 	a.settings.GrowFromCover = true
 	a.pl.Cue(framesTracks(a))
 	a.pl.SetLyrics(nil)
-	a.nowPlaying, a.npPane = true, paneQueue
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneQueue)
 	tt := ui.NewTester(a.view, 1180, 780)
 	tt.Advance(time.Second)
-	a.nowPlaying = false
+	a.nowPlaying.Set(false)
 	tt.Frame()
 	// A millisecond at a time, to look at every frame.
 	for i := range 1500 {
@@ -287,7 +289,7 @@ func TestNowPlayingSlidesUpUnlessItGrows(t *testing.T) {
 		a.settings.GrowFromCover = grow
 		a.pl.Cue([]music.Track{song("1", "宝船", "DOUDOU")})
 		a.pl.SetLyrics(nil)
-		a.npPane = paneQueue
+		a.npPane.Set(paneQueue)
 		tt := ui.NewTester(a.view, 1200, 800)
 		tt.SetDark(false)
 		tt.Frame()
@@ -301,7 +303,7 @@ func TestNowPlayingSlidesUpUnlessItGrows(t *testing.T) {
 			return px
 		}
 		before = at()
-		a.nowPlaying = true
+		a.nowPlaying.Set(true)
 		tt.Frame()
 		tt.Advance(16 * time.Millisecond)
 		tt.Frame()
@@ -347,9 +349,9 @@ func TestLyricsFillATallWindow(t *testing.T) {
 		a.pl.Cue([]music.Track{song("1", "改变", "与非门")})
 		a.pl.SetLyrics(lines)
 		a.pl.Hold(77 * time.Second) // 第15句
-		a.nowPlaying = true
+		a.nowPlaying.Set(true)
 		w, h := size[0], size[1]
-		tt := ui.NewTester(a.view, w, h)
+		tt := ui.NewTester(a.view, float32(w), float32(h))
 		settled(tt)
 		settled(tt)
 		tab, ok := tt.Find("Lyrics")
@@ -396,7 +398,7 @@ func TestQualityBadgeByRate(t *testing.T) {
 			a := newTestApp()
 			a.pl.Cue([]music.Track{song("1", "一")})
 			a.pl.SetStream(c.st)
-			a.nowPlaying = np
+			a.nowPlaying.Set(np)
 			tt := ui.NewTester(a.view, 1200, 800)
 			tt.Frame()
 			tt.Advance(time.Second)
@@ -431,7 +433,7 @@ func TestPlayerBarKeepsTheTitleWhenNarrow(t *testing.T) {
 		a := newTestApp()
 		a.pl.Cue([]music.Track{song("1", "Howling")})
 		a.pl.SetStream(&music.Stream{Quality: "lossless", SampleRate: 96000, BitDepth: 24})
-		tt := ui.NewTester(a.view, c.width, 580)
+		tt := ui.NewTester(a.view, float32(c.width), 580)
 		tt.Frame()
 		tt.Advance(time.Second)
 		tt.Frame()
@@ -474,7 +476,8 @@ func TestLyricsWithoutTimesStayAtTheTop(t *testing.T) {
 		a.pl.Cue([]music.Track{song("1", "一")})
 		a.pl.SetLyrics(stillWords(40))
 		a.pl.Hold(90 * time.Second)
-		a.nowPlaying, a.npPane = true, pane
+		a.nowPlaying.Set(true)
+		a.npPane.Set(pane)
 		a.settings.LyricsStage = pane == paneStage
 		tt := ui.NewTester(a.view, 1180, 780)
 		tt.Frame()
@@ -483,8 +486,8 @@ func TestLyricsWithoutTimesStayAtTheTop(t *testing.T) {
 		if first, ok := tt.Find("Line 1 of the words"); !ok || first.Y < 0 || first.Y > 390 {
 			t.Errorf("pane %d: the first line is at %v, found %v", pane, first.Y, ok)
 		}
-		if a.lyricScroll.Y != 0 {
-			t.Errorf("pane %d: scrolled to %v", pane, a.lyricScroll.Y)
+		if a.lyricScroll.Y() != 0 {
+			t.Errorf("pane %d: scrolled to %v", pane, a.lyricScroll.Y())
 		}
 	}
 }
@@ -499,7 +502,8 @@ func TestQueueRemovesASong(t *testing.T) {
 		tracks = append(tracks, song(fmt.Sprint(i+1), fmt.Sprintf("歌%02d", i)))
 	}
 	a.pl.Cue(tracks)
-	a.nowPlaying, a.npPane = true, paneQueue
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneQueue)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Frame()
@@ -530,7 +534,7 @@ func TestQueueRemovesASong(t *testing.T) {
 	a = newTestApp()
 	a.pl.Cue(tracks)
 	a.playlists["42"] = &music.Playlist{ID: "42", Name: "飙升榜", Tracks: []music.Track{song("p1", "一张相片", "林宥嘉")}}
-	a.route = route{page: pagePlaylist, id: "42"}
+	a.route.Set(route{page: pagePlaylist, id: "42"})
 	tt = ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	if err := tt.RightClick("一张相片"); err != nil {
@@ -557,17 +561,17 @@ func queueDrag(tt *ui.Tester, from, over string, esc bool) {
 	f, _ := tt.Find(from)
 	o, _ := tt.Find(over)
 	x, y := f.X+f.W/2, f.Y+f.H/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	tt.Frame()
 	for k := 1; k <= 4; k++ {
-		tt.Move(x, y+(o.Y+o.H*0.25-y)*float32(k)/4)
+		tt.MoveTo(ui.Point{X: x, Y: y + (o.Y+o.H*0.25-y)*float32(k)/4})
 		tt.Frame()
 	}
 	if esc {
 		tt.Key(0, ui.KeyEscape)
 		tt.Frame()
 	}
-	tt.Release(x, o.Y+o.H*0.25)
+	tt.Release(ui.Point{X: x, Y: o.Y + o.H*0.25})
 	tt.Frame()
 	tt.Frame()
 }
@@ -580,7 +584,8 @@ func dragQueue(t *testing.T) (*app, *ui.Tester) {
 		tracks = append(tracks, song(fmt.Sprint(i+1), fmt.Sprintf("歌%02d", i)))
 	}
 	a.pl.Cue(tracks)
-	a.nowPlaying, a.npPane = true, paneQueue
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneQueue)
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Frame()
@@ -621,10 +626,10 @@ func TestQueueClickStillPlays(t *testing.T) {
 	a, tt := dragQueue(t)
 	f, _ := tt.Find("歌03")
 	x, y := f.X+f.W/2, f.Y+f.H/2
-	tt.Press(x, y)
+	tt.Press(ui.Point{X: x, Y: y}, 0)
 	tt.Frame()
-	tt.Move(x+1, y+1)
-	tt.Release(x+1, y+1)
+	tt.MoveTo(ui.Point{X: x + 1, Y: y + 1})
+	tt.Release(ui.Point{X: x + 1, Y: y + 1})
 	tt.Frame()
 	tt.Frame()
 	if a.pl.Current().Name != "歌03" || queueNames(a) != "歌00 歌01 歌02 歌03 歌04 歌05 歌06 歌07" {

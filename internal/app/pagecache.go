@@ -123,6 +123,11 @@ func (a *app) stagePages() {
 	if len(f.Liked) > 0 {
 		a.setLiked(&music.Page{Tracks: f.Liked, More: f.LikedMore, Total: f.LikedAll}, time.Time{})
 	}
+	a.bumpHome()
+	a.bumpMine()
+	a.bumpPins()
+	a.bumpBrowse()
+	a.bumpDetail()
 }
 
 // adoptPages is told who's signed in. What was staged for them stays; what
@@ -146,7 +151,7 @@ func (a *app) adoptPages() {
 	}
 	a.dropStaged()
 	if lib.account != nil {
-		a.reload(a.route)
+		a.reload(a.route.Peek())
 	}
 }
 
@@ -161,6 +166,13 @@ func (a *app) dropStaged() {
 	if lib.pages != nil {
 		trashPages(lib.pages.path)
 	}
+	a.bumpHome()
+	a.bumpMine()
+	a.bumpPins()
+	a.bumpBrowse()
+	a.bumpDetail()
+	a.bumpLikes()
+	a.bumpInLib()
 }
 
 // resetPages is for who's signed in having changed: what was kept is

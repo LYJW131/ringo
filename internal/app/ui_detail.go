@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/music"
@@ -27,35 +28,52 @@ const tintHeight = 720
 
 // detailList lists the n rows of a page, which row builds, under its bars,
 // tinted from the top of the window with tint if it has one.
-func (a *app) detailList(c *ui.Context, n int, tint music.Colors, row func(i int)) {
-	top, bottom := a.insets(c)
-	// Rows out of view are not built, their marks with them: a list
-	// scrolled away from its start or end has content under the bars.
-	a.underTop, a.underBottom = true, true
-	ui.Box(c.Key("detail")).Grow(1).Children(func() {
+func (a *app) detailList(n int, tint music.Colors, row func(i int)) {
+	c := ui.Current()
+	top, bottom := a.insets()
+	ui.Box().Key("detail").Style(style.Grow(1)).Children(func() {
 		// Under the list, positioned before it: what is positioned later
-		// paints over it.
-		if color, ok := pageTint(tint.BG, a.pal); ok {
-			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Height(tintHeight).IgnoreInput(true).
-				LinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-					{Color: color, At: 0},
-					{Color: color.Mix(a.pal.bg, 0.5), At: 0.55},
-					{Color: a.pal.bg, At: 1},
-				}})
+		// paints over it. Uses Dynamic (not LightDark) because each album has
+		// its own hex tint.
+		if tint.BG != "" {
+			ui.Box().Style(
+				style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Height(tintHeight),
+				style.Dynamic(func() style.Attr {
+					p := paletteFor(c.Theme())
+					color, ok := pageTint(tint.BG, p)
+					if !ok {
+						return style.Attr{}
+					}
+					return ui.GradientFill(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+						{Color: color, At: 0},
+						{Color: color.Mix(p.bg, 0.5), At: 0.55},
+						{Color: p.bg, At: 1},
+					}})
+				}),
+			).IgnoreInput(true)
 		}
-		list := ui.List(c.Key(a.route), &a.trackList, n, func(i int) {
-			ui.Column(c).Children(func() {
+		indices := make([]int, n)
+		for i := range indices {
+			indices[i] = i
+		}
+		list := ui.List(indices, func(i int) int { return i }, func(i int, _ ui.ListRow) {
+			ui.Column().Children(func() {
 				if i == 0 {
-					a.startMark(c)
+					a.startMark()
 				}
 				row(i)
 				if i == n-1 {
-					a.endMark(c)
+					a.endMark()
 				}
 			})
-		}).Absolute().Top(0).Left(0).Right(0).Bottom(0).
-			Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12).ScrollbarInsets(top, 0, bottom, 0)
-		a.pageBars(c, list, n)
+		}).Style(
+			style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
+			style.Padding(top+pageGap, pagePad-12, bottom+32, pagePad-12),
+		)
+		list.Key(a.route.Peek()).TrackScroll(a.trackScroll).ScrollbarInsets(style.Pad(top, 0, bottom, 0))
+		a.trackListView = list
+		a.watchPageEdges(a.trackScroll)
+		a.pageBars(list.Element, a.trackScroll, func() int { return n })
 	})
 }
 
@@ -64,14 +82,14 @@ func (a *app) detailList(c *ui.Context, n int, tint music.Colors, row func(i int
 // read on it, or as light as keeps the dark text of the light one, and
 // there no stronger than a pastel: a cover that is light already, a yellow
 // one, would else tint the page with itself as it is.
-func pageTint(hex string, p palette) (ui.Color, bool) {
-	c := hexColor(hex, ui.Transparent)
-	if c == ui.Transparent {
+func pageTint(hex string, p palette) (style.Color, bool) {
+	c := hexColor(hex, style.Transparent)
+	if c == style.Transparent {
 		return c, false
 	}
-	toward, limit := ui.RGB(255, 255, 255), 0.72
+	toward, limit := style.RGB(255, 255, 255), 0.72
 	if p.dark {
-		toward, limit = ui.RGB(0, 0, 0), 0.045
+		toward, limit = style.RGB(0, 0, 0), 0.045
 	}
 	// Mixed in steps, as luminance is far from linear in the mix.
 	for range 24 {
@@ -100,13 +118,13 @@ func linear(v uint8) float64 {
 }
 
 // luminance is the relative luminance of c, as WCAG reckons contrast.
-func luminance(c ui.Color) float64 {
+func luminance(c style.Color) float64 {
 	return 0.2126*linear(c.R) + 0.7152*linear(c.G) + 0.0722*linear(c.B)
 }
 
 // chroma is how colorful c is, as Oklab reckons it: 0 for a gray, and
 // about 0.3 for the strongest colors a screen shows.
-func chroma(c ui.Color) float64 {
+func chroma(c style.Color) float64 {
 	r, g, b := linear(c.R), linear(c.G), linear(c.B)
 	l := math.Cbrt(0.4122214708*r + 0.5363325363*g + 0.0514459929*b)
 	m := math.Cbrt(0.2119034982*r + 0.6806995451*g + 0.1073969566*b)
@@ -119,38 +137,46 @@ func chroma(c ui.Color) float64 {
 // editors' words, notes, and the buttons that play it, with what extra adds
 // at their end. extra is told whether the row is short of room for Add to
 // Library in words, which then goes to its icon alone, as Apple Music's does.
-func (a *app) detailHeader(c *ui.Context, cover string, mv moving, lines func(), notes string, tracks []music.Track, extra func(compact bool)) {
-	p := a.pal
-	ui.Row(c).Gap(30).AlignItems(ui.End).Margin(0, 12, 28, 12).Children(func() {
-		box := ui.Box(c).Size(detailCover, detailCover).Radius(8).Shrink(0).Shadow(0, 14, 34, -10, p.cardShade).Border(0.5, p.hairline)
+func (a *app) detailHeader(cover string, mv moving, lines func(), notes string, tracks []music.Track, extra func(compact bool)) {
+	p := appPalette
+	sz := ui.Current().Size()
+	ui.Row().Style(style.Gap(30), style.Align(style.End), style.Margin(0, 12, 28, 12)).Children(func() {
+		box := ui.Box().Style(
+			style.Width(detailCover), style.Height(detailCover), style.Radius(8), style.NoShrink(true),
+			style.Shadow(style.BoxShadow{X: 0, Y: 14, Blur: 34, Spread: -10, Color: p.cardShade}),
+			style.BorderWidth(0.5), style.BorderColor(p.hairline),
+		)
 		box.Children(func() {
-			a.coverFill(c, cover, mv, 600, 8)
+			a.coverFill(cover, mv, 600, 8)
 		})
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(2)).Children(func() {
 			lines()
 			if notes = strings.TrimSpace(notes); notes != "" {
-				a.notes(c, notes)
+				a.notes(notes)
 			}
-			// What the row needs with every button in words: Play, Shuffle,
-			// the spacer, Add to Library and the dots, and the gaps between.
-			room := a.shelfMetrics(c).inner - detailCover - 30
+			// Recompute compact/tight mode when window width crosses thresholds.
 			need := float32(4*pillGap + roundSize)
 			if len(tracks) > 0 {
-				need += pillWidth(c, T("Play"), true) + pillWidth(c, T("Shuffle"), true)
+				need += pillWidth(T("Play"), true) + pillWidth(T("Shuffle"), true)
 			}
-			compact := need+pillWidth(c, T("Add to Library"), true) > room
-			// Short of room even so, as where the system's font is a wide
-			// one, Shuffle goes to its icon too: the row never runs past the
-			// page's edge, which would hide its menu.
-			tight := compact && need+roundSize > room
-			ui.Row(c).Gap(pillGap).AlignItems(ui.Center).Margin(18, 0, 0, 0).Children(func() {
-				if len(tracks) > 0 {
-					a.playButtons(c, tracks, tight)
-				}
-				ui.Spacer(c)
-				if extra != nil {
-					extra(compact)
-				}
+			addW := pillWidth(T("Add to Library"), true)
+			mode := func() [2]bool {
+				room := shelfMetricsFor(sz.Get().Width).inner - detailCover - 30
+				compact := need+addW > room
+				tight := compact && need+roundSize > room
+				return [2]bool{compact, tight}
+			}
+			ui.DynamicOn(mode, func(m [2]bool) {
+				compact, tight := m[0], m[1]
+				ui.Row().Style(style.Gap(pillGap), style.Align(style.Center), style.Margin(18, 0, 0, 0)).Children(func() {
+					if len(tracks) > 0 {
+						a.playButtons(tracks, tight)
+					}
+					ui.Spacer()
+					if extra != nil {
+						extra(compact)
+					}
+				})
 			})
 		})
 	})
@@ -165,11 +191,11 @@ const roundSize = 36
 
 // detailTitle is the title of an album or a playlist, with the E of one
 // that's explicit.
-func (a *app) detailTitle(c *ui.Context, title string, explicit bool) {
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, title).FontSize(24).FontWeight(700).LetterSpacing(-0.4).MaxLines(2).LineHeight(1.2).Shrink(1).MinWidth(0)
+func (a *app) detailTitle(title string, explicit bool) {
+	ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+		ui.Text(title).Style(style.FontSize(24), style.FontWeight(700), style.LetterSpacing(-0.4), style.MaxLines(2), style.LineHeight(1.2), style.Shrink(1), style.MinWidth(0))
 		if explicit {
-			a.explicitMark(c)
+			a.explicitMark()
 		}
 	})
 }
@@ -184,73 +210,84 @@ const notesWidth = 600
 // notes is what the editors say of an album or a playlist, as many lines
 // as notesLines, the last of them fading out under More where there's more
 // to it, as Music's does, which shows it all, with Less after it.
-func (a *app) notes(c *ui.Context, text string) {
-	p := a.pal
+func (a *app) notes(text string) {
+	p := appPalette
+	curRoute := a.route.Peek()
 	text = strings.Join(strings.Fields(strings.ReplaceAll(text, "\n", " \n ")), " ")
 	text = strings.ReplaceAll(text, " \n ", "\n")
-	open := a.notesOpen == a.route
 	const size, leading = 12.5, 1.45
-	width := min(notesWidth, a.shelfMetrics(c).inner-detailCover-30)
-	_, h := c.MeasureText(width, ui.Span{Text: text, Size: size})
-	_, line := c.MeasureText(0, ui.Span{Text: "M", Size: size})
+	width := min(notesWidth, a.shelfMetrics().inner-detailCover-30)
+	h := ui.ShapeText(text, style.FontSize(size), width).Height
+	line := ui.ShapeText("M", style.FontSize(size), 0).Height
 	more := line > 0 && h/line > notesLines+0.5
-	body := func() ui.Element {
-		return ui.Text(c, text).FontSize(size).LineHeight(leading).TextColor(p.muted)
+	body := func(maxLines int) ui.Element {
+		attrs := []style.Attr{style.FontSize(size), style.LineHeight(leading), style.TextColor(p.muted)}
+		if maxLines > 0 {
+			attrs = append(attrs, style.MaxLines(maxLines))
+		}
+		return ui.Text(text).Style(attrs...)
 	}
-	ui.Column(c.Key("notes")).MaxWidth(notesWidth).Margin(16, 0, 0, 0).Children(func() {
+	ui.Column().Key("notes").Style(style.MaxWidth(notesWidth), style.Margin(16, 0, 0, 0)).Children(func() {
 		if !more {
-			body().MaxLines(notesLines)
+			body(notesLines)
 			return
 		}
-		label := T("More")
-		if open {
-			label = T("Less")
-		}
-		toggle := func() ui.Element {
-			b := ui.ButtonBase(c.Key("more")).FocusRing(false).Label(label)
-			color := p.text
-			if b.Hovered() {
-				color = p.accent
-			}
-			b.Children(func() { ui.Text(c, label).FontSize(11.5).FontWeight(700).TextColor(color) })
-			if b.Clicked() {
-				if open {
-					a.notesOpen = route{}
-				} else {
-					a.notesOpen = a.route
-				}
-			}
+		isOpen := func() bool { return a.notesOpen.Get() == curRoute }
+		toggle := func(label string, extra ...style.Attr) ui.Element {
+			hovered := ui.NewSignal(false)
+			b := ui.ButtonBase().Key("more").Style(extra...).FocusRing(false).Label(label).
+				OnHover(hovered.Set).
+				OnClick(func() {
+					if a.notesOpen.Peek() == curRoute {
+						a.notesOpen.Set(route{})
+					} else {
+						a.notesOpen.Set(curRoute)
+					}
+				})
+			b.Children(func() {
+				ui.Text(label).Style(
+					style.FontSize(11.5), style.FontWeight(700),
+					style.TextColor(func() style.Color {
+						if hovered.Get() {
+							return p.accent
+						}
+						return p.text
+					}),
+				)
+			})
 			return b
 		}
-		if open {
-			body()
-			toggle().AlignSelf(ui.End).Margin(2, 0, 0, 0)
-			return
-		}
-		// The lines are laid out twice: all but the last as they are, and
-		// the last alone under a mask that fades its end out, where More
-		// sits. A mask over them all would fade the end of each.
-		const pitch = size * leading
-		above := float32(notesLines-1) * pitch
-		ui.Box(c).Height(above).Clip().Children(func() { body().MaxLines(notesLines) })
-		last := ui.Box(c.Key("last")).Height(pitch)
-		w := last.Bounds().W
-		if w <= 0 {
-			w = width
-		}
-		moreW, _ := c.MeasureText(0, ui.Span{Text: label, Size: 11.5, Weight: 700})
-		black := ui.RGB(0, 0, 0)
-		last.Children(func() {
-			ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Clip().IgnoreInput(true).
-				MaskLinearGradient(ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
-					{Color: black, At: 0},
-					{Color: black, At: max(0, 1-(moreW+notesFade+6)/w)},
-					{Color: ui.Transparent, At: max(0, 1-(moreW+6)/w)},
-					{Color: ui.Transparent, At: 1},
-				}}).Children(func() {
-				body().MaxLines(notesLines).Absolute().Top(-above).Left(0).Right(0)
+		ui.Show(isOpen, func() {
+			body(0)
+			toggle(T("Less"), style.AlignSelf(style.End), style.Margin(2, 0, 0, 0))
+		}, func() {
+			const pitch = size * leading
+			above := float32(notesLines-1) * pitch
+			ui.Box().Style(style.Height(above), style.Overflow(style.Clip)).Children(func() { body(notesLines) })
+			last := ui.Box().Key("last").Style(style.Height(pitch))
+			moreLabel := T("More")
+			moreW := ui.ShapeText(moreLabel, style.Of(style.FontSize(11.5), style.FontWeight(700)), 0).Width
+			black := style.RGB(0, 0, 0)
+			last.Children(func() {
+				masked := ui.Box().Style(style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0), style.Overflow(style.Clip)).IgnoreInput(true)
+				lastSz := last.Size()
+				ui.Effect(func() {
+					w := lastSz.Get().Width
+					if w <= 0 {
+						w = width
+					}
+					masked.Mask(ui.Mask{Image: ui.LinearGradient{Angle: 90, Stops: []ui.GradientStop{
+						{Color: black, At: 0},
+						{Color: black, At: max(0, 1-(moreW+notesFade+6)/w)},
+						{Color: style.Transparent, At: max(0, 1-(moreW+6)/w)},
+						{Color: style.Transparent, At: 1},
+					}}})
+				})
+				masked.Children(func() {
+					body(notesLines).Style(style.Position(style.Absolute), style.Top(-above), style.Left(0), style.Right(0))
+				})
+				toggle(moreLabel, style.Position(style.Absolute), style.Top(0), style.Right(0), style.Bottom(0), style.Align(style.Center))
 			})
-			toggle().Absolute().Top(0).Right(0).Bottom(0).AlignItems(ui.Center)
 		})
 	})
 }
@@ -265,71 +302,115 @@ const notesFade = 56
 // from the library is for its menu. compact, the button to add is its icon
 // alone, its words its label and tooltip. was and favorite are what the
 // source said of it.
-//
-// It is one button whichever it is, so that adding draws it in: the pill
-// narrows to the round button, its words fading as they go, and the plus
-// turns into the star, rather than one button gone and another there.
-func (a *app) libraryButton(c *ui.Context, kind, id string, was, favorite, compact bool) {
-	p := a.pal
-	in := a.library.inLibrary(kind, id, was)
+func (a *app) libraryButton(kind, id string, was, favorite, compact bool) {
+	p := appPalette
+	inFn := func() bool {
+		a.inLibRev.Get()
+		return a.library.inLibrary(kind, id, was)
+	}
+	onFn := func() bool {
+		a.likesRev.Get()
+		return inFn() && a.library.isFavorite(kind, id, favorite)
+	}
 	add := T("Add to Library")
-	on := in && a.library.isFavorite(kind, id, favorite)
-	icon, size, color, label := iconPlus, float32(14), p.text, add
-	if in {
-		icon, size, label = iconStar, 15, T("Favorite")
-		if on {
-			icon, color, label = iconStarFill, p.accent, T("Undo Favorite")
+	full := pillWidth(add, true)
+
+	labelFn := func() string {
+		if inFn() {
+			if onFn() {
+				return T("Undo Favorite")
+			}
+			return T("Favorite")
 		}
+		return add
 	}
-	b := ui.ButtonBase(c.Key("library")).Height(roundSize).Shrink(0).Radius(999).AlignItems(ui.Center).Justify(ui.Start).
-		Label(label).FocusRing(false).TextColor(p.text).Clip()
-	full := pillWidth(c, add, true)
-	// The words fade before the pill narrows, so its round end doesn't cut
-	// them as they go, and come back once it has widened.
-	target, words, morph := float32(roundSize), float32(0), libraryMorph
-	fade := ui.Animation{Duration: 110 * time.Millisecond, NonMotion: true}
-	morph.Delay = 70 * time.Millisecond
-	if !in && !compact {
-		target, words, morph = full, 1, libraryMorph
-		fade.Duration, fade.Delay = 160*time.Millisecond, 200*time.Millisecond
-	}
-	w := b.AnimateTo("width", target, morph)
-	b.Width(w)
-	shown := b.AnimateTo("words", words, fade)
-	// How far the button is from round to the pill, as it goes: where the
-	// icon sits.
-	t := max(0, min(1, (w-roundSize)/(full-roundSize)))
-	b.Padding(0, 0, 0, (roundSize-size)/2+(18-(roundSize-size)/2)*t)
-	if in || compact {
-		b.Tooltip(label)
-	}
-	fill := p.hover.Over(p.bg)
-	if b.Hovered() {
-		fill = fill.Mix(ui.RGB(255, 255, 255), 0.12)
-	}
-	b.Background(b.AnimateColor("bg", fill, ui.Animation{Duration: 120 * time.Millisecond}))
-	press := float32(1)
-	if b.Pressed() {
-		press = 0.96
-	}
-	scale := b.AnimateTo("press", press, ui.Snappy) * b.AnimateTo("pop", 1, pressSpring)
-	b.Scale(scale, scale)
+	w := ui.AnimateTo(func() float32 {
+		if !inFn() && !compact {
+			return full
+		}
+		return roundSize
+	}, libraryMorph)
+	shown := ui.AnimateTo(func() float32 {
+		if !inFn() && !compact {
+			return 1
+		}
+		return 0
+	}, ui.Animation{Duration: 140 * time.Millisecond, NonMotion: true})
+	pop := ui.NewAnimated(1, pressSpring)
+
+	b := ui.ButtonBase().Key("library").Style(
+		style.Height(roundSize), style.NoShrink(true), style.Radius(999),
+		style.Align(style.Center), style.Justify(style.Start), style.TextColor(p.text), style.Overflow(style.Clip),
+		style.Width(func() style.Length { return style.Px(w.Get()) }),
+		style.PaddingStart(func() float32 {
+			size := float32(14)
+			if inFn() {
+				size = 15
+			}
+			t := max(0, min(1, (w.Get()-roundSize)/(full-roundSize)))
+			return (roundSize-size)/2 + (18-(roundSize-size)/2)*t
+		}),
+		style.Background(quietPillBg),
+		style.Hover(style.Background(pillHoverColor(quietPillBg))),
+		style.Pressed(style.Scale(0.96)),
+		ui.Animate(&ui.Transition{Colors: true, Pose: true, Animation: ui.Snappy}),
+		ui.LivePose(ui.AnimatedPose{Scale: pop}),
+	).Label(labelFn).Tooltip(func() string {
+		if inFn() || compact {
+			return labelFn()
+		}
+		return ""
+	}).FocusRing(false)
+
 	b.Children(func() {
-		ui.Icon(c.Key("icon"), icon).Size(size, size).Shrink(0).TextColor(color).ContentTransition(ui.ContentTransition{})
-		// The button's label says the words, and the star's once it's that.
-		if t > 0 && shown > 0 {
-			ui.Text(c, add).FontSize(14).FontWeight(600).SingleLine().Shrink(0).Margin(0, 0, 0, 8).
-				Opacity(shown).AccessHidden(true)
-		}
+		ui.Icon(func() *ui.SVG {
+			if !inFn() {
+				return iconPlus
+			}
+			if onFn() {
+				return iconStarFill
+			}
+			return iconStar
+		}).Key("icon").Style(
+			style.NoShrink(true),
+			style.Width(func() style.Length {
+				if inFn() {
+					return 15
+				}
+				return 14
+			}),
+			style.Height(func() style.Length {
+				if inFn() {
+					return 15
+				}
+				return 14
+			}),
+			style.TextColor(func() style.Color {
+				if onFn() {
+					return p.accent
+				}
+				return p.text
+			}),
+		).ContentTransition(ui.ContentTransition{})
+		ui.Show(func() bool { return w.Get() > roundSize+0.5 && shown.Get() > 0.01 }, func() {
+			ui.Text(add).Style(
+				style.FontSize(14), style.FontWeight(600), style.SingleLine(true),
+				style.NoShrink(true), style.Margin(0, 0, 0, 8),
+				ui.LiveOpacity(shown),
+			).AccessHidden(true)
+		})
 	})
-	if b.Clicked() {
+	b.OnClick(func() {
+		in := a.library.inLibrary(kind, id, was)
 		if !in {
 			a.setInLibrary(kind, id, true)
 			return
 		}
-		b.Jump("pop", 0.8)
+		pop.Jump(0.8)
+		pop.Set(1)
+		on := a.library.isFavorite(kind, id, favorite)
 		a.setFavorite(kind, id, !on)
-	}
+	})
 }
 
 // libraryMorph is how the button to add something narrows to its star, and
@@ -337,25 +418,25 @@ func (a *app) libraryButton(c *ui.Context, kind, id string, was, favorite, compa
 var libraryMorph = ui.Animation{Spring: ui.SpringOptions{Duration: 420 * time.Millisecond, Bounce: 0.12}}
 
 // moreButton is the dots that open a page's menu, menu.
-func (a *app) moreButton(c *ui.Context, menu func(m *ui.Menu)) {
+func (a *app) moreButton(menu func(m *ui.Menu)) {
 	if menu == nil {
 		return
 	}
-	b := a.roundHeaderButton(c.Key("more"), T("More"))
-	b.Children(func() { ui.Icon(c, iconMore).Size(16, 16) })
+	b := a.roundHeaderButton(T("More")).Key("more")
+	b.Children(func() { ui.Icon(iconMore).Style(style.Width(16), style.Height(16)) })
 	b.Menu(menu)
 }
 
 // roundHeaderButton is a round button of a page's header, labeled label,
 // filled as its pills are.
-func (a *app) roundHeaderButton(c *ui.Context, label string) ui.Element {
-	b := ui.ButtonBase(c).Size(roundSize, roundSize).Shrink(0).Radius(999).Center().Label(label).FocusRing(false).TextColor(a.pal.text)
-	fill := a.pal.hover.Over(a.pal.bg)
-	if b.Hovered() {
-		fill = fill.Mix(ui.RGB(255, 255, 255), 0.12)
-	}
-	b.Background(fill)
-	return b
+func (a *app) roundHeaderButton(label string) ui.Element {
+	return ui.ButtonBase().Style(
+		style.Width(roundSize), style.Height(roundSize), style.NoShrink(true),
+		style.Radius(999), style.Align(style.Center), style.Justify(style.Center),
+		style.TextColor(appPalette.text),
+		style.Background(quietPillBg),
+		style.Hover(style.Background(pillHoverColor(quietPillBg))),
+	).Label(label).FocusRing(false)
 }
 
 // The badges of how something sounds at its best (music.Traits), in our own
@@ -386,27 +467,30 @@ func traitLabels(tr music.Traits) []string {
 }
 
 // traitBadge is a small outlined label of how something sounds.
-func traitBadge(c *ui.Context, label string, color ui.Color) ui.Element {
-	return ui.Text(c.Key(label), T(label)).FontSize(9.5).FontWeight(700).LetterSpacing(0.3).TextColor(color).SingleLine().
-		Padding(1, 5).Radius(3).Border(1, color.Alpha(0.55))
+func traitBadge(label string, color style.Color) ui.Element {
+	return ui.Text(T(label)).Key(label).Style(
+		style.FontSize(9.5), style.FontWeight(700), style.LetterSpacing(0.3),
+		style.TextColor(color), style.SingleLine(true), style.Padding(1, 5), style.Radius(3),
+		style.BorderWidth(1), style.BorderColor(color.Alpha(0.55)),
+	)
 }
 
 // traitBadgeWidth is how wide traitBadge draws label.
-func traitBadgeWidth(c *ui.Context, label string) float32 {
+func traitBadgeWidth(label string) float32 {
 	text := T(label)
-	w, _ := c.MeasureText(0, ui.Span{Text: text, Size: 9.5, Weight: 700})
+	w := ui.ShapeText(text, style.Of(style.FontSize(9.5), style.FontWeight(700)), 0).Width
 	return w + 0.3*float32(utf8.RuneCountInString(text)) + 2*5 + 2
 }
 
 // traitBadges are the badges of traits, in a row.
-func (a *app) traitBadges(c *ui.Context, tr music.Traits, color ui.Color) {
+func (a *app) traitBadges(tr music.Traits, color style.Color) {
 	labels := traitLabels(tr)
 	if len(labels) == 0 {
 		return
 	}
-	ui.Row(c.Key("traits")).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+	ui.Row().Key("traits").Style(style.Gap(6), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 		for _, l := range labels {
-			traitBadge(c, l, color)
+			traitBadge(l, color)
 		}
 	})
 }
@@ -484,23 +568,23 @@ func updated(modified string, now time.Time) string {
 
 // shelfRows are the rows of a page's sections after its songs, laid out as
 // shelves, which rows from from on of a page's list show (sectionsRow).
-func (a *app) shelfRows(c *ui.Context, secs []music.Section) []browseRow {
+func (a *app) shelfRows(secs []music.Section) []browseRow {
 	if len(secs) == 0 {
 		return nil
 	}
-	return a.shelfLayout(c, secs, false)
+	return a.shelfLayout(secs, false)
 }
 
 // sectionsRow shows row r of the sections of a page after its songs, the
 // first well below them.
-func (a *app) sectionsRow(c *ui.Context, secs []music.Section, rows []browseRow, i int) {
+func (a *app) sectionsRow(secs []music.Section, rows []browseRow, i int) {
 	r := rows[i]
 	if i == 0 {
 		// The first title keeps no room above it of its own (shelfTitle).
-		ui.Box(c).Height(sectionGap + 10)
+		ui.Box().Style(style.Height(sectionGap + 10))
 		if r.kind != rowTitle {
 			r.spaced = false
 		}
 	}
-	a.shelfRow(c, secs, r)
+	a.shelfRow(secs, r)
 }

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/i18n"
@@ -36,10 +37,10 @@ func TestHomeEmptyFrame(t *testing.T) {
 
 // framesTracks are songs with covers, by an invented band.
 func framesTracks(a *app) []music.Track {
-	covers := []struct{ from, to ui.Color }{
-		{ui.RGB(40, 90, 170), ui.RGB(220, 120, 160)},
-		{ui.RGB(230, 150, 70), ui.RGB(120, 40, 90)},
-		{ui.RGB(30, 130, 110), ui.RGB(210, 220, 140)},
+	covers := []struct{ from, to style.Color }{
+		{style.RGB(40, 90, 170), style.RGB(220, 120, 160)},
+		{style.RGB(230, 150, 70), style.RGB(120, 40, 90)},
+		{style.RGB(30, 130, 110), style.RGB(210, 220, 140)},
 	}
 	band := music.Artist{ID: "1", Name: "The Polar Lights"}
 	var tracks []music.Track
@@ -67,7 +68,7 @@ func TestPlaylistFrame(t *testing.T) {
 	}
 	a.saved = []music.Playlist{{ID: "20", Name: "Staff Picks", ImageURL: "cover:2", Saved: true}}
 	a.playlists["10"] = &music.Playlist{ID: "10", Name: "Evening Walks", Owner: "Alex", Description: "For the long way home.", ImageURL: "cover:0", Mine: true, Tracks: tracks}
-	a.route = route{page: pagePlaylist, id: "10"}
+	a.route.Set(route{page: pagePlaylist, id: "10"})
 	tt := ui.NewTester(a.view, 1180, 780)
 	settled(tt)
 	saveFrame(t, dir, "playlist.png", tt.Image())
@@ -89,7 +90,8 @@ func TestNowPlayingFrame(t *testing.T) {
 		{Start: 29000, Text: "Until the light goes home"},
 	}}))
 	a.pl.Hold(10 * time.Second)
-	a.nowPlaying, a.npPane = true, paneLyrics
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneLyrics)
 	tt := ui.NewTester(a.view, 1180, 780)
 	tt.SetDark(true)
 	tt.Advance(2 * time.Second)
@@ -107,7 +109,8 @@ func TestNowPlayingNoCoverFrame(t *testing.T) {
 	}
 	a.pl.Cue(tracks)
 	a.pl.Hold(10 * time.Second)
-	a.nowPlaying, a.npPane = true, paneQueue
+	a.nowPlaying.Set(true)
+	a.npPane.Set(paneQueue)
 	tt := ui.NewTester(a.view, 1180, 780)
 	tt.SetDark(true)
 	tt.Advance(2 * time.Second)
@@ -123,7 +126,7 @@ func TestNowPlayingMotionFrames(t *testing.T) {
 	a.pl.Cue(framesTracks(a))
 	a.pl.SetLyrics(nil)
 	a.pl.Hold(10 * time.Second)
-	a.npPane = paneQueue
+	a.npPane.Set(paneQueue)
 	tt := ui.NewTester(a.view, 1180, 780)
 	tt.SetDark(true)
 	settled(tt)
@@ -140,22 +143,22 @@ func TestNowPlayingMotionFrames(t *testing.T) {
 	}
 	sheet("np-open.png")
 	settled(tt)
-	a.nowPlaying = false
+	a.nowPlaying.Set(false)
 	tt.Frame()
 	sheet("np-close.png")
 
 	// Pulled down halfway, then let go to fall into the bar.
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	settled(tt)
-	tt.Press(450, 300)
+	tt.Press(ui.Point{X: 450, Y: 300}, 0)
 	tt.Frame()
 	for i := 1; i <= 10; i++ {
 		tt.Advance(16 * time.Millisecond)
-		tt.Move(450, 300+float32(i)*24)
+		tt.MoveTo(ui.Point{X: 450, Y: 300 + float32(i)*24})
 		tt.Frame()
 	}
 	saveFrame(t, dir, "np-pulled.png", tt.Image())
-	tt.Release(450, 540)
+	tt.Release(ui.Point{X: 450, Y: 540})
 	tt.Frame()
 	sheet("np-let-go.png")
 }
@@ -216,8 +219,9 @@ func TestSettingsFrame(t *testing.T) {
 		if s.signedIn {
 			a.account = &music.Account{ID: "1", Name: "Alex"}
 		}
-		a.settingsPage, a.settingsQuery = s.page, s.query
-		tt := ui.NewTester(a.settingsView, w, h)
+		a.settingsPage.Set(s.page)
+		a.settingsQuery.Set(s.query)
+		tt := ui.NewTester(a.settingsView, float32(w), float32(h))
 		tt.SetDark(dark)
 		settled(tt)
 		saveFrame(t, dir, name, tt.Image())
@@ -256,7 +260,7 @@ func TestPlayerBarWidthsFrames(t *testing.T) {
 				a.pl.SetLyrics(nil)
 				a.pl.SetStream(&music.Stream{Quality: "lossless", SampleRate: 96000, BitDepth: 24})
 				a.pl.Hold(25 * time.Second)
-				tt := ui.NewTester(a.view, w, 580)
+				tt := ui.NewTester(a.view, float32(w), 580)
 				tt.SetDark(dark)
 				settled(tt)
 				img := tt.Image()
@@ -302,7 +306,8 @@ func TestStillLyricsFrames(t *testing.T) {
 		a.pl.Cue(framesTracks(a))
 		a.pl.SetLyrics(stillWords(40))
 		a.pl.Hold(90 * time.Second)
-		a.nowPlaying, a.npPane = true, pane.pane
+		a.nowPlaying.Set(true)
+		a.npPane.Set(pane.pane)
 		a.settings.LyricsStage = pane.pane == paneStage
 		tt := ui.NewTester(a.view, 1180, 780)
 		tt.SetDark(true)
@@ -322,12 +327,12 @@ func TestQualityBadgeFrames(t *testing.T) {
 	a.pl.Cue(framesTracks(a))
 	a.pl.SetLyrics(nil)
 	a.pl.SetStream(&music.Stream{Quality: "lossless", SampleRate: 96000, BitDepth: 24})
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	tt := ui.NewTester(a.view, 1180, 780)
 	tt.SetDark(true)
 	settled(tt)
 	saveFrame(t, dir, "badge-now-playing.png", tt.Image())
-	a.nowPlaying = false
+	a.nowPlaying.Set(false)
 	a.pl.SetStream(&music.Stream{Quality: "lossless", SampleRate: 44100, BitDepth: 16})
 	for _, dark := range []bool{false, true} {
 		tt.SetDark(dark)
@@ -343,7 +348,7 @@ func TestQualityBadgeFrames(t *testing.T) {
 	img := tt.Image()
 	b := img.Bounds()
 	saveFrame(t, dir, "badge-atmos-player-bar.png", img.SubImage(image.Rect(b.Min.X, b.Max.Y-b.Dy()*120/780, b.Max.X, b.Max.Y)))
-	a.nowPlaying = true
+	a.nowPlaying.Set(true)
 	settled(tt)
 	saveFrame(t, dir, "badge-atmos-now-playing.png", tt.Image())
 }

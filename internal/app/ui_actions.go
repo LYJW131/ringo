@@ -1,6 +1,7 @@
 package app
 
 import (
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/music"
@@ -75,6 +76,12 @@ func (a *app) overlay(marks func() map[string]bool, kind, id string, on bool, op
 	if opt != nil {
 		undo = opt()
 	}
+	a.bumpLikes()
+	a.bumpInLib()
+	a.bumpDetail()
+	a.bumpBrowse()
+	a.bumpMine()
+	a.bumpPins()
 	go func() {
 		err := send()
 		a.post(func() {
@@ -97,10 +104,22 @@ func (a *app) overlay(marks func() map[string]bool, kind, id string, on bool, op
 				if undo != nil {
 					undo()
 				}
+				a.bumpLikes()
+				a.bumpInLib()
+				a.bumpDetail()
+				a.bumpBrowse()
+				a.bumpMine()
+				a.bumpPins()
 				a.actionFailed(err, T("That didn't work. Try again later."))
 				return
 			}
 			done()
+			a.bumpLikes()
+			a.bumpInLib()
+			a.bumpDetail()
+			a.bumpBrowse()
+			a.bumpMine()
+			a.bumpPins()
 		})
 	}()
 }
@@ -162,9 +181,9 @@ func (a *app) setFavorite(kind, id string, on bool) {
 		func() error { return a.library.src.Favorite(kind, id, on) },
 		func() {
 			if on {
-				a.toast = T("Added to Favorites")
+				a.showToast(T("Added to Favorites"))
 			} else {
-				a.toast = T("Removed from Favorites")
+				a.showToast(T("Removed from Favorites"))
 			}
 			if on && kind == music.ItemPlaylist {
 				a.loadMine()
@@ -182,9 +201,9 @@ func (a *app) setInLibrary(kind, id string, on bool) {
 		func() error { return a.library.src.AddToLibrary(kind, id, on) },
 		func() {
 			if on {
-				a.toast = T("Added to Library")
+				a.showToast(T("Added to Library"))
 			} else {
-				a.toast = T("Deleted From Library")
+				a.showToast(T("Deleted From Library"))
 			}
 			switch kind {
 			case music.ItemPlaylist:
@@ -212,10 +231,10 @@ func (a *app) enqueue(tracks []music.Track, next bool, what string, from music.O
 	}
 	if next {
 		pl.PlayNext(tracks, from)
-		a.toast = Tf("“%s” will play next", what)
+		a.showToast(Tf("“%s” will play next", what))
 	} else {
 		pl.PlayLast(tracks, from)
-		a.toast = Tf("“%s” will play last", what)
+		a.showToast(Tf("“%s” will play last", what))
 	}
 }
 
@@ -260,7 +279,7 @@ func (a *app) tracksOf(kind, id string, then func([]music.Track, music.Origin)) 
 // share puts the link to something's page on the clipboard.
 func (a *app) share(url string) {
 	if copyText(url) == nil {
-		a.toast = T("Link Copied")
+		a.showToast(T("Link Copied"))
 	}
 }
 
@@ -273,11 +292,13 @@ func (a *app) listItems(m *ui.Menu, kind, id, name, url string, saved, favorite,
 	in := a.library.inLibrary(kind, id, saved || a.library.pinnedAt(kind, id) >= 0)
 	if !(stays && in) {
 		if in {
-			if m.Item(T("Delete From Library")).Chosen() {
+			m.Item(T("Delete From Library")).OnClick(func() {
 				a.setInLibrary(kind, id, false)
-			}
-		} else if m.Item(T("Add to Library")).Chosen() {
-			a.setInLibrary(kind, id, true)
+			})
+		} else {
+			m.Item(T("Add to Library")).OnClick(func() {
+				a.setInLibrary(kind, id, true)
+			})
 		}
 	}
 	// What's in the library can be pinned there, as Music's can.
@@ -285,12 +306,12 @@ func (a *app) listItems(m *ui.Menu, kind, id, name, url string, saved, favorite,
 		a.pinItem(m, kind, id)
 	}
 	m.Separator()
-	if m.Item(T("Play Next")).Chosen() {
+	m.Item(T("Play Next")).OnClick(func() {
 		a.tracksOf(kind, id, func(tracks []music.Track, from music.Origin) { a.enqueue(tracks, true, name, from) })
-	}
-	if m.Item(T("Play Last")).Chosen() {
+	})
+	m.Item(T("Play Last")).OnClick(func() {
 		a.tracksOf(kind, id, func(tracks []music.Track, from music.Origin) { a.enqueue(tracks, false, name, from) })
-	}
+	})
 	if more != nil {
 		more()
 	}
@@ -303,18 +324,20 @@ func (a *app) shareAndFavorite(m *ui.Menu, kind, id, url string, favorite bool) 
 	if url != "" {
 		m.Separator()
 		m.Submenu(T("Share"), func(m *ui.Menu) {
-			if m.Item(T("Copy Link")).Chosen() {
+			m.Item(T("Copy Link")).OnClick(func() {
 				a.share(url)
-			}
+			})
 		})
 	}
 	m.Separator()
 	if a.library.isFavorite(kind, id, favorite) {
-		if m.Item(T("Undo Favorite")).Chosen() {
+		m.Item(T("Undo Favorite")).OnClick(func() {
 			a.setFavorite(kind, id, false)
-		}
-	} else if m.Item(T("Favorite")).Chosen() {
-		a.setFavorite(kind, id, true)
+		})
+	} else {
+		m.Item(T("Favorite")).OnClick(func() {
+			a.setFavorite(kind, id, true)
+		})
 	}
 }
 
@@ -331,6 +354,7 @@ func (a *app) albumItems(al music.Album) func(m *ui.Menu) {
 		a.listItems(m, music.ItemAlbum, al.ID, al.Name, al.URL, saved, fav, al.Uploaded, func() {
 			first := true
 			for _, ar := range al.Artists {
+				ar := ar
 				if ar.ID == "" {
 					continue
 				}
@@ -338,9 +362,9 @@ func (a *app) albumItems(al music.Album) func(m *ui.Menu) {
 					m.Separator()
 					first = false
 				}
-				if m.Item(Tf("Go to Artist: %s", ar.Name)).Chosen() {
+				m.Item(Tf("Go to Artist: %s", ar.Name)).OnClick(func() {
 					a.openArtist(ar.ID)
-				}
+				})
 			}
 		})
 	}
@@ -356,12 +380,12 @@ func (a *app) playlistItemsOf(pl music.Playlist) func(m *ui.Menu) {
 			// Their own is in their library already, for good.
 			a.pinItem(m, music.ItemPlaylist, pl.ID)
 			m.Separator()
-			if m.Item(T("Play Next")).Chosen() {
+			m.Item(T("Play Next")).OnClick(func() {
 				a.tracksOf(music.ItemPlaylist, pl.ID, func(tracks []music.Track, from music.Origin) { a.enqueue(tracks, true, pl.Name, from) })
-			}
-			if m.Item(T("Play Last")).Chosen() {
+			})
+			m.Item(T("Play Last")).OnClick(func() {
 				a.tracksOf(music.ItemPlaylist, pl.ID, func(tracks []music.Track, from music.Origin) { a.enqueue(tracks, false, pl.Name, from) })
-			}
+			})
 			a.shareAndFavorite(m, music.ItemPlaylist, pl.ID, pl.URL, pl.Favorite)
 			if mine != nil {
 				m.Separator()
@@ -387,15 +411,40 @@ func (a *app) artistItems(ar music.Artist) func(m *ui.Menu) {
 
 // favoriteButton is the star that makes what kind and id name a favorite,
 // filled once it is, as Apple Music's pages have by their Play buttons.
-func (a *app) favoriteButton(c *ui.Context, kind, id string, was bool, size float32, color ui.Color) ui.Element {
-	on := a.library.isFavorite(kind, id, was)
-	icon, label := iconStar, T("Favorite")
-	if on {
-		icon, color, label = iconStarFill, a.pal.accent, T("Undo Favorite")
+func (a *app) favoriteButton(kind, id string, was bool, size float32, color s.Color) ui.Element {
+	on := func() bool {
+		a.likesRev.Get()
+		return a.library.isFavorite(kind, id, was)
 	}
-	b := iconButton(c, icon, size, color, label)
-	if b.Clicked() {
-		a.setFavorite(kind, id, !on)
-	}
+	b := roundButton(size, color, T("Favorite")).
+		Style(s.TextColor(func() s.Color {
+			if on() {
+				return appPalette.accent
+			}
+			return color
+		})).
+		Label(func() string {
+			if on() {
+				return T("Undo Favorite")
+			}
+			return T("Favorite")
+		}).
+		Tooltip(func() string {
+			if on() {
+				return T("Undo Favorite")
+			}
+			return T("Favorite")
+		}).
+		OnClick(func() {
+			a.setFavorite(kind, id, !a.library.isFavorite(kind, id, was))
+		})
+	b.Children(func() {
+		ui.Icon(func() *ui.SVG {
+			if on() {
+				return iconStarFill
+			}
+			return iconStar
+		}).Style(s.Width(size), s.Height(size))
+	})
 	return b
 }

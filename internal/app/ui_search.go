@@ -3,6 +3,7 @@ package app
 import (
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/music"
@@ -22,8 +23,8 @@ func (a *app) search(q string) {
 func (a *app) searchFor(r route) {
 	a.rememberSearch(r.query)
 	a.dismissSuggestions()
-	if r == a.route {
-		a.nowPlaying = false
+	if r == a.route.Peek() {
+		a.nowPlaying.Set(false)
 		a.loadBrowse(browseID(r), true)
 		return
 	}
@@ -43,35 +44,42 @@ func (a *app) rememberSearch(q string) {
 	}
 	a.settings.SearchHistory = history
 	a.settings.save()
+	a.bumpSettings()
 }
 
 func (a *app) clearSearchHistory() {
 	a.settings.SearchHistory = nil
 	a.settings.save()
+	a.bumpSettings()
 }
 
 // searchPage is what Search shows: Apple Music's categories before a word is
 // typed, and what it found for one once it's searched for.
-func (a *app) searchPage(c *ui.Context) {
-	a.browseView(c, browseID(a.route))
+func (a *app) searchPage() {
+	a.browseView(browseID(a.route.Peek()))
 }
 
 // artistCard is an artist's round photo over their name, opening their page.
-func (a *app) artistCard(c *ui.Context, ar *music.Artist) {
-	p := a.pal
-	card := ui.ButtonBase(c).Column().Gap(10).AlignItems(ui.Stretch).FocusRing(false).Label(ar.Name)
-	hovered := card.Hovered()
+func (a *app) artistCard(ar *music.Artist) ui.Element {
+	p := appPalette
+	hovered := ui.NewSignal(false)
+	card := ui.ButtonBase().Style(style.Direction(style.Vertical), style.Gap(10), style.Align(style.Stretch)).FocusRing(false).Label(ar.Name).
+		OnHover(hovered.Set)
 	card.Children(func() {
-		art := ui.Box(c).AspectRatio(1).Radius(999)
-		if hovered {
-			art.Shadow(0, 12, 28, -6, p.cardShade)
-		} else {
-			art.Shadow(0, 2, 8, -2, p.cardShade)
-		}
-		art.Children(func() { a.coverFillWith(c, ar.ImageURL, moving{}, 400, 999, iconUser) })
-		ui.Text(c, ar.Name).FontSize(13).FontWeight(500).SingleLine().AlignSelf(ui.Center)
+		art := ui.Box().Style(
+			style.AspectRatio(1), style.Radius(999),
+			style.Shadow(func() style.BoxShadow {
+				if hovered.Get() {
+					return style.BoxShadow{Y: 12, Blur: 28, Spread: -6, Color: p.cardShade}
+				}
+				return style.BoxShadow{Y: 2, Blur: 8, Spread: -2, Color: p.cardShade}
+			}),
+		)
+		art.Children(func() { a.coverFillWith(ar.ImageURL, moving{}, 400, 999, iconUser) })
+		ui.Text(ar.Name).Style(style.FontSize(13), style.FontWeight(500), style.SingleLine(true), style.AlignSelf(style.Center))
 	})
-	if card.Clicked() {
+	card.OnClick(func() {
 		a.open(route{page: pageArtist, id: ar.ID})
-	}
+	})
+	return card
 }

@@ -5,6 +5,7 @@ import (
 	"image"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/music"
@@ -12,7 +13,7 @@ import (
 
 // tallImage is a picture taller than wide, three to four, from one color
 // to another down it, as a playlist's tall one comes from Apple.
-func tallImage(from, to ui.Color) *image.RGBA {
+func tallImage(from, to s.Color) *image.RGBA {
 	const w, h = 96, 128
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	for y := range h {
@@ -25,7 +26,7 @@ func tallImage(from, to ui.Color) *image.RGBA {
 	return img
 }
 
-func hexOf(c ui.Color) string { return fmt.Sprintf("%02x%02x%02x", c.R, c.G, c.B) }
+func hexOf(c s.Color) string { return fmt.Sprintf("%02x%02x%02x", c.R, c.G, c.B) }
 
 // homePicks is a signed-in Home as Apple Music lays it out: cards three to
 // four for its picks, then covers, a section made from one album, more cards
@@ -93,7 +94,7 @@ func TestHomePicksFrames(t *testing.T) {
 		a := newTestApp()
 		a.account = &music.Account{ID: "1", Name: "Alex"}
 		a.home = homePicks(a)
-		tt := ui.NewTester(a.view, w, h)
+		tt := ui.NewTester(a.view, float32(w), float32(h))
 		tt.SetDark(dark)
 		settled(tt)
 		theme := "light"
@@ -117,7 +118,7 @@ func TestHomePicksFrames(t *testing.T) {
 	tt := ui.NewTester(a.view, 1600, 900)
 	tt.SetDark(true)
 	settled(tt)
-	tt.Move(500, 300)
+	tt.MoveTo(ui.Point{X: 500, Y: 300})
 	settled(tt)
 	saveFrame(t, dir, "home-hover-dark.png", tt.Image())
 }

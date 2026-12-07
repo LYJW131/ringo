@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/music"
@@ -90,8 +91,8 @@ func TestLiveMotion(t *testing.T) {
 			continue
 		}
 		p.SetLoop(true).SetMuted(true)
-		tt := ui.NewTester(func(ctx *ui.Context) {
-			ui.Video(ctx, p).Size(200, 200)
+		tt := ui.NewTester(func() {
+			ui.Video(p).Style(style.Width(200), style.Height(200))
 		}, 200, 200)
 		deadline := time.Now().Add(5 * time.Second)
 		for !p.Ready() && p.Err() == nil && time.Now().Before(deadline) {

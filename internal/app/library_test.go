@@ -145,7 +145,7 @@ func TestErrSignInAsksOnce(t *testing.T) {
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	runPost(t, ch)
-	if !a.signIn.open || a.signIn.lib != a.library || !a.needsSignIn {
+	if !a.signIn.open.Peek() || a.signIn.lib != a.library || !a.needsSignIn {
 		t.Fatalf("dialog %+v, needs signing in %v", a.signIn, a.needsSignIn)
 	}
 	settled(tt)
@@ -153,7 +153,7 @@ func TestErrSignInAsksOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	settled(tt)
-	if a.signIn.open {
+	if a.signIn.open.Peek() {
 		t.Fatal("Not Now left onboarding open")
 	}
 
@@ -162,14 +162,14 @@ func TestErrSignInAsksOnce(t *testing.T) {
 	}
 	runPost(t, ch)
 	settled(tt)
-	if a.signIn.open || tries.Load() != 2 {
-		t.Fatalf("asked again: dialog open %v, tried %d times", a.signIn.open, tries.Load())
+	if a.signIn.open.Peek() || tries.Load() != 2 {
+		t.Fatalf("asked again: dialog open %v, tried %d times", a.signIn.open.Peek(), tries.Load())
 	}
 
 	if err := tt.Click("Sign In"); err != nil {
 		t.Fatalf("%v: %q", err, tt.Texts())
 	}
-	if !a.signIn.open {
+	if !a.signIn.open.Peek() {
 		t.Error("the page's Sign In opened no dialog")
 	}
 }
@@ -195,7 +195,7 @@ func TestErrSetupOffersSettings(t *testing.T) {
 		t.Errorf("the page offers no settings: %q", tt.Texts())
 	}
 
-	a.settingsPage = "account"
+	a.settingsPage.Set("account")
 	settings := ui.NewTester(a.settingsView, 760, 900)
 	settings.Frame()
 	if !settings.HasText(T("Add Account…")) {
@@ -227,7 +227,7 @@ func TestErrSetupSaysWhy(t *testing.T) {
 		t.Errorf("the page doesn't say why: %q", tt.Texts())
 	}
 
-	a.settingsPage = "account"
+	a.settingsPage.Set("account")
 	settings := ui.NewTester(a.settingsView, 760, 1400)
 	settings.Frame()
 	if _, ok := settings.Find(why); !ok {

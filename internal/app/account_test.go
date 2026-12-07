@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/i18n"
@@ -29,8 +30,8 @@ func TestAccountMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.accountOpen || !tt.HasText("Sign Out") {
-		t.Fatalf("menu not open: %v", a.accountOpen)
+	if !a.accountOpen.Peek() || !tt.HasText("Sign Out") {
+		t.Fatalf("menu not open: %v", a.accountOpen.Peek())
 	}
 	if !tt.Focused("Settings…") {
 		t.Fatal("the first item has no focus")
@@ -42,7 +43,7 @@ func TestAccountMenu(t *testing.T) {
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.accountOpen {
+	if a.accountOpen.Peek() {
 		t.Fatal("Escape left the menu open")
 	}
 
@@ -50,7 +51,7 @@ func TestAccountMenu(t *testing.T) {
 	tt.Frame()
 	tt.Click("小明")
 	tt.Frame()
-	if a.accountOpen {
+	if a.accountOpen.Peek() {
 		t.Fatal("a second click left the menu open")
 	}
 }
@@ -79,8 +80,8 @@ func TestAccountMyPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if want := (route{page: pageBrowse, id: "user:1"}); a.route != want || a.accountOpen {
-		t.Fatalf("route %+v, menu open %v", a.route, a.accountOpen)
+	if want := (route{page: pageBrowse, id: "user:1"}); a.route.Peek() != want || a.accountOpen.Peek() {
+		t.Fatalf("route %+v, menu open %v", a.route.Peek(), a.accountOpen.Peek())
 	}
 	if got := wait(t, asked, "the page"); got != "user:1" {
 		t.Fatalf("asked for %q", got)
@@ -143,7 +144,7 @@ func withAccounts(a *app, current string) []music.AccountChoice {
 			a.account = &music.Account{ID: current, Name: list[i].Name, ImageURL: list[i].ImageURL, Shared: list[i].Shared}
 		}
 	}
-	img := coverImage(ui.RGB(240, 150, 90), ui.RGB(170, 60, 120))
+	img := coverImage(style.RGB(240, 150, 90), style.RGB(170, 60, 120))
 	for _, px := range []int{54, 78, 90, 120} {
 		a.art.art[sized("avatar:alex", px)] = &artwork{bmp: ui.NewBitmap(img)}
 	}
@@ -178,8 +179,8 @@ func TestSwitchFromAccountMenu(t *testing.T) {
 	if err := tt.Click("Sam"); err != nil {
 		t.Fatalf("%v: %q", err, tt.Texts())
 	}
-	if got := wait(t, used, "the switch"); got != "own:2" || a.accountOpen {
-		t.Fatalf("switched to %q, menu open %v", got, a.accountOpen)
+	if got := wait(t, used, "the switch"); got != "own:2" || a.accountOpen.Peek() {
+		t.Fatalf("switched to %q, menu open %v", got, a.accountOpen.Peek())
 	}
 	until(t, ch, func() bool { return a.account.ID == "own:2" })
 	wait(t, homes, "Home anew")
@@ -202,7 +203,7 @@ func TestWrapperAccountHasNoSignOut(t *testing.T) {
 		if _, ok := tt.Find("Sign Out"); ok != want {
 			t.Errorf("%s: Sign Out in the menu %v", current, ok)
 		}
-		a.settingsPage = "account"
+		a.settingsPage.Set("account")
 		settings := ui.NewTester(a.settingsView, 780, 900)
 		settled(settings)
 		if _, ok := settings.Find("Sign Out"); ok {
@@ -222,7 +223,7 @@ func TestSwitchInSettings(t *testing.T) {
 		used <- id
 		return nil, music.Fail(music.ErrSetup, "The wrapper is asleep")
 	}
-	a.settingsPage = "account"
+	a.settingsPage.Set("account")
 	tt := ui.NewTester(a.settingsView, 780, 900)
 	settled(tt)
 	if err := tt.Click("jamie@example.com"); err != nil {
@@ -251,13 +252,13 @@ func TestAddAccountWithToken(t *testing.T) {
 	}
 	a.openAddAccount()
 	a.adding.method = music.SignInMethodToken
-	a.adding.token = "not-a-real-token"
+	a.adding.token.Set("not-a-real-token")
 	a.addAccount(a.adding.method, a.adding.fields())
 	if got := wait(t, added, "the adding"); got != "not-a-real-token" {
 		t.Fatalf("added %q", got)
 	}
 	until(t, ch, func() bool { return a.account.ID == "own:3" })
-	if a.adding.method != "" || a.adding.token != "" {
+	if a.adding.method != "" || a.adding.token.Peek() != "" {
 		t.Errorf("still adding: %+v", a.adding)
 	}
 }
@@ -290,7 +291,7 @@ func TestRemoveCurrentLastAccountSignsOutUI(t *testing.T) {
 		t.Fatalf("stale setup state stayed: %v %q", a.library.needsSetup, a.library.setupReason)
 	}
 
-	a.settingsPage = "account"
+	a.settingsPage.Set("account")
 	tt := ui.NewTester(a.settingsView, 780, 640)
 	settled(tt)
 	if _, ok := tt.Find("Sign In"); !ok {
@@ -373,11 +374,11 @@ func TestAccountsFrames(t *testing.T) {
 		a := newTestApp()
 		fake(a).vals["wrapper"] = "http://wrapper.example"
 		withAccounts(a, "own:1")
-		a.settingsPage = "account"
+		a.settingsPage.Set("account")
 		if set != nil {
 			set(a)
 		}
-		tt := ui.NewTester(a.settingsView, w, h)
+		tt := ui.NewTester(a.settingsView, float32(w), float32(h))
 		tt.SetDark(dark)
 		settled(tt)
 		saveFrame(t, dir, name, tt.Image())
@@ -388,8 +389,14 @@ func TestAccountsFrames(t *testing.T) {
 	settingsShot("accounts-wrapper-current-dark.png", 780, 640, true, func(a *app) { withAccounts(a, "wrapper:a") })
 	for _, m := range []string{music.SignInMethodWeb, music.SignInMethodToken, music.SignInMethodRemote, music.SignInMethodRemoteToken, music.SignInMethodBuiltin} {
 		settingsShot("accounts-add-"+m+"-dark.png", 780, 640, true, func(a *app) {
-			a.adding = addingAccount{method: m, token: "not-a-real-token", wrapper: "https://wrapper.example", selector: "jamie@example.com", appleID: "jamie@example.com", password: "password"}
-			a.settingsPage = "add-account"
+			a.adding = addingAccount{method: m}
+			a.adding.ensure()
+			a.adding.token.Set("not-a-real-token")
+			a.adding.wrapper.Set("https://wrapper.example")
+			a.adding.selector.Set("jamie@example.com")
+			a.adding.appleID.Set("jamie@example.com")
+			a.adding.password.Set("password")
+			a.settingsPage.Set("add-account")
 		})
 	}
 	settingsShot("accounts-no-wrapper-dark.png", 780, 640, true, func(a *app) {
@@ -404,16 +411,18 @@ func TestAccountsFrames(t *testing.T) {
 		})
 		settingsShot("accounts-add-web-zh-light.png", 780, 640, false, func(a *app) {
 			a.adding = addingAccount{method: music.SignInMethodWeb}
-			a.settingsPage = "add-account"
+			a.adding.ensure()
+			a.settingsPage.Set("add-account")
 		})
 		settingsShot("accounts-add-remote-zh-light.png", 780, 640, false, func(a *app) {
-			a.adding = addingAccount{method: music.SignInMethodRemote, wrapper: "https://wrapper.example"}
-			a.settingsPage = "add-account"
+			a.adding = addingAccount{method: music.SignInMethodRemote}
+			a.adding.ensure()
+			a.adding.wrapper.Set("https://wrapper.example")
+			a.settingsPage.Set("add-account")
 		})
 		settingsShot("accounts-add-remote-step2-accounts-zh-dark.png", 780, 640, true, func(a *app) {
 			a.adding = addingAccount{
 				method:          music.SignInMethodRemote,
-				wrapper:         "https://wrapper.example",
 				remoteConnected: true,
 				remoteURL:       "https://wrapper.example",
 				remoteAccounts: []music.RemoteWrapperAccount{
@@ -422,17 +431,20 @@ func TestAccountsFrames(t *testing.T) {
 				},
 				remoteSelected: map[int]bool{0: true, 1: true},
 			}
-			a.settingsPage = "add-account"
+			a.adding.ensure()
+			a.adding.wrapper.Set("https://wrapper.example")
+			a.settingsPage.Set("add-account")
 		})
 		settingsShot("accounts-add-remote-step2-decrypt-zh-dark.png", 780, 640, true, func(a *app) {
 			a.adding = addingAccount{
 				method:          music.SignInMethodRemote,
-				wrapper:         "https://decrypt-only.example",
 				remoteConnected: true,
 				remoteURL:       "https://decrypt-only.example",
 				showToken:       true,
 			}
-			a.settingsPage = "add-account"
+			a.adding.ensure()
+			a.adding.wrapper.Set("https://decrypt-only.example")
+			a.settingsPage.Set("add-account")
 		})
 		for _, dark := range []bool{false, true} {
 			a := newTestApp()
@@ -490,7 +502,7 @@ func TestSignInAndOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	settled(tt)
-	if !a.signIn.open {
+	if !a.signIn.open.Peek() {
 		t.Fatal("onboarding didn't open")
 	}
 	if err := tt.Click("Web"); err != nil {
@@ -502,7 +514,7 @@ func TestSignInAndOut(t *testing.T) {
 	}
 	wait(t, asked, "signing in")
 	until(t, ch, func() bool { return a.account != nil })
-	if a.signIn.open || a.signIn.waiting {
+	if a.signIn.open.Peek() || a.signIn.waiting {
 		t.Errorf("the dialog stayed: %+v", a.signIn)
 	}
 	settled(tt)
@@ -534,7 +546,7 @@ func TestSignInAndOut(t *testing.T) {
 // popping a dialog in the main window.
 func TestSignInFromSettingsAsksThere(t *testing.T) {
 	a := newTestApp()
-	a.settingsPage = "account"
+	a.settingsPage.Set("account")
 	main := ui.NewTester(a.view, 1200, 800)
 	settings := ui.NewTester(a.settingsView, 780, 1000)
 	main.Frame()
@@ -544,13 +556,13 @@ func TestSignInFromSettingsAsksThere(t *testing.T) {
 	}
 	settled(settings)
 	settled(main)
-	if a.settingsPage != "add-account" {
-		t.Fatalf("settingsPage = %q, want add-account", a.settingsPage)
+	if a.settingsPage.Peek() != "add-account" {
+		t.Fatalf("settingsPage = %q, want add-account", a.settingsPage.Peek())
 	}
 	if _, ok := settings.Find("Apple ID"); !ok || !settings.HasText("Sign In") {
 		t.Errorf("settings didn't show Add Account form: %q", settings.Texts())
 	}
-	if a.signIn.open {
+	if a.signIn.open.Peek() {
 		t.Error("opened main-window onboarding from settings")
 	}
 }
@@ -643,7 +655,7 @@ func TestAddAccountTabsAndRemoteOptionalToken(t *testing.T) {
 	}
 
 	// Step 1: enter address and connect.
-	a.adding.wrapper = "https://wrapper.example"
+	a.adding.wrapper.Set("https://wrapper.example")
 	settled(tt)
 	if err := tt.Click("Connect"); err != nil {
 		t.Fatal(err)
@@ -673,7 +685,7 @@ func TestAddAccountTabsAndRemoteOptionalToken(t *testing.T) {
 	if r2.method != music.SignInMethodRemote || r2.fields.Selector != "inst-1" {
 		t.Fatalf("second add = %+v, want inst-1", r2)
 	}
-	until(t, ch, func() bool { return a.settingsPage == "account" })
+	until(t, ch, func() bool { return a.settingsPage.Peek() == "account" })
 
 	// Step 2 (decrypt-only / no ready accounts): offers Web sign-in and MUT.
 	remoteWebCalled := make(chan string, 1)
@@ -687,7 +699,8 @@ func TestAddAccountTabsAndRemoteOptionalToken(t *testing.T) {
 
 	a.openAddAccount()
 	a.adding.method = music.SignInMethodRemote
-	a.adding.wrapper = "https://decrypt-only.example"
+	a.adding.wrapper.Set("https://decrypt-only.example")
+	bump(a.addingRev)
 	settled(tt)
 	if err := tt.Click("Connect"); err != nil {
 		t.Fatal(err)
@@ -697,7 +710,7 @@ func TestAddAccountTabsAndRemoteOptionalToken(t *testing.T) {
 	if err := tt.Click("Use a Media User Token"); err != nil {
 		t.Fatal(err)
 	}
-	a.adding.token = "manual-token"
+	a.adding.token.Set("manual-token")
 	settled(tt)
 	if err := tt.Click("Add Account"); err != nil {
 		t.Fatal(err)
@@ -706,12 +719,13 @@ func TestAddAccountTabsAndRemoteOptionalToken(t *testing.T) {
 	if r3.method != music.SignInMethodRemoteToken || r3.fields.WrapperURL != "https://decrypt-only.example" || r3.fields.Token != "manual-token" {
 		t.Fatalf("remote-token add = %+v", r3)
 	}
-	until(t, ch, func() bool { return a.settingsPage == "account" })
+	until(t, ch, func() bool { return a.settingsPage.Peek() == "account" })
 
 	// Same decrypt-only wrapper using Apple's web sign-in page.
 	a.openAddAccount()
 	a.adding.method = music.SignInMethodRemote
-	a.adding.wrapper = "https://decrypt-only.example"
+	a.adding.wrapper.Set("https://decrypt-only.example")
+	bump(a.addingRev)
 	settled(tt)
 	if err := tt.Click("Connect"); err != nil {
 		t.Fatal(err)
@@ -724,7 +738,7 @@ func TestAddAccountTabsAndRemoteOptionalToken(t *testing.T) {
 	if u := wait(t, remoteWebCalled, "remote web sign-in"); u != "https://decrypt-only.example" {
 		t.Fatalf("remote web wrapper = %q", u)
 	}
-	until(t, ch, func() bool { return a.settingsPage == "account" })
+	until(t, ch, func() bool { return a.settingsPage.Peek() == "account" })
 }
 
 // A sign-in that fails says why in its dialog, ready to try again.
@@ -738,7 +752,7 @@ func TestSignInFails(t *testing.T) {
 		t.Fatal("not waiting")
 	}
 	runPost(t, ch)
-	if !a.signIn.open || a.signIn.waiting || a.signIn.err != "the code expired" || a.account != nil {
+	if !a.signIn.open.Peek() || a.signIn.waiting || a.signIn.err != "the code expired" || a.account != nil {
 		t.Errorf("the dialog is %+v, account %+v", a.signIn, a.account)
 	}
 }
@@ -795,9 +809,9 @@ func TestSignInEndsAfterDialog(t *testing.T) {
 	f.playlists = func() ([]music.Playlist, error) { return []music.Playlist{{ID: "10", Name: "通勤", Mine: true}}, nil }
 	a.promptSignIn()
 	a.startSignIn()
-	a.signIn.open = false
+	a.signIn.open.Set(false)
 	until(t, ch, func() bool { return a.account != nil && len(a.mine) > 0 })
-	if a.signIn.open {
+	if a.signIn.open.Peek() {
 		t.Error("the dialog came back")
 	}
 }
@@ -811,7 +825,7 @@ func TestAccountAskedOnStart(t *testing.T) {
 	a.library.started = false
 	a.startLibrary()
 	until(t, ch, func() bool { return a.account != nil })
-	if a.signIn.open {
+	if a.signIn.open.Peek() {
 		t.Error("asked the listener to sign in")
 	}
 }
@@ -909,8 +923,8 @@ func TestSignedOutStartAsksNothing(t *testing.T) {
 	a.startLibrary()
 	until(t, ch, func() bool { return lib.accountAsked && !lib.homeLoading })
 	settled(tt)
-	if !a.signIn.open || len(asked) > 0 {
-		t.Fatalf("signed out: onboarding open %v, playlists asked %d times", a.signIn.open, len(asked))
+	if !a.signIn.open.Peek() || len(asked) > 0 {
+		t.Fatalf("signed out: onboarding open %v, playlists asked %d times", a.signIn.open.Peek(), len(asked))
 	}
 	if _, ok := tt.Find("Apple ID"); !ok || !tt.HasText("Sign In") {
 		t.Fatalf("onboarding page didn't render default Apple ID tab: %q", tt.Texts())
@@ -963,13 +977,14 @@ func TestAccountRowWaitsForTheAccount(t *testing.T) {
 // adding a separate status line below it.
 func TestBuiltinSignInBusyButton(t *testing.T) {
 	a := newTestApp()
-	a.signIn.open = true
+	a.signIn.open.Set(true)
 	a.adding = addingAccount{
-		method:   music.SignInMethodBuiltin,
-		appleID:  "user@example.com",
-		password: "secret",
-		busy:     true,
+		method: music.SignInMethodBuiltin,
+		busy:   true,
 	}
+	a.adding.ensure()
+	a.adding.appleID.Set("user@example.com")
+	a.adding.password.Set("secret")
 	tt := ui.NewTester(a.view, 900, 680)
 	tt.SetDark(true)
 	tt.Frame()
@@ -1011,12 +1026,13 @@ func TestBuiltinSignInEnterSubmits(t *testing.T) {
 		}
 		return &music.Account{ID: "1", Name: fields.AppleID}, nil
 	}
-	a.signIn.open = true
+	a.signIn.open.Set(true)
 	a.adding = addingAccount{
-		method:   music.SignInMethodBuiltin,
-		appleID:  "user@example.com",
-		password: "secret",
+		method: music.SignInMethodBuiltin,
 	}
+	a.adding.ensure()
+	a.adding.appleID.Set("user@example.com")
+	a.adding.password.Set("secret")
 	tt := ui.NewTester(a.view, 900, 680)
 	tt.Frame()
 
@@ -1055,7 +1071,7 @@ func TestAccountListButtonsAndFrames(t *testing.T) {
 		used <- id
 		return &music.Account{ID: id, Name: "Sam"}, nil
 	}
-	a.settingsPage = "account"
+	a.settingsPage.Set("account")
 	tt := ui.NewTester(a.settingsView, 780, 620)
 	tt.SetDark(true)
 	settled(tt)
@@ -1078,7 +1094,7 @@ func TestAccountListButtonsAndFrames(t *testing.T) {
 		saveFrame(t, dir, "account-settings-zh-dark.png", tt.Image())
 		a.library.switching = ""
 
-		a.settingsPage = "playback"
+		a.settingsPage.Set("playback")
 		a.settings.Quality = "efficient"
 		pb := ui.NewTester(a.settingsView, 780, 560)
 		pb.SetDark(true)
@@ -1086,7 +1102,7 @@ func TestAccountListButtonsAndFrames(t *testing.T) {
 		saveFrame(t, dir, "quality-settings-zh-dark.png", pb.Image())
 
 		i18n.SetLanguage(i18n.English)
-		a.settingsPage = "account"
+		a.settingsPage.Set("account")
 		settled(tt)
 	}
 
@@ -1095,5 +1111,39 @@ func TestAccountListButtonsAndFrames(t *testing.T) {
 	}
 	if got := wait(t, used, "Switch click"); got == "own:1" || got == "" {
 		t.Fatalf("unexpected switched account %q", got)
+	}
+}
+
+// Opening Account settings with a stale account list refreshes it once:
+// rebuilding the card for the loading state must not queue another pass.
+func TestAccountSettingsDoesNotRepeatRefresh(t *testing.T) {
+	a := newTestApp()
+	ch := posts(a)
+	var calls int
+	release := make(chan struct{})
+	fake(a).accounts = func(bool) ([]music.AccountChoice, error) {
+		calls++
+		if calls == 1 {
+			<-release
+		}
+		return []music.AccountChoice{{ID: "own:1", Name: "Alex", Current: true}}, nil
+	}
+	a.library.choicesAt = time.Now().Add(-2 * choicesKept)
+	a.settingsPage.Set("account")
+	tt := ui.NewTester(a.settingsView, 780, 620)
+	tt.Frame()
+	tt.Frame()
+	if !a.library.choicesBusy {
+		t.Fatal("account refresh did not start")
+	}
+	if a.library.choicesAgain {
+		t.Fatal("loading-state rebuild queued a repeat refresh")
+	}
+	close(release)
+	runPost(t, ch)
+	tt.Frame()
+	tt.Frame()
+	if calls != 1 {
+		t.Errorf("Accounts called %d times, want 1", calls)
 	}
 }

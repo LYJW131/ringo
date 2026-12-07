@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"ringo/internal/music"
 )
 
@@ -36,13 +38,13 @@ func (p *pace) scrolling(speed float32) (time.Duration, int) {
 	start, waits := p.clock(), 0
 	d := p.a.browses[music.PageLibrarySongs]
 	for p.clock()-start < 10*time.Minute {
-		p.tt.Scroll(700, 400, 0, speed*0.048)
+		p.tt.Scroll(ui.Point{X: 700, Y: 400}, 0, speed*0.048)
 		p.step(48 * time.Millisecond)
-		_, last := p.a.trackList.Visible()
+		_, last := p.a.trackListVisible()
 		if last > len(d.page.Sections[0].Items) {
 			waits++
 		}
-		if d.page.Next == "" && p.a.trackList.AtEnd() {
+		if d.page.Next == "" && p.a.trackListAtEnd() {
 			return p.clock() - start, waits
 		}
 	}
@@ -105,9 +107,9 @@ func (p *pace) scrollingLiked(speed float32) (waits, loading int) {
 	p.t.Helper()
 	start := p.clock()
 	for p.clock()-start < 10*time.Minute {
-		p.tt.Scroll(700, 400, 0, speed*0.048)
+		p.tt.Scroll(ui.Point{X: 700, Y: 400}, 0, speed*0.048)
 		p.step(48 * time.Millisecond)
-		_, last := p.a.trackList.Visible()
+		_, last := p.a.trackListVisible()
 		// Past the end there's only the foot, with nothing in it.
 		if last > len(p.a.likedList) && p.a.likedPaged.more {
 			waits++
@@ -115,7 +117,7 @@ func (p *pace) scrollingLiked(speed float32) (waits, loading int) {
 		if _, ok := p.tt.Find("Loading…"); ok {
 			loading++
 		}
-		if !p.a.likedPaged.more && !p.a.likedPaged.loading && p.a.trackList.AtEnd() {
+		if !p.a.likedPaged.more && !p.a.likedPaged.loading && p.a.trackListAtEnd() {
 			return waits, loading
 		}
 	}

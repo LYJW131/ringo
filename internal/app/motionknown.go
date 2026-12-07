@@ -89,6 +89,7 @@ func (a *app) movingURL(mv moving) string {
 	// Asked: it doesn't come up again until the source answers.
 	known.urls[key] = ""
 	known.want[mv.kind] = append(known.want[mv.kind], mv.id)
+	a.scheduleAsk()
 	return ""
 }
 
@@ -116,6 +117,9 @@ func (a *app) askMoves() {
 				for id, url := range found {
 					known.urls[movingKey(kind, id)] = url
 				}
+				if len(found) > 0 {
+					a.bumpMotion()
+				}
 				if err != nil {
 					// The network, maybe: those it didn't answer are asked
 					// about again as they show, after a while.
@@ -126,6 +130,7 @@ func (a *app) askMoves() {
 									delete(known.urls, movingKey(kind, id))
 								}
 							}
+							a.bumpMotion()
 						})
 					})
 				}

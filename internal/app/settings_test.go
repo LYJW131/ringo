@@ -76,7 +76,7 @@ func TestSettingsSidebarOpensPages(t *testing.T) {
 func TestDolbyAtmosSettingAsksForItsVersion(t *testing.T) {
 	a := newTestApp()
 	a.settings.Quality = "high"
-	a.settingsPage = "playback"
+	a.settingsPage.Set("playback")
 	tt := ui.NewTester(a.settingsView, 780, 900)
 	tt.Frame()
 	choose := func(shown, option string) {
@@ -125,14 +125,14 @@ func TestSettingsSearch(t *testing.T) {
 		t.Error("shows a row of the same page it didn't look for")
 	}
 
-	a.settingsQuery = "zzzz"
+	a.settingsQuery.Set("zzzz")
 	settled(tt)
 	if _, ok := tt.Find("No settings found"); !ok {
 		t.Errorf("says nothing of finding nothing: %q", tt.Texts())
 	}
 
 	// By a page's name, all of it.
-	a.settingsQuery = "playback"
+	a.settingsQuery.Set("playback")
 	settled(tt)
 	if _, ok := tt.Find("Sound Check"); !ok {
 		t.Errorf("the page's rows aren't there: %q", tt.Texts())
@@ -142,8 +142,8 @@ func TestSettingsSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	settled(tt)
-	if a.settingsQuery != "" || a.settingsPage != "advanced" {
-		t.Errorf("query %q on page %q", a.settingsQuery, a.settingsPage)
+	if a.settingsQuery.Peek() != "" || a.settingsPage.Peek() != "advanced" {
+		t.Errorf("query %q on page %q", a.settingsQuery.Peek(), a.settingsPage.Peek())
 	}
 }
 
@@ -160,7 +160,7 @@ func TestStandardQualityAsksForHigh(t *testing.T) {
 // A control a search found works as on its page.
 func TestSettingsFoundControlWorks(t *testing.T) {
 	a := newTestApp()
-	a.settingsQuery = "sound check"
+	a.settingsQuery.Set("sound check")
 	tt := ui.NewTester(a.settingsView, 780, 800)
 	settled(tt)
 	was := a.settings.Normalize
@@ -170,7 +170,7 @@ func TestSettingsFoundControlWorks(t *testing.T) {
 	if !ok1 || !ok2 {
 		t.Fatalf("not found: %q", tt.Texts())
 	}
-	tt.ClickAt(780-28-16-12, (top.Y+bottom.Y+bottom.H)/2)
+	tt.ClickAt(ui.Point{X: 780 - 28 - 16 - 12, Y: (top.Y + bottom.Y + bottom.H) / 2})
 	tt.Frame()
 	if a.settings.Normalize == was {
 		t.Error("the switch did nothing")
@@ -184,7 +184,7 @@ func TestMatchSampleRateTellsTheOutput(t *testing.T) {
 	defer func(was func(bool), shown bool) { matchDevice, setsDeviceRate = was, shown }(matchDevice, setsDeviceRate)
 	matchDevice, setsDeviceRate = func(on bool) { told = append(told, on) }, true
 	a := newTestApp()
-	a.settingsQuery = "sample rate"
+	a.settingsQuery.Set("sample rate")
 	tt := ui.NewTester(a.settingsView, 780, 800)
 	settled(tt)
 	top, ok1 := tt.Find("Match Sample Rate")
@@ -194,7 +194,7 @@ func TestMatchSampleRateTellsTheOutput(t *testing.T) {
 	}
 	// The row's title is labelled as its switch is: click the switch, at its end.
 	flip := func() {
-		tt.ClickAt(780-28-16-12, (top.Y+bottom.Y+bottom.H)/2)
+		tt.ClickAt(ui.Point{X: 780 - 28 - 16 - 12, Y: (top.Y + bottom.Y + bottom.H) / 2})
 		tt.Frame()
 	}
 	flip()
@@ -212,7 +212,7 @@ func TestTelemetrySettingsFrames(t *testing.T) {
 		a := newTestApp()
 		a.settings.TelemetryEndpoint = "http://127.0.0.1:4318"
 		a.settings.TelemetryHeaders = "Authorization=Bearer not-a-real-token"
-		a.settingsPage = "advanced"
+		a.settingsPage.Set("advanced")
 		tt := ui.NewTester(a.settingsView, 780, 1200)
 		tt.SetDark(dark)
 		settled(tt)

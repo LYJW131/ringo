@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/music"
@@ -34,6 +35,7 @@ func (a *app) fetchAlbum(id string, quiet bool) {
 		return
 	}
 	d.loading, d.err = true, ""
+	a.bumpDetail()
 	go func() {
 		al, err := answered(lib.src.Album(id))
 		a.post(func() {
@@ -46,19 +48,23 @@ func (a *app) fetchAlbum(id string, quiet bool) {
 				if play {
 					a.actionFailed(err, T("Couldn't load this album"))
 				}
-				if quiet && (a.route.page != pageAlbum || a.route.id != id) {
+				r := a.route.Peek()
+				if quiet && (r.page != pageAlbum || r.id != id) {
 					if lib.albums[id] == d {
 						delete(lib.albums, id)
 					}
+					a.bumpDetail()
 					return
 				}
 				d.err = a.problem(err, T("Couldn't load this album"))
+				a.bumpDetail()
 				return
 			}
 			d.album = al
 			if play {
 				a.pl.PlayQueue(al.Tracks, firstPlayable(al.Tracks), albumOrigin(id))
 			}
+			a.bumpDetail()
 		})
 	}()
 }
@@ -106,43 +112,45 @@ func albumRows(tracks []music.Track, complete bool, shelves int) []albumRow {
 	return rows
 }
 
-func (a *app) albumPage(c *ui.Context) {
-	id := a.route.id
-	d := a.albums[id]
-	if d == nil {
-		a.loadAlbum(id)
-		d = a.albums[id]
+func (a *app) albumPage() {
+	id := a.route.Peek().id
+	if a.albums[id] == nil {
+		ui.Current().Post(func() { a.loadAlbum(id) })
 	}
-	if d.album == nil {
-		if !d.loading {
-			a.centered(c, d.err, func() { a.loadAlbum(id) })
+	ui.Dynamic(func() {
+		a.detailRev.Get()
+		d := a.albums[id]
+		if d == nil || d.album == nil {
+			if d != nil && !d.loading {
+				a.centered(d.err, func() { a.loadAlbum(id) })
+				return
+			}
+			a.albumSkeleton(a.pageShimmer())
 			return
 		}
-		a.albumSkeleton(c, a.pageShimmer(c))
-		return
-	}
-	page := d.album
-	shelves := a.shelfRows(c, page.Sections)
-	rows := albumRows(page.Tracks, page.Complete != "", len(shelves))
-	various := variousArtists(page)
-	a.detailList(c, len(rows)+1, page.Album.Colors, func(i int) {
-		if i == 0 {
-			a.albumHeader(c, page)
-			return
-		}
-		r := rows[i-1]
-		switch r.kind {
-		case albumDisc:
-			ui.Text(c, Tf("Disc %d", r.i)).FontSize(13).FontWeight(700).TextColor(a.pal.muted).Margin(18, 12, 6, 12)
-		case albumTrack:
-			a.albumTrackRow(c, page.Tracks, r.i, various)
-		case albumFoot:
-			a.albumFoot(c, page)
-		case albumComplete:
-			a.albumComplete(c, page.Complete)
-		case albumShelf:
-			a.sectionsRow(c, page.Sections, shelves, r.i)
-		}
+		page := d.album
+		shelves := a.shelfRows(page.Sections)
+		rows := albumRows(page.Tracks, page.Complete != "", len(shelves))
+		various := variousArtists(page)
+		a.detailList(len(rows)+1, page.Album.Colors, func(i int) {
+			if i == 0 {
+				a.albumHeader(page)
+				return
+			}
+			r := rows[i-1]
+			switch r.kind {
+			case albumDisc:
+				ui.Text(Tf("Disc %d", r.i)).Style(s.FontSize(13), s.FontWeight(700), s.TextColor(appPalette.muted), s.Margin(18, 12, 6, 12))
+			case albumTrack:
+				a.albumTrackRow(page.Tracks, r.i, various)
+			case albumFoot:
+				a.albumFoot(page)
+			case albumComplete:
+				a.albumComplete(page.Complete)
+			case albumShelf:
+				a.sectionsRow(page.Sections, shelves, r.i)
+			}
+		})
 	})
 }
 
@@ -158,26 +166,29 @@ func variousArtists(page *music.AlbumPage) bool {
 	return false
 }
 
-func (a *app) albumHeader(c *ui.Context, page *music.AlbumPage) {
-	p := a.pal
+var accentHoverColor = s.LightDark(lightPalette.accent.Mix(lightPalette.text, 0.3), darkPalette.accent.Mix(darkPalette.text, 0.3))
+var hoverPressMix = s.LightDark(lightPalette.hover.Mix(lightPalette.press, 0.5), darkPalette.hover.Mix(darkPalette.press, 0.5))
+
+func (a *app) albumHeader(page *music.AlbumPage) {
+	p := appPalette
 	al := &page.Album
 	lines := func() {
-		a.detailTitle(c, al.Name, al.Explicit)
-		ui.RichText(c).FontSize(22).TextColor(p.accent).MaxLines(1).Children(func() {
+		a.detailTitle(al.Name, al.Explicit)
+		ui.RichText(func() {
 			for i, ar := range al.Artists {
 				if i > 0 {
-					ui.Text(c, ", ")
+					ui.Text(", ")
 				}
 				if ar.ID != "" {
-					a.link(c.Key(i), ar.Name, p.accent, p.accent.Mix(p.text, 0.3), route{page: pageArtist, id: ar.ID})
+					a.link(ar.Name, p.accent, accentHoverColor, route{page: pageArtist, id: ar.ID}).Key(ar.ID)
 				} else {
-					ui.Text(c, ar.Name)
+					ui.Text(ar.Name)
 				}
 			}
-		})
+		}).Style(s.FontSize(22), s.TextColor(p.accent), s.MaxLines(1))
 		// Short of room, the badges go under the genre and year rather than
 		// be cut short.
-		ui.Row(c).Wrap().Gap(8).GapY(5).AlignItems(ui.Center).Margin(4, 0, 0, 0).Children(func() {
+		ui.Row().Style(s.Wrap(true), s.Gap(8), s.GapY(5), s.Align(s.Center), s.Margin(4, 0, 0, 0)).Children(func() {
 			var meta []string
 			if al.Genre != "" {
 				meta = append(meta, al.Genre)
@@ -186,14 +197,14 @@ func (a *app) albumHeader(c *ui.Context, page *music.AlbumPage) {
 				meta = append(meta, fmt.Sprintf(TC("%s", "year"), y))
 			}
 			if len(meta) > 0 {
-				ui.Text(c, strings.Join(meta, " · ")).FontSize(11.5).FontWeight(600).TextColor(p.muted).SingleLine().Shrink(1).MinWidth(0)
+				ui.Text(strings.Join(meta, " · ")).Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(p.muted), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 			}
-			a.traitBadges(c, al.Traits, p.muted)
+			a.traitBadges(al.Traits, p.muted)
 		})
 	}
-	a.detailHeader(c, al.ImageURL, albumMoving(al), lines, al.Notes, page.Tracks, func(compact bool) {
-		a.libraryButton(c, music.ItemAlbum, al.ID, a.albumKept(al, page.Tracks), al.Favorite, compact)
-		a.moreButton(c, a.albumItems(*al))
+	a.detailHeader(al.ImageURL, albumMoving(al), lines, al.Notes, page.Tracks, func(compact bool) {
+		a.libraryButton(music.ItemAlbum, al.ID, a.albumKept(al, page.Tracks), al.Favorite, compact)
+		a.moreButton(a.albumItems(*al))
 	})
 }
 
@@ -201,147 +212,165 @@ func (a *app) albumHeader(c *ui.Context, page *music.AlbumPage) {
 // play button under the pointer and dancing bars as it plays, a star if it
 // is among the album's most played, its title, its artists if the album is
 // of various, its length and its menu. A click plays the album from it.
-func (a *app) albumTrackRow(c *ui.Context, tracks []music.Track, i int, various bool) {
-	p := a.pal
+func (a *app) albumTrackRow(tracks []music.Track, i int, various bool) {
+	p := appPalette
 	tr := &tracks[i]
-	playing := sameTrack(a.pl.Current(), tr)
-	row := ui.ButtonBase(c.Key(tr.ID)).Height(44).Margin(0, 12).PaddingX(8).Gap(10).Radius(6).AlignItems(ui.Center).
-		FocusRing(false).Label(tr.Name).ContextMenu(a.songItems(tr, ""))
-	hovered := row.Hovered()
-	bg := ui.Transparent
-	if hovered {
-		bg = p.hover
+	hovered := ui.NewSignal(false)
+	playing := func() bool {
+		a.playRev.Get()
+		return sameTrack(a.pl.Current(), tr)
 	}
-	row.Background(row.AnimateColor("bg", bg, ui.Animation{Duration: 100 * time.Millisecond}))
+	attrs := []s.Attr{
+		s.Height(44), s.Margin(0, 12), s.Padding(0, 8, 0, 8), s.Gap(10), s.Radius(6), s.Align(s.Center),
+		s.Background(s.Transparent),
+		s.Hover(s.Background(p.hover)),
+		ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 100 * time.Millisecond}}),
+	}
 	if tr.Unavailable {
-		row.Opacity(0.42)
+		attrs = append(attrs, ui.LiveOpacity(0.42))
 	}
+	row := ui.ButtonBase().Key(tr.ID).Style(attrs...).
+		FocusRing(false).Label(tr.Name).ContextMenu(a.songItems(tr, "")).
+		OnHover(hovered.Set).
+		OnClick(func() { a.playRow(tracks, i) })
 	a.wantLike(tr)
 	row.Children(func() {
 		// The line between rows, as Music draws them, short of the ends.
-		ui.Box(c).Absolute().Top(0).Left(8).Right(8).Height(0.5).Background(p.hairline)
-		ui.Box(c).Width(12).Center().Children(func() {
+		ui.Box().Style(s.Position(s.Absolute), s.Top(0), s.Left(8), s.Right(8), s.Height(0.5), s.Background(p.hairline))
+		ui.Box().Style(s.Width(12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			if tr.Popular {
-				ui.Icon(c, iconStarFill).Size(9, 9).TextColor(p.faint).Label(T("Popular Track"))
+				ui.Icon(iconStarFill).Style(s.Width(9), s.Height(9), s.TextColor(p.faint)).Label(T("Popular Track"))
 			}
 		})
-		ui.Box(c).Width(24).Center().Children(func() {
+		ui.Box().Style(s.Width(24), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			n := tr.Number
 			if n == 0 {
 				n = i + 1
 			}
-			switch {
-			case playing:
-				a.nowPlayingBars(c)
-			case hovered && !tr.Unavailable:
-				ui.Icon(c, iconPlay).Size(12, 12).TextColor(p.text)
-			default:
-				ui.Textf(c, "%d", n).FontSize(13).FontFeatures("tnum").TextColor(p.muted)
-			}
+			ui.Dynamic(func() {
+				switch {
+				case playing():
+					a.nowPlayingBars()
+				case hovered.Get() && !tr.Unavailable:
+					ui.Icon(iconPlay).Style(s.Width(12), s.Height(12), s.TextColor(p.text))
+				default:
+					ui.Text(fmt.Sprintf("%d", n)).Style(s.FontSize(13), s.FontFeatures("tnum"), s.TextColor(p.muted))
+				}
+			})
 		})
-		ui.Row(c).Grow(3).Basis(0).MinWidth(0).Gap(7).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(s.Grow(3), s.Basis(0), s.MinWidth(0), s.Gap(7), s.Align(s.Center)).Children(func() {
 			if tr.Video {
-				ui.Icon(c, iconVideo).Size(15, 15).TextColor(p.muted).Shrink(0).Label(T("Music Video"))
+				ui.Icon(iconVideo).Style(s.Width(15), s.Height(15), s.TextColor(p.muted), s.NoShrink(true)).Label(T("Music Video"))
 			}
-			name := p.text
-			if playing {
-				name = p.accent
-			}
-			ui.Text(c, tr.Name).FontSize(13.5).TextColor(name).SingleLine().Shrink(1).MinWidth(0)
+			ui.Text(tr.Name).Style(
+				s.FontSize(13.5),
+				s.TextColor(func() s.Color {
+					if playing() {
+						return p.accent
+					}
+					return p.text
+				}),
+				s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+			)
 			if tr.Explicit {
-				a.explicitMark(c)
+				a.explicitMark()
 			}
 		})
 		if various {
-			a.artistLinks(c, tr, p.muted, p.text).Grow(2).Basis(0).MinWidth(0).FontSize(13).SingleLine()
+			a.artistLinks(tr, p.muted, p.text).Style(s.Grow(2), s.Basis(0), s.MinWidth(0), s.FontSize(13), s.SingleLine(true))
 		}
-		ui.Box(c).Size(30, 30).Center().Children(func() {
-			if a.isLiked(tr) || hovered {
-				a.likeButton(c.Key("like"), tr, 14, p.muted)
-			}
+		ui.Box().Style(s.Width(30), s.Height(30), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Show(func() bool {
+				a.likesRev.Get()
+				return a.isLiked(tr) || hovered.Get()
+			}, func() {
+				a.likeButton(tr, 14, p.muted).Key("like")
+			})
 		})
-		ui.Text(c, clock(tr.Length())).FontSize(13).FontFeatures("tnum").TextColor(p.muted).Width(44).TextAlign(ui.End)
-		a.songMenu(c.Key("menu"), tr, 15, p.muted).Margin(0, -6, 0, 0)
+		ui.Text(clock(tr.Length())).Style(s.FontSize(13), s.FontFeatures("tnum"), s.TextColor(p.muted), s.Width(44), s.TextAlign(s.End))
+		a.songMenu(tr, 15, p.muted).Key("menu").Style(s.Margin(0, -6, 0, 0))
 	})
-	if row.Clicked() {
-		a.playRow(tracks, i)
-	}
 }
 
 // albumFoot ends an album's songs: when it came out, how many there are
 // and how long they play, and its copyright.
-func (a *app) albumFoot(c *ui.Context, page *music.AlbumPage) {
-	p := a.pal
+func (a *app) albumFoot(page *music.AlbumPage) {
+	p := appPalette
 	al := &page.Album
-	ui.Column(c).Margin(0, 20, 0, 20).Gap(3).Children(func() {
-		// The line under the last song, as long as those between the songs
-		// and right under it: 24 lower, it read as the head of what follows
-		// rather than the end of the list.
-		ui.Box(c).Height(0.5).Margin(0, 0, 18, 0).Background(p.hairline)
+	ui.Column().Style(s.Margin(0, 20, 0, 20), s.Gap(3)).Children(func() {
+		ui.Box().Style(s.Height(0.5), s.Margin(0, 0, 18, 0), s.Background(p.hairline))
 		if al.Released != "" {
-			ui.Text(c, released(al.Released)).FontSize(12.5).TextColor(p.muted)
+			ui.Text(released(al.Released)).Style(s.FontSize(12.5), s.TextColor(p.muted))
 		}
 		if len(page.Tracks) > 0 {
-			ui.Text(c, listLength(page.Tracks)).FontSize(12.5).TextColor(p.muted)
+			ui.Text(listLength(page.Tracks)).Style(s.FontSize(12.5), s.TextColor(p.muted))
 		}
 		if al.Copyright != "" {
-			ui.Text(c, al.Copyright).FontSize(12.5).TextColor(p.muted)
+			ui.Text(al.Copyright).Style(s.FontSize(12.5), s.TextColor(p.muted))
 		}
 		if al.Label != "" {
-			a.albumLabel(c, al)
+			a.albumLabel(al)
 		}
 	})
 }
 
 // albumLabel is who released an album, under its copyright as in Music:
 // a heading, and the label's name, which opens its page if it has one.
-func (a *app) albumLabel(c *ui.Context, al *music.Album) {
-	p := a.pal
-	ui.Text(c, T("Record Label")).FontSize(11.5).FontWeight(600).TextColor(p.muted).Margin(14, 0, 0, 0)
+func (a *app) albumLabel(al *music.Album) {
+	p := appPalette
+	ui.Text(T("Record Label")).Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(p.muted), s.Margin(14, 0, 0, 0))
 	if al.LabelPage == "" {
-		ui.Text(c, al.Label).FontSize(12.5).TextColor(p.text)
+		ui.Text(al.Label).Style(s.FontSize(12.5), s.TextColor(p.text))
 		return
 	}
-	b := ui.ButtonBase(c.Key("label")).AlignSelf(ui.Start).Gap(2).AlignItems(ui.Center).FocusRing(false).Label(al.Label)
-	color := p.accent
-	if b.Hovered() {
-		color = p.accent.Mix(p.text, 0.3)
+	hovered := ui.NewSignal(false)
+	b := ui.ButtonBase().Key("label").Style(s.AlignSelf(s.Start), s.Gap(2), s.Align(s.Center)).
+		FocusRing(false).Label(al.Label).
+		OnHover(hovered.Set).
+		OnClick(func() { a.open(route{page: pageBrowse, id: al.LabelPage}) })
+	col := func() s.Color {
+		if hovered.Get() {
+			return accentHoverColor
+		}
+		return p.accent
 	}
 	b.Children(func() {
-		ui.Text(c, al.Label).FontSize(12.5).TextColor(color)
-		ui.Icon(c, iconForward).Size(11, 11).TextColor(color)
+		ui.Text(al.Label).Style(s.FontSize(12.5), s.TextColor(col))
+		ui.Icon(iconForward).Style(s.Width(11), s.Height(11), s.TextColor(col))
 	})
-	if b.Clicked() {
-		a.open(route{page: pageBrowse, id: al.LabelPage})
-	}
 }
 
 // albumComplete is the bar under an album of the listener's library that
 // has only some of its songs, which opens the whole album, as Music's does.
-func (a *app) albumComplete(c *ui.Context, id string) {
-	p := a.pal
+func (a *app) albumComplete(id string) {
+	p := appPalette
 	label := T("Show Complete Album")
-	bar := ui.ButtonBase(c.Key("complete")).Height(44).Margin(22, 12, 0, 12).PaddingX(16).Radius(10).
-		AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(label)
-	bg := p.hover
-	if bar.Pressed() {
-		bg = p.press
-	} else if bar.Hovered() {
-		bg = p.hover.Mix(p.press, 0.5)
-	}
-	bar.Background(bar.AnimateColor("bg", bg, ui.Animation{Duration: 100 * time.Millisecond})).Children(func() {
-		ui.Text(c, label).FontSize(13).FontWeight(600).TextColor(p.accent)
-	})
-	if bar.Clicked() {
+	bar := ui.ButtonBase().Key("complete").Style(
+		s.Height(44), s.Margin(22, 12, 0, 12), s.Padding(0, 16, 0, 16), s.Radius(10),
+		s.Align(s.Center), s.Justify(s.Start),
+		s.Background(p.hover),
+		s.Hover(s.Background(hoverPressMix)),
+		s.Pressed(s.Background(p.press)),
+		ui.Animate(&ui.Transition{Colors: true, Animation: ui.Animation{Duration: 100 * time.Millisecond}}),
+	).FocusRing(false).Label(label).OnClick(func() {
 		a.open(route{page: pageAlbum, id: id})
-	}
+	})
+	bar.Children(func() {
+		ui.Text(label).Style(s.FontSize(13), s.FontWeight(600), s.TextColor(p.accent))
+	})
 }
 
 // albumGrid shows albums as cards, each opening its page.
-func (a *app) albumGrid(c *ui.Context, albums []music.Album) {
-	ui.Grid(c).Columns(a.columns(c, 156)).GapX(20).GapY(28).Children(func() {
+func (a *app) albumGrid(albums []music.Album) {
+	sz := ui.Current().Size()
+	ui.Box().Style(
+		s.Columns(func() s.TrackList {
+			return s.Repeat(columnsFor(sz.Get().Width, 156), s.Fr(1))
+		}),
+		s.GapX(20), s.GapY(28),
+	).Children(func() {
 		for i := range albums {
-			a.albumCard(c.Key(albums[i].ID), &albums[i])
+			a.albumCard(&albums[i]).Key(albums[i].ID)
 		}
 	})
 }
@@ -357,33 +386,41 @@ func artistNames(artists []music.Artist) string {
 
 // albumCard is an album's cover, lifting under the pointer, over its name
 // and the year it came out.
-func (a *app) albumCard(c *ui.Context, al *music.Album) {
-	p := a.pal
-	card := ui.ButtonBase(c).Column().Gap(10).AlignItems(ui.Stretch).FocusRing(false).Label(al.Name).
-		ContextMenu(a.albumItems(*al))
-	hovered := card.Hovered()
+func (a *app) albumCard(al *music.Album) ui.Element {
+	p := appPalette
+	hovered := ui.NewSignal(false)
+	card := ui.ButtonBase().Style(s.Direction(s.Vertical), s.Gap(10), s.Align(s.Stretch)).
+		FocusRing(false).Label(al.Name).
+		ContextMenu(a.albumItems(*al)).
+		OnHover(hovered.Set).
+		OnClick(func() { a.open(route{page: pageAlbum, id: al.ID}) })
 	card.Children(func() {
-		art := ui.Box(c).AspectRatio(1).Radius(10)
-		lift := ui.Pose{}
-		if hovered {
-			lift = ui.Pose{Y: -3}
-			art.Shadow(0, 12, 28, -6, p.cardShade)
-		} else {
-			art.Shadow(0, 2, 8, -2, p.cardShade)
-		}
-		art.AnimatePose(lift, ui.Snappy)
-		art.Children(func() { a.coverFill(c, al.ImageURL, albumMoving(al), 400, 10) })
-		ui.Text(c, al.Name).FontSize(13).FontWeight(500).MaxLines(2).LineHeight(1.35)
+		art := ui.Box().Style(
+			s.AspectRatio(1), s.Radius(10),
+			s.Shadow(func() s.BoxShadow {
+				if hovered.Get() {
+					return s.BoxShadow{Y: 12, Blur: 28, Spread: -6, Color: p.cardShade}
+				}
+				return s.BoxShadow{Y: 2, Blur: 8, Spread: -2, Color: p.cardShade}
+			}),
+			s.Pose(func() s.Transform {
+				if hovered.Get() {
+					return s.Transform{Y: -3}
+				}
+				return s.Transform{}
+			}),
+			ui.Animate(&ui.Transition{Pose: true, Animation: ui.Snappy}),
+		)
+		art.Children(func() { a.coverFill(al.ImageURL, albumMoving(al), 400, 10) })
+		ui.Text(al.Name).Style(s.FontSize(13), s.FontWeight(500), s.MaxLines(2), s.LineHeight(1.35))
 		var meta []string
-		if a.route.page != pageArtist && len(al.Artists) > 0 {
+		if a.route.Peek().page != pageArtist && len(al.Artists) > 0 {
 			meta = append(meta, artistNames(al.Artists))
 		}
 		if len(al.Released) >= 4 {
 			meta = append(meta, al.Released[:4])
 		}
-		ui.Text(c, strings.Join(meta, " · ")).FontSize(12).TextColor(p.muted).SingleLine().Margin(-6, 0, 0, 0)
+		ui.Text(strings.Join(meta, " · ")).Style(s.FontSize(12), s.TextColor(p.muted), s.SingleLine(true), s.Margin(-6, 0, 0, 0))
 	})
-	if card.Clicked() {
-		a.open(route{page: pageAlbum, id: al.ID})
-	}
+	return card
 }

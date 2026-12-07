@@ -25,7 +25,8 @@ func playlistOrigin(pl *music.Playlist) music.Origin {
 // pageOrigin is where the songs the page shown lists are played from: its
 // album, its playlist or its artist, and for any other page, nothing.
 func (a *app) pageOrigin() music.Origin {
-	switch id := a.route.id; a.route.page {
+	r := a.route.Peek()
+	switch id := r.id; r.page {
 	case pageAlbum:
 		return albumOrigin(id)
 	case pageArtist:
