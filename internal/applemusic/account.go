@@ -142,6 +142,16 @@ func (s *Source) become(current, sf string) {
 
 // signOut leaves nobody current. Under acctMu.
 func (s *Source) signOut() {
+	if a, ok := s.currentAccount(); ok && a.Method == SignInMethodBuiltin {
+		s.engineMu.Lock()
+		eng := s.engine
+		s.engineMu.Unlock()
+		if eng != nil {
+			if sel := firstNonEmptyString(a.Selector, a.AppleID); sel != "" {
+				eng.StopLease(sel)
+			}
+		}
+	}
 	s.clearNativeToken()
 	s.storage.remove(userTokenKey, storefrontKey, profileKey, currentKey, wrapperAcctKey)
 	s.forgetLibrary()
