@@ -600,7 +600,7 @@ func (a *app) wall(geom *ui.Memo[wallGeom], top, foot, frost float32) {
 				ui.For(visibleRows, func(r int) wallRow { return wallRow(r) }, func(r int) {
 					rr := r
 					initSway := float32(0)
-					if pl.Playing() && !c.Preferences().ReduceMotion {
+					if pl.Playing() && !ui.Untrack(func() bool { return c.Preferences().ReduceMotion }) {
 						initSway, _, _ = rowSwayState(rr, c.Now())
 					}
 					swayX := ui.NewAnimated(initSway, ui.Animation{Duration: wallSwayHalf, Ease: ui.EaseInOut})

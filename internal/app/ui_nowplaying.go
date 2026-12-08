@@ -469,7 +469,7 @@ func npBodyKind(pane int) string {
 // open; its way in is its own. With less motion, they change at once.
 func (a *app) paneFade(e ui.Element) {
 	c := ui.Current()
-	if a.npT < 1 || c.Preferences().ReduceMotion {
+	if a.npT < 1 || ui.Untrack(func() bool { return c.Preferences().ReduceMotion }) {
 		return
 	}
 	e.Style(

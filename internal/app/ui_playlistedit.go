@@ -669,7 +669,7 @@ const dialogFade = 200 * time.Millisecond
 // dialogIn brings a dialog in and takes it away: its backdrop fades in and
 // out, and its panel grows to its size from a little smaller as it comes.
 func dialogIn(backdrop, panel ui.Element) {
-	if ui.Current().Preferences().ReduceMotion {
+	if ui.Untrack(func() bool { return ui.Current().Preferences().ReduceMotion }) {
 		return
 	}
 	backdrop.Style(
