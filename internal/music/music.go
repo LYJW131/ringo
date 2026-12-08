@@ -512,6 +512,9 @@ var (
 	ErrSetup = errors.New("the source needs setting up")
 	// ErrDeviceLimit says Apple's 10-device slot limit (3058) was reached.
 	ErrDeviceLimit = errors.New("device slot limit reached")
+	// ErrReauthRequired says a sensitive account action (such as managing
+	// authorized device slots) requires a fresh Apple ID sign-in.
+	ErrReauthRequired = errors.New("fresh authentication required")
 	// ErrUnavailable says the track can't be played.
 	ErrUnavailable = errors.New("not available")
 	// ErrUnsupported says the source doesn't do this.

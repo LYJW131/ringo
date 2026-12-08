@@ -158,6 +158,8 @@ func nativeError(err error) error {
 	switch {
 	case errors.Is(err, amcore.ErrSessionExpired):
 		return fail("signIn", i18n.T("Your Apple ID session expired. Sign in again."))
+	case errors.Is(err, amcore.ErrReauthRequired):
+		return fail("reauth", i18n.T("Apple requires a fresh Apple ID sign-in before viewing or unbinding authorized devices. Normal playback is unaffected — sign in again to continue."))
 	case errors.Is(err, amcore.ErrDeviceLimitReached):
 		return fail("deviceLimit", i18n.T("This Apple ID reached Apple's 10-device limit (3058). Open Manage Devices in Account settings to unbind an old device."))
 	case errors.Is(err, amcore.ErrInvalidTwoStepCode):

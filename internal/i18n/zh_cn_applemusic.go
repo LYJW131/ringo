@@ -38,8 +38,13 @@ var appleMusicChinese = map[string]string{
 	"Couldn't download the built-in wrapper component: %s":                                   "无法下载内置 Wrapper 组件：%s",
 	"Invalid verification code. Try again.":                                                  "验证码无效，请重试。",
 	"Sign in with your Apple ID again.":                                                      "请重新使用 Apple ID 登录。",
+	"Sign in with your Apple ID first.":                                                      "请先使用 Apple ID 登录。",
 	"Sign in with your Apple ID in the app":                                                  "请在 App 内使用 Apple ID 登录",
 	"This account isn't signed in with Apple ID":                                             "该账户未使用 Apple ID 登录",
+	"Your Apple ID session expired. Sign in again.":                                          "Apple ID 会话已过期，请重新登录。",
+	"Apple requires a fresh Apple ID sign-in before viewing or unbinding authorized devices. Normal playback is unaffected — sign in again to continue.": "Apple 要求刚刚完成 Apple ID 重新验证后才能查看或解绑已授权设备（不影响正常播放）。请点击下方「重新登录验证」后继续。",
+	"This Apple ID reached Apple's 10-device limit (3058). Open Manage Devices in Account settings to unbind an old device.":                             "该 Apple ID 已达苹果 10 台设备上限（3058），请在账户设置中打开「管理设备槽位」解绑旧设备。",
+	"The verification session expired. Click Sign In to start again.":                                                                                    "验证会话已过期，请点击登录重新开始。",
 }
 
 func init() {

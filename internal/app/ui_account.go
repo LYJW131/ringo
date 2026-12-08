@@ -292,7 +292,9 @@ func (a *app) addAccount(method string, fields music.AccountFields) {
 			}
 			editing := add.editing
 			add.reset("", "")
-			if editing == "" {
+			reopenDevices := lib.devices.reopenAfterLogin && lib.devices.accountID != ""
+			lib.devices.reopenAfterLogin = false
+			if editing == "" && !reopenDevices {
 				a.settingsPage.Set("account")
 			}
 			a.signIn.open.Set(false)
@@ -301,6 +303,9 @@ func (a *app) addAccount(method string, fields music.AccountFields) {
 			lib.account = acc
 			lib.needsSetup, lib.setupReason = false, ""
 			a.afterAccount()
+			if reopenDevices {
+				a.openDeviceSlots(lib.devices.accountID, lib.devices.accountName)
+			}
 		})
 	}()
 }

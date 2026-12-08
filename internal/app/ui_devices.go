@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -21,12 +22,14 @@ type subState struct {
 }
 
 type deviceSlotsState struct {
-	accountID    string
-	accountName  string
-	loading      bool
-	removingGUID string
-	err          string
-	list         *music.DeviceSlotList
+	accountID        string
+	accountName      string
+	loading          bool
+	removingGUID     string
+	reauthRequired   bool
+	reopenAfterLogin bool
+	err              string
+	list             *music.DeviceSlotList
 }
 
 func (l *library) accountManager() music.AccountManager {
@@ -131,6 +134,7 @@ func (a *app) refreshDeviceSlots() {
 		return
 	}
 	lib.devices.loading = true
+	lib.devices.reauthRequired = false
 	lib.devices.err = ""
 	a.bumpAccount()
 	go func() {
@@ -141,6 +145,7 @@ func (a *app) refreshDeviceSlots() {
 			}
 			lib.devices.loading = false
 			if err != nil {
+				lib.devices.reauthRequired = errors.Is(err, music.ErrReauthRequired) || errors.Is(err, music.ErrSignIn)
 				lib.devices.err = errText(err)
 			} else {
 				lib.devices.list = list
@@ -158,6 +163,7 @@ func (a *app) removeDeviceSlot(guid, title string) {
 		return
 	}
 	lib.devices.removingGUID = guid
+	lib.devices.reauthRequired = false
 	lib.devices.err = ""
 	a.bumpAccount()
 	go func() {
@@ -168,6 +174,7 @@ func (a *app) removeDeviceSlot(guid, title string) {
 			}
 			lib.devices.removingGUID = ""
 			if err != nil {
+				lib.devices.reauthRequired = errors.Is(err, music.ErrReauthRequired) || errors.Is(err, music.ErrSignIn)
 				lib.devices.err = errText(err)
 				a.showToast(Tf("Couldn't unbind device: %s", lib.devices.err))
 				a.bumpAccount()
@@ -180,6 +187,20 @@ func (a *app) removeDeviceSlot(guid, title string) {
 			a.refreshDeviceSlots()
 		})
 	}()
+}
+
+func (a *app) reauthForDeviceSlots() {
+	lib := a.library
+	id := lib.devices.accountID
+	lib.devices.reopenAfterLogin = id != ""
+	a.openAddAccount()
+	if sw := lib.switcher(); sw != nil && id != "" {
+		if fields, err := sw.FieldsOfAccount(id); err == nil && strings.TrimSpace(fields.AppleID) != "" {
+			a.adding.ensure()
+			a.adding.appleID.Set(strings.TrimSpace(fields.AppleID))
+			bump(a.addingRev)
+		}
+	}
 }
 
 // deviceSlotsGroups is the hidden Settings -> Authorized Devices page.
@@ -205,6 +226,13 @@ func (a *app) deviceSlotsGroups(p palette) []settingsGroup {
 				}
 				if ds.err != "" {
 					ui.Text(ds.err).Style(s.FontSize(12), s.TextColor(p.accent), s.LineHeight(1.4))
+				}
+				if ds.reauthRequired {
+					ui.Row().Style(s.Gap(8)).Children(func() {
+						ui.PrimaryButton(T("Re-authenticate…")).Key("reauth-devices").OnClick(func() {
+							a.reauthForDeviceSlots()
+						})
+					})
 				}
 				switch {
 				case ds.loading && ds.list == nil:
