@@ -27,9 +27,54 @@ type helperServer interface {
 	Base() string
 	Close() error
 	SetEngine(engine amhelper.FairPlayEngine)
+	RoundTripper() http.RoundTripper
 }
 
-func startHelper(cfg amhelper.Config) (helperServer, error) { return amhelper.Start(cfg) }
+func startHelper(cfg amhelper.Config) (helperServer, error) { return amhelper.StartInProcess(cfg) }
+
+// helperTransport dispatches requests targeting amhelper.InProcessHost directly
+// to the in-process amhelper http.Handler (zero 127.0.0.1 TCP loopback), and
+// forwards all other hosts to base (or http.DefaultTransport).
+type helperTransport struct {
+	s    *Source
+	base http.RoundTripper
+}
+
+func (s *Source) newHelperTransport(base http.RoundTripper) http.RoundTripper {
+	return &helperTransport{s: s, base: base}
+}
+
+func (t *helperTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req != nil && req.URL != nil && strings.EqualFold(req.URL.Hostname(), amhelper.InProcessHost) {
+		t.s.helperMu.Lock()
+		h := t.s.helper
+		t.s.helperMu.Unlock()
+		if h == nil {
+			if _, err := t.s.helperBase(); err != nil {
+				return nil, err
+			}
+			t.s.helperMu.Lock()
+			h = t.s.helper
+			t.s.helperMu.Unlock()
+		}
+		if h != nil {
+			if rt := h.RoundTripper(); rt != nil {
+				return rt.RoundTrip(req)
+			}
+		}
+	}
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	return base.RoundTrip(req)
+}
+
+// StreamHTTPClient returns an http.Client for the audio player that routes
+// in-process amhelper URLs directly without opening a 127.0.0.1 loopback socket.
+func (s *Source) StreamHTTPClient() *http.Client {
+	return &http.Client{Transport: s.newHelperTransport(nil)}
+}
 
 // nativeEngine returns the lazily-opened in-process *amcore.Manager storing
 // native Apple ID sessions under <dataDir>/native.
@@ -44,13 +89,15 @@ func (s *Source) nativeEngine() (*amcore.Manager, error) {
 	// a test-injected Transport when present.
 	var nativeHTTP *http.Client
 	if s.client != nil && s.client.Transport != nil {
-		timeout := s.client.Timeout
-		if timeout <= 0 {
-			timeout = 30 * time.Second
-		}
-		nativeHTTP = &http.Client{
-			Transport: s.client.Transport,
-			Timeout:   timeout,
+		if _, isProdHelper := s.client.Transport.(*helperTransport); !isProdHelper {
+			timeout := s.client.Timeout
+			if timeout <= 0 {
+				timeout = 30 * time.Second
+			}
+			nativeHTTP = &http.Client{
+				Transport: s.client.Transport,
+				Timeout:   timeout,
+			}
 		}
 	}
 	mgr, err := amcore.Open(filepath.Join(s.dataDir, "native"), amcore.ManagerOptions{

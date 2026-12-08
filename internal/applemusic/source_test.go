@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SyngUp/amcore-hiro-go/amhelper"
 	"ringo/internal/i18n"
 	"ringo/internal/music"
 )
@@ -63,15 +64,16 @@ func TestUnsupportedWebAndTokenSignIn(t *testing.T) {
 	}
 }
 
-// The real amhelper starts as the settings say, again when they change, and stops with the source.
+// The real amhelper starts in-process (zero 127.0.0.1 loopback TCP listener),
+// updates its engine hot, and stops with the source.
 func TestHelperFollowsSettings(t *testing.T) {
 	s := New(Options{DataDir: t.TempDir()})
 	defer s.Close()
 	base, err := s.helperBase()
-	if err != nil || !strings.HasPrefix(base, "http://127.0.0.1:") {
+	if err != nil || !strings.HasPrefix(base, "http://"+amhelper.InProcessHost+"/") {
 		t.Fatalf("base %q %v", base, err)
 	}
-	res, err := http.Get(base + "/status")
+	res, err := s.StreamHTTPClient().Get(base + "/status")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +92,7 @@ func TestHelperFollowsSettings(t *testing.T) {
 	if again, _ := s.helperBase(); again != base {
 		t.Error("started again instead of reusing helper")
 	}
-	res, err = http.Get(base + "/status")
+	res, err = s.StreamHTTPClient().Get(base + "/status")
 	if err != nil {
 		t.Fatal(err)
 	}

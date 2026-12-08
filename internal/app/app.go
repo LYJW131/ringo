@@ -1,6 +1,7 @@
 package app
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -327,6 +328,9 @@ func Run() error {
 		a.pl = player.New(a.post)
 		a.pl.Quiet = func(fn func()) { mygo.RunOnMain(fn) }
 		a.pl.Source = a.src
+		if sc, ok := a.src.(interface{ StreamHTTPClient() *http.Client }); ok {
+			a.pl.SetHTTPClient(sc.StreamHTTPClient())
+		}
 		a.pl.Failed = a.sourceFailed
 		a.pl.Quality = func() string { return a.settings.quality() }
 		a.pl.Normalize = func() bool { return a.settings.Normalize }

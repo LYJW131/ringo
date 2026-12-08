@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math/rand/v2"
+	"net/http"
 	"slices"
 	"time"
 
@@ -117,6 +118,11 @@ func (p *Player) engine() *engine.Engine {
 		}
 	}
 	return p.eng
+}
+
+// SetHTTPClient sets the HTTP client used by the playback engine to stream audio.
+func (p *Player) SetHTTPClient(client *http.Client) {
+	p.engine().SetHTTPClient(client)
 }
 
 func New(post func(func())) *Player {

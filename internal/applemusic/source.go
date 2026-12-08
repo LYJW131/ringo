@@ -200,7 +200,10 @@ func New(o Options) *Source {
 		runs:          newOmap[[]string](),
 		stationAt:     newOmap[time.Time](),
 	}
-	s.client = &http.Client{CheckRedirect: s.checkRedirect}
+	s.client = &http.Client{
+		Transport:     s.newHelperTransport(nil),
+		CheckRedirect: s.checkRedirect,
+	}
 	s.reporter = s.newReporter()
 	return s
 }
