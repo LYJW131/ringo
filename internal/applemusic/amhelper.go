@@ -15,6 +15,7 @@ import (
 	"github.com/SyngUp/amcore-hiro-go/amhelper"
 
 	"ringo/internal/i18n"
+	"ringo/internal/music"
 )
 
 // amhelper decrypts Apple Music streams in-process (FairPlay & Live Radio
@@ -108,6 +109,10 @@ func nativeError(err error) error {
 		return nil
 	}
 	switch {
+	case errors.Is(err, amcore.ErrSessionExpired):
+		return fail("signIn", i18n.T("Your Apple ID session expired. Sign in again."))
+	case errors.Is(err, amcore.ErrDeviceLimitReached):
+		return fail("deviceLimit", i18n.T("This Apple ID reached Apple's 10-device limit (3058). Open Manage Devices in Account settings to unbind an old device."))
 	case errors.Is(err, amcore.ErrInvalidTwoStepCode):
 		return fail("signIn", i18n.T("Invalid verification code. Try again."))
 	case errors.Is(err, amcore.ErrLoginSessionNotFound):
@@ -241,4 +246,94 @@ func (s *Source) ensureNativeToken(ctx context.Context, selector string, forceRe
 		return amcore.Token{}, nativeError(err)
 	}
 	return tok, nil
+}
+
+func (s *Source) nativeSelectorFor(choiceID string) (string, error) {
+	s.migrate()
+	if strings.TrimSpace(choiceID) == "" {
+		if a, ok := s.currentAccount(); ok && a.Method == SignInMethodBuiltin {
+			return firstNonEmptyString(a.Selector, a.AppleID), nil
+		}
+		return "", fail("signIn", i18n.T("Sign in with your Apple ID first."))
+	}
+	if a, ok := s.accountByChoiceID(choiceID); ok {
+		return firstNonEmptyString(a.Selector, a.AppleID), nil
+	}
+	return strings.TrimSpace(choiceID), nil
+}
+
+// SubscriptionStatus queries the Apple Music subscription status for choiceID.
+func (s *Source) SubscriptionStatus(choiceID string) (*music.SubscriptionStatus, error) {
+	sel, err := s.nativeSelectorFor(choiceID)
+	if err != nil {
+		return nil, err
+	}
+	eng, err := s.nativeEngine()
+	if err != nil {
+		return nil, err
+	}
+	st, err := eng.SubscriptionStatus(s.ctx, sel)
+	if err != nil {
+		return nil, nativeError(err)
+	}
+	return &music.SubscriptionStatus{
+		Active:    st.Active,
+		State:     st.State,
+		RawStatus: st.RawStatus,
+		ExpiresAt: st.ExpiresAt,
+		Reason:    st.Reason,
+	}, nil
+}
+
+// ListDeviceSlots lists all remote device slots bound to choiceID (10 max).
+func (s *Source) ListDeviceSlots(choiceID string) (*music.DeviceSlotList, error) {
+	sel, err := s.nativeSelectorFor(choiceID)
+	if err != nil {
+		return nil, err
+	}
+	eng, err := s.nativeEngine()
+	if err != nil {
+		return nil, err
+	}
+	list, err := eng.ListDeviceSlots(s.ctx, sel)
+	if err != nil {
+		return nil, nativeError(err)
+	}
+	slots := make([]music.DeviceSlot, 0, len(list.Slots))
+	for _, sl := range list.Slots {
+		slots = append(slots, music.DeviceSlot{
+			GUID:            sl.GUID,
+			DeviceName:      sl.DeviceName,
+			ProductName:     sl.ProductName,
+			RegisterDate:    sl.RegisterDate,
+			UnlinkDisabled:  sl.UnlinkDisabled,
+			Removable:       sl.Removable,
+			DaysRemaining:   sl.DaysRemaining,
+			IsCurrentDevice: sl.IsCurrentDevice,
+		})
+	}
+	return &music.DeviceSlotList{
+		Total:          list.Total,
+		Limit:          list.Limit,
+		RemovableCount: list.RemovableCount,
+		LockedCount:    list.LockedCount,
+		AtLimit:        list.AtLimit,
+		Slots:          slots,
+	}, nil
+}
+
+// RemoveDeviceSlot unbinds a remote device slot by GUID from choiceID.
+func (s *Source) RemoveDeviceSlot(choiceID, guid string) error {
+	sel, err := s.nativeSelectorFor(choiceID)
+	if err != nil {
+		return err
+	}
+	eng, err := s.nativeEngine()
+	if err != nil {
+		return err
+	}
+	if err := eng.RemoveDeviceSlot(s.ctx, sel, strings.TrimSpace(guid)); err != nil {
+		return nativeError(err)
+	}
+	return nil
 }

@@ -162,11 +162,12 @@ type Source struct {
 }
 
 var (
-	_ music.Source    = (*Source)(nil)
-	_ music.Recorder  = (*Source)(nil)
-	_ music.Flusher   = (*Source)(nil)
-	_ music.Switcher  = (*Source)(nil)
-	_ music.Preloader = (*Source)(nil)
+	_ music.Source         = (*Source)(nil)
+	_ music.Recorder       = (*Source)(nil)
+	_ music.Flusher        = (*Source)(nil)
+	_ music.Switcher       = (*Source)(nil)
+	_ music.AccountManager = (*Source)(nil)
+	_ music.Preloader      = (*Source)(nil)
 )
 
 // New makes the source. It asks nothing and starts nothing until it's first called.

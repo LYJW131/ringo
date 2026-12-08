@@ -275,6 +275,45 @@ type Switcher interface {
 	RemoveAccount(id string) error
 }
 
+// AccountManager is an optional capability for native Apple ID sources that
+// can inspect Apple Music subscription state and manage Apple's 10-device slots.
+type AccountManager interface {
+	SubscriptionStatus(id string) (*SubscriptionStatus, error)
+	ListDeviceSlots(id string) (*DeviceSlotList, error)
+	RemoveDeviceSlot(id, guid string) error
+}
+
+// SubscriptionStatus summarizes an account's Apple Music subscription state.
+type SubscriptionStatus struct {
+	Active    *bool      `json:"active"`
+	State     string     `json:"state"`
+	RawStatus string     `json:"rawStatus,omitempty"`
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	Reason    string     `json:"reason,omitempty"`
+}
+
+// DeviceSlot describes one remote device bound to an Apple ID (out of 10 max).
+type DeviceSlot struct {
+	GUID            string `json:"guid"`
+	DeviceName      string `json:"deviceName,omitempty"`
+	ProductName     string `json:"productName,omitempty"`
+	RegisterDate    string `json:"registerDate,omitempty"`
+	UnlinkDisabled  bool   `json:"unlinkDisabled"`
+	Removable       bool   `json:"removable"`
+	DaysRemaining   string `json:"daysRemaining,omitempty"`
+	IsCurrentDevice bool   `json:"isCurrentDevice,omitempty"`
+}
+
+// DeviceSlotList summarizes all remote device slots bound to an Apple ID.
+type DeviceSlotList struct {
+	Total          int          `json:"total"`
+	Limit          int          `json:"limit"`
+	RemovableCount int          `json:"removableCount"`
+	LockedCount    int          `json:"lockedCount"`
+	AtLimit        bool         `json:"atLimit"`
+	Slots          []DeviceSlot `json:"slots"`
+}
+
 // AccountChoice is an account a Switcher can switch to.
 type AccountChoice struct {
 	ID       string `json:"id"`
@@ -471,6 +510,8 @@ var (
 	ErrSignIn = errors.New("sign in first")
 	// ErrSetup says a setting the source needs is missing.
 	ErrSetup = errors.New("the source needs setting up")
+	// ErrDeviceLimit says Apple's 10-device slot limit (3058) was reached.
+	ErrDeviceLimit = errors.New("device slot limit reached")
 	// ErrUnavailable says the track can't be played.
 	ErrUnavailable = errors.New("not available")
 	// ErrUnsupported says the source doesn't do this.
