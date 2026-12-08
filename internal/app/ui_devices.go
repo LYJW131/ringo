@@ -267,7 +267,7 @@ func (a *app) deviceSlotCard(p palette, sl music.DeviceSlot, removingGUID string
 			if removingGUID == sl.GUID {
 				label = T("Unbinding…")
 			}
-			ui.Button(label).Key("unbind:"+sl.GUID).Disabled(removingGUID != "").OnClick(func() {
+			ui.Button(label).Key("unbind:" + sl.GUID).Disabled(removingGUID != "").OnClick(func() {
 				a.removeDeviceSlot(sl.GUID, title)
 			})
 		}
