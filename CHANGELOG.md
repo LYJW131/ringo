@@ -2,6 +2,20 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.5.0]
+
+### Added
+
+- **100% pure-Go native Apple Music engine (`SyngUp/amcore-hiro-go v1.0.0` + `player/v1.0.0`)**: Replaced external `native-lite` runtimes, VMs, and remote wrapper dependencies with native in-process device provisioning, Apple ID + 2FA login, FairPlay SPC v2 / CKC key acquisition, hardware-accelerated AES-128-CBC decryption, and native live radio streaming across all six platforms (`darwin/arm64`, `darwin/amd64`, `windows/amd64`, `windows/arm64`, `linux/amd64`, `linux/arm64`).
+- **Subscription status badges, authorized device manager & session recovery**: Account rows display live subscription badges, the `⋯` menu opens an **Authorized Devices** subpage to inspect and remove old device slots, Apple error `3058` navigates directly to device management, and expired sessions pre-fill Apple ID for one-click re-login.
+- **Non-blocking native playback lease keepalive**: Wired single-flight playback lease renewal directly through `amcore.Manager` without stalling track starts.
+
+### Changed
+
+- **Pure in-process `amhelper` streaming (zero `127.0.0.1` loopback port)**: Switched internal audio streaming to `amhelper.StartInProcess` (`http://amhelper.internal/...` over streaming `io.Pipe`), eliminating local TCP port binding and loopback proxy hops.
+- **Unified AMP & Store pooling**: Ringo, `amcore.Manager`, and `playback.Resolver` now share a single `ampapi.Client`, pooled Store client, and `RequestGate`; native accounts no longer mirror `userTokenKey` into `storage.json`, and prefetch windows were tightened to avoid burst contention.
+- Removed obsolete `scripts/bundle-native*.sh` and `scripts/bundle-vz.sh` packaging scripts and updated documentation and third-party notices for the pure-Go architecture.
+
 ## [0.4.0]
 
 ### Changed
