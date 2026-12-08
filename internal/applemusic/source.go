@@ -70,8 +70,11 @@ type Source struct {
 	storage  *jsonFile
 	settings *jsonFile
 
-	devMu    sync.Mutex
-	devToken string
+	ampMu     sync.Mutex
+	ampClient *ampapi.Client
+
+	devMu        sync.Mutex
+	lastDevToken string
 
 	// settle signs in as the current account, once, before the first answer.
 	settle sync.Once
@@ -80,8 +83,9 @@ type Source struct {
 	acctMu   sync.Mutex
 	acctOpMu sync.Mutex
 
-	renewMu  sync.Mutex
-	renewing *renewCall
+	nativeTokMu        sync.RWMutex
+	nativeTokAccountID string
+	nativeTok          string
 
 	engineMu sync.Mutex
 	engine   *amcore.Manager

@@ -152,8 +152,8 @@ type reqOpts struct {
 }
 
 func (s *Source) signInAgain() error {
-	if s.wrapperInUse() != nil {
-		return fail("setup", i18n.T("Apple Music didn't accept the token of the wrapper's account. Log it in to the wrapper again."))
+	if a, ok := s.currentAccount(); ok && a.Method == SignInMethodBuiltin {
+		return fail("signIn", i18n.T("Your Apple ID session expired. Sign in again."))
 	}
 	return fail("signIn", i18n.T("Apple Music didn't accept the sign-in. Sign in again."))
 }
@@ -165,9 +165,6 @@ func (s *Source) request(u string, o reqOpts) ([]byte, error) {
 	}
 	if o.userHeader == "" {
 		o.userHeader = "media-user-token"
-	}
-	if !o.anonymous && o.token == "" {
-		s.renewIfDue()
 	}
 	var payload []byte
 	if o.body != nil {

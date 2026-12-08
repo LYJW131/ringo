@@ -124,12 +124,11 @@ func (s *Source) accountByChoiceID(id string) (accountEntry, bool) {
 	return accountEntry{}, false
 }
 
-// become makes token the one used, for the account named current, and
-// forgets what was kept for whoever was before. sf is the account's
-// storefront, if it's known. Under acctMu.
-func (s *Source) become(current, token, sf string) {
-	s.storage.set(userTokenKey, token)
-	s.storage.remove(storefrontKey, profileKey)
+// become makes the account named current active and forgets what was kept for
+// whoever was before. Native media-user-tokens live in amcore.Manager rather
+// than storage.json. Under acctMu.
+func (s *Source) become(current, sf string) {
+	s.storage.remove(userTokenKey, wrapperAcctKey, storefrontKey, profileKey)
 	if sf != "" {
 		s.storage.set(storefrontKey, sf)
 	}
@@ -143,18 +142,18 @@ func (s *Source) become(current, token, sf string) {
 
 // signOut leaves nobody current. Under acctMu.
 func (s *Source) signOut() {
+	s.clearNativeToken()
 	s.storage.remove(userTokenKey, storefrontKey, profileKey, currentKey, wrapperAcctKey)
 	s.forgetLibrary()
 }
 
-// activateAccount makes a current after its token has been accepted. The
-// wrapper follows the account: its own remote one, the built-in one, or none.
-func (s *Source) activateAccount(a accountEntry, token, sf string) error {
+// activateAccount makes a current after its token has been accepted.
+func (s *Source) activateAccount(a accountEntry, sf string) error {
 	s.acctMu.Lock()
 	if sf == "" {
 		sf = a.Storefront
 	}
-	s.become(a.choiceID(), token, sf)
+	s.become(a.choiceID(), sf)
 	s.touchAccountLocked(a.ID)
 	s.acctMu.Unlock()
 	return s.configureCurrentEngine()
@@ -340,7 +339,8 @@ func (s *Source) useAccountLocked(id string) (*music.Account, error) {
 	}
 	if s.current() == id {
 		if wrapperSuppliesToken(a.Method) {
-			if k := s.wrapperInUse(); k != nil && k.AccountID == a.ID {
+			if s.signedIn() {
+				_ = s.configureCurrentEngine()
 				return s.account()
 			}
 		} else if s.userToken() == a.Token && !a.TokenRejected {
@@ -603,12 +603,7 @@ func (s *Source) migrate() {
 			entry.Storefront = firstNonEmptyString(s.storage.getString(storefrontKey), kept.Region)
 			entry = upsert(entry)
 			current = entry.choiceID()
-			s.storage.set(wrapperAcctKey, fromWrapper{
-				AccountID: entry.ID,
-				Of:        nativeKeyOfAccount(entry),
-				Token:     inUse,
-				Next:      kept.Next,
-			})
+			s.setNativeToken(entry.ID, inUse)
 		}
 		if current == "" {
 			if strings.HasPrefix(oldCurrent, accountPrefix) {
@@ -625,7 +620,7 @@ func (s *Source) migrate() {
 		} else if strings.HasPrefix(oldCurrent, "own:") || strings.HasPrefix(oldCurrent, "wrapper:") {
 			s.storage.remove(currentKey)
 		}
-		s.storage.remove(givenTokenKey, wrapperUsedKey)
+		s.storage.remove(givenTokenKey, wrapperUsedKey, wrapperAcctKey)
 		s.storage.set(accountsVersionKey, "2")
 		s.settings.remove("mediaUserToken", "wrapperAccount", "wrapper", "wrapperKey", "source", "wrapperMode")
 	})

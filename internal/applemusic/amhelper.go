@@ -55,6 +55,7 @@ func (s *Source) nativeEngine() (*amcore.Manager, error) {
 	mgr, err := amcore.Open(filepath.Join(s.dataDir, "native"), amcore.ManagerOptions{
 		KeyCacheDir: filepath.Join(s.dataDir, "lossless", "keys"),
 		HTTPClient:  nativeHTTP,
+		AMPClient:   s.sharedAMPClient(),
 	})
 	if err != nil {
 		return nil, err

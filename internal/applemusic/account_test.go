@@ -212,3 +212,47 @@ func TestAccountsMigrate(t *testing.T) {
 		t.Errorf("legacy token migration listed = %+v, err = %v; want empty", list, err)
 	}
 }
+
+func TestNativeAccountNoStorageTokenMirrorAndSharedAMPClient(t *testing.T) {
+	f := &fakeAccounts{accepted: map[string]fakeWho{"tokNative": {sf: "us", name: "Pat"}}}
+	ts := newTestSource(t, f.serve(t))
+	entry := ts.upsertAccount(accountEntry{
+		Method:   SignInMethodBuiltin,
+		AppleID:  "pat@example.com",
+		Selector: "pat-sel",
+	})
+	got := &preparedNative{
+		selector: "pat-sel",
+		appleID:  "pat@example.com",
+		region:   "us",
+	}
+	got.token.MusicToken = "tokNative"
+	if err := ts.usePreparedNativeAccount(entry, got, who{
+		profile:    profile{Name: "Pat", At: ts.now()},
+		storefront: "us",
+	}); err != nil {
+		t.Fatalf("usePreparedNativeAccount: %v", err)
+	}
+	if raw := ts.storage.getString(userTokenKey); raw != "" {
+		t.Errorf("storage userTokenKey = %q, want empty (no disk mirror)", raw)
+	}
+	if raw := ts.storage.getString(wrapperAcctKey); raw != "" {
+		t.Errorf("storage wrapperAcctKey = %q, want empty (no disk mirror)", raw)
+	}
+	if tok := ts.userToken(); tok != "tokNative" {
+		t.Errorf("userToken() = %q, want tokNative", tok)
+	}
+	if !ts.signedIn() {
+		t.Error("signedIn() = false, want true")
+	}
+	eng, err := ts.nativeEngine()
+	if err != nil {
+		t.Fatalf("nativeEngine: %v", err)
+	}
+	if eng.AMPClient() != ts.sharedAMPClient() {
+		t.Error("amcore.Manager and Ringo do not share the same ampapi.Client")
+	}
+	if eng.AMPClient().RequestGate() != ts.gate {
+		t.Error("shared ampapi.Client does not reuse Ringo's RequestGate")
+	}
+}

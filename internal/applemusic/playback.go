@@ -5,9 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
-	"time"
 
-	"github.com/SyngUp/amcore-hiro-go/ampapi"
 	amplayback "github.com/SyngUp/amcore-hiro-go/playback"
 	"ringo/internal/i18n"
 	"ringo/internal/music"
@@ -36,28 +34,12 @@ func (s *Source) playbackResolver() *amplayback.Resolver {
 	if s.playbackR != nil {
 		return s.playbackR
 	}
-	cfg := ampapi.Config{
-		HTTPClient:        s.client,
-		Gate:              s.gate,
-		RetryDelay:        s.retryDelay,
-		APIBase:           s.amp,
-		WebPlaybackURL:    s.playURL,
-		WebPlayerBase:     s.web,
-		AllowInsecureHTTP: s.allowInsecureHTTP,
-		Language:          "en-US",
-	}
 	r, err := amplayback.New(amplayback.Config{
 		HTTPClient: s.client,
-		APIConfig:  cfg,
-		DeveloperTokenProvider: func(ctx context.Context, force bool) (string, time.Time, error) {
-			tok, err := s.developerToken(force)
-			return tok, time.Time{}, err
-		},
+		API:        s.sharedAMPClient(),
 		MediaUserToken: func(ctx context.Context, refresh bool) (string, error) {
 			if refresh {
 				s.renewRefused(s.userToken())
-			} else {
-				s.renewIfDue()
 			}
 			return s.userToken(), nil
 		},
