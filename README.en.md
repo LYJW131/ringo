@@ -115,11 +115,11 @@ Ringo's Apple Music code began as a MyGo Music plugin, [mygo-music-apple-music](
 - With Use Listening History on, which it is by default, what plays is reported to Apple as its web player reports it: each song's start, pauses, resumes, seeking and end, and the album, playlist or station it plays from, for Recently Played, Replay and recommendations. Quitting waits up to 2 seconds to send the end of the song playing. Turn it off in Settings › General, and nothing is sent.
 - Audio is decrypted on this computer. Ringo plays it; it has no way to save a song as a file.
 
-## Credits and license
+## Credits & License
 
 [AGPL-3.0](LICENSE). What Ringo is built on and ships with, and each one's license, is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 - The player and the base of the interface come from [MyGo Music](https://github.com/egoist/mygo-music) (AGPL-3.0); the UI framework is [MyGo](https://github.com/egoist/mygo).
-- The Apple Music code is a port of [mygo-music-apple-music](https://github.com/LYJW131/mygo-music-apple-music); playback, native protocol, and lossless decryption are powered by [amcore-hiro-go](https://github.com/SyngUp/amcore-hiro-go).
+- The Apple Music code is a port of [mygo-music-apple-music](https://github.com/LYJW131/mygo-music-apple-music); playback, native protocol, and lossless decryption are powered by [amcore-hiro-go](https://github.com/SyngUp/amcore-hiro-go), whose original implementation comes from [Hiro](https://github.com/SyngUp/Hiro) (named after [Hiro Shinosawa (篠澤広)](https://bangumi.tv/character/153582)).
 - High Efficiency's HE-AAC is decoded by [FFmpeg](https://ffmpeg.org)'s AAC decoder (LGPL-2.1 or later), built as WebAssembly and run by [wazero](https://wazero.io) (Apache-2.0); `heaac/wasm/build.sh` in `github.com/SyngUp/amcore-hiro-go/player` rebuilds it from sources at pinned versions.
 - The brand is described in [brand/README.md](brand/README.md). Ringo's name and mark use none of Apple's trademarks; Apple Music is a trademark of Apple Inc.
