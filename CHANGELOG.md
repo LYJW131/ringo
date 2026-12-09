@@ -2,6 +2,28 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.0.1]
+
+[English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.0.0...v1.0.1)
+
+### English
+
+Patch release fixing native Apple ID sign-in TLS verification on Linux and Windows.
+
+#### Fixes
+
+- **Fix Linux & Windows Apple ID sign-in certificate error (`amcore-hiro-go v1.0.1`)**: Upgraded the in-process Apple Music engine to `github.com/SyngUp/amcore-hiro-go v1.0.1`, embedding Apple's official Root CAs (`Apple Root CA`, `G2`, `G3`) alongside the operating system trust store so first-time device provisioning against `gsa.apple.com` succeeds out of the box on Linux and Windows without weakening TLS verification.
+
+---
+
+### 简体中文
+
+紧急补丁版本，修复 Linux 与 Windows 平台首次使用 Apple ID 登录时的 TLS 证书校验失败问题。
+
+#### 修复
+
+- **修复 Linux 与 Windows 首次 Apple ID 登录证书不被信任问题（`amcore-hiro-go v1.0.1`）**：升级内置纯 Go 协议引擎至 `github.com/SyngUp/amcore-hiro-go v1.0.1`，在保留系统信任库的同时内置 Apple 官方根证书（`Apple Root CA`、`G2`、`G3`），使 `gsa.apple.com` 设备注册在 Linux 与 Windows 上无需修改系统证书存储即可正常通过严格 TLS 校验。
+
 ## [1.0.0]
 
 [English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v0.4.0...v1.0.0)
