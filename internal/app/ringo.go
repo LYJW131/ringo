@@ -61,12 +61,7 @@ func (a *app) accountNote(p palette, text string, retry bool) {
 }
 
 func accountMethodName(method string) string {
-	switch method {
-	case music.SignInMethodWeb:
-		return T("Web sign-in")
-	case music.SignInMethodToken:
-		return T("Manual token")
-	case music.SignInMethodBuiltin:
+	if method == music.SignInMethodBuiltin {
 		return T("Apple ID")
 	}
 	return T("Sign-in")
@@ -130,14 +125,6 @@ func (a *app) choiceRow(p palette, ch music.AccountChoice) {
 					a.openDeviceSlots(ch.ID, ch.Name)
 				})
 			}
-			if ch.Current && !ch.Shared {
-				menu.Item(T("Sign Out")).OnClick(func() {
-					a.signOut()
-				})
-			}
-			menu.Item(T("Edit Account")).OnClick(func() {
-				a.openEditAccount(ch)
-			})
 			menu.Item(T("Remove Account")).OnClick(func() {
 				a.removeAccount(ch.ID)
 			})
@@ -160,8 +147,7 @@ func (a *app) addAccountEntry(p palette) {
 	})
 }
 
-// accountCard is who is signed in, with the way out of it or into it. An
-// account the wrapper holds has no way out but switching to another.
+// accountCard is who is signed in, or a button to sign in when signed out.
 func (a *app) accountCard(p palette) {
 	c := ui.Current()
 	lib := a.library
@@ -176,9 +162,6 @@ func (a *app) accountCard(p palette) {
 			name = acc.Name
 		}
 		status = T("Signed in to Apple Music")
-		if acc.Shared {
-			status = T("Signed in through the wrapper")
-		}
 	}
 	if lib.needsSetup && lib.setupReason != "" {
 		status = lib.setupReason

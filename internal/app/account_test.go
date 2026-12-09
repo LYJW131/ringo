@@ -819,6 +819,12 @@ func TestAccountListButtonsAndFrames(t *testing.T) {
 	if _, ok := tt.Find("Sign Out"); ok {
 		t.Fatal("top account card should not display Sign Out")
 	}
+	if !tt.HasText("Signed in to Apple Music") {
+		t.Fatalf("missing Signed in to Apple Music status: %q", tt.Texts())
+	}
+	if tt.HasText("Signed in through the wrapper") {
+		t.Fatalf("stale wrapper status still rendered: %q", tt.Texts())
+	}
 	if !tt.HasText("Active") {
 		t.Fatalf("missing Active badge: %q", tt.Texts())
 	}

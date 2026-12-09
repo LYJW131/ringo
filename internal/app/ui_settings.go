@@ -913,8 +913,7 @@ func (a *app) settingsPages(p palette) []settingsPage {
 		})
 	}})
 
-	add := settingsPage{id: "add-account", title: T("Add Account"), icon: iconPlus, hidden: true, groups: a.accountFormGroups(p, false)}
-	edit := settingsPage{id: "edit-account", title: T("Edit Account"), icon: iconUser, hidden: true, groups: a.accountFormGroups(p, true)}
+	add := settingsPage{id: "add-account", title: T("Add Account"), icon: iconPlus, hidden: true, groups: a.accountFormGroups(p)}
 	devices := settingsPage{id: "devices", title: T("Authorized Devices"), icon: iconUser, hidden: true, groups: a.deviceSlotsGroups(p), dynamic: true}
-	return []settingsPage{general, account, playback, advanced, add, edit, devices}
+	return []settingsPage{general, account, playback, advanced, add, devices}
 }

@@ -189,7 +189,7 @@ func TestAccountsMigrate(t *testing.T) {
 	ts.storage.set(profileKey, profile{Name: "Alex", ImageURL: "image", At: ts.now()})
 
 	a, err := ts.Account()
-	if err != nil || a == nil || a.Name != "Alex" || !a.Shared {
+	if err != nil || a == nil || a.Name != "Alex" || a.Shared {
 		t.Fatalf("account %+v, %v", a, err)
 	}
 	list, err := ts.Accounts(false)

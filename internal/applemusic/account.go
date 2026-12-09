@@ -466,14 +466,10 @@ func (s *Source) removeAccount(id string) error {
 }
 
 // leave signs out of the current account, forgetting it, and goes on as the
-// account used last, if there's another. An account whose wrapper holds its
-// sign-in has nothing here to sign out of; remove it instead.
+// account used last, if there's another.
 func (s *Source) leave() error {
 	s.migrate()
 	a, ok := s.currentAccount()
-	if ok && wrapperSuppliesToken(a.Method) && s.signedIn() {
-		return fail("unsupported", i18n.T("An account the wrapper holds can't be signed out of: switch to another account instead"))
-	}
 	if !ok {
 		return nil
 	}
@@ -493,7 +489,7 @@ func (s *Source) accounts(fresh bool) ([]music.AccountChoice, error) {
 		out = append(out, music.AccountChoice{
 			ID: a.choiceID(), Name: displayName(a), ImageURL: a.ImageURL, Region: a.Storefront,
 			Method: a.Method, Lossless: s.accountLossless(a), TokenRejected: a.TokenRejected,
-			Shared: wrapperSuppliesToken(a.Method), Current: cur == a.choiceID() && s.signedIn(), Used: usedAt(a.Used),
+			Current: cur == a.choiceID() && s.signedIn(), Used: usedAt(a.Used),
 		})
 	}
 	return out, nil
@@ -741,7 +737,7 @@ func (s *Source) account() (*music.Account, error) {
 		s.snapshot(p, sf)
 	}
 	id := s.current()
-	return &music.Account{ID: id, Name: name, ImageURL: p.ImageURL, Shared: hasEntry && wrapperSuppliesToken(cur.Method)}, nil
+	return &music.Account{ID: id, Name: name, ImageURL: p.ImageURL}, nil
 }
 
 // snapshot keeps what the list shows of the current account, as it's now.

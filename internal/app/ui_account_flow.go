@@ -16,19 +16,6 @@ func (a *app) openAddAccount() {
 	bump(a.addingRev)
 }
 
-func (a *app) openEditAccount(ch music.AccountChoice) {
-	a.adding.reset(ch.Method, ch.ID)
-	if sw := a.library.switcher(); sw != nil {
-		if fields, err := sw.FieldsOfAccount(ch.ID); err == nil {
-			a.adding.selector.Set(fields.Selector)
-			a.adding.appleID.Set(fields.AppleID)
-		}
-	}
-	a.settingsPage.Set("edit-account")
-	a.settingsQuery.Set("")
-	bump(a.addingRev)
-}
-
 // onboardingPage is the main window's full-page sign-in guide, shown on first
 // launch when signed out or whenever an action asks the listener to sign in.
 // It reuses the exact same native Apple ID sign-in form as Settings -> Add Account.
@@ -72,15 +59,12 @@ func (a *app) onboardingPage(p palette) {
 	})
 }
 
-// accountFormGroups are the hidden Add Account and Edit Account pages. They
-// are plain settings cards in Ringo's style, not dialogs.
-func (a *app) accountFormGroups(p palette, editing bool) []settingsGroup {
+// accountFormGroups is the hidden Add Account page, drawn as a plain settings
+// card in Ringo's style rather than a dialog.
+func (a *app) accountFormGroups(p palette) []settingsGroup {
 	form := &a.adding
 	form.ensure()
 	title := T("Add Account")
-	if editing {
-		title = T("Edit Account")
-	}
 	return []settingsGroup{{"", func(row settingsRow, block settingsBlock) {
 		block(title, func() {
 			ui.Column().Key("account-form").Style(s.Padding(14, 16), s.Gap(14)).Children(func() {
@@ -90,22 +74,8 @@ func (a *app) accountFormGroups(p palette, editing bool) []settingsGroup {
 						a.adding.reset("", "")
 						bump(a.addingRev)
 					})
-					if editing {
-						ui.DynamicOn(func() string {
-							a.addingRev.Get()
-							return form.method
-						}, func(method string) {
-							regionBadge(p, accountMethodName(method))
-						})
-					}
 				})
-
-				if !editing {
-					a.accountAddForm(p, true)
-				} else {
-					a.editAccountFields(p, form)
-					a.accountFormStatus(p, form)
-				}
+				a.accountAddForm(p, true)
 			})
 		})
 	}}}
@@ -164,11 +134,6 @@ func (a *app) accountFormStatus(p palette, form *addingAccount) {
 			return form.err
 		}).Style(s.FontSize(12), s.TextColor(p.accent), s.LineHeight(1.4))
 	})
-}
-
-func (a *app) editAccountFields(p palette, _ *addingAccount) {
-	ui.Text(T("An Apple ID account signs in inside the app and has nothing to edit.")).
-		Style(s.FontSize(12), s.TextColor(p.muted), s.LineHeight(1.4))
 }
 
 func (a *app) accountInput(p palette, key, label string, value *ui.Signal[string], secret, autoFocus, trackSpace bool, onSubmit func()) {
