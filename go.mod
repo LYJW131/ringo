@@ -9,7 +9,7 @@ require (
 	github.com/SyngUp/amcore-hiro-go v1.0.0
 	github.com/SyngUp/amcore-hiro-go/player v1.0.0
 	github.com/ebitengine/purego v0.11.1
-	github.com/egoist/mygo v1.0.0-beta.6
+	github.com/egoist/mygo v1.0.0-beta.9
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp v0.23.0
 	go.opentelemetry.io/otel/log v1.47.0

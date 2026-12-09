@@ -15,7 +15,7 @@ All notable changes to Ringo are written down here. Versions follow [Semantic Ve
 
 - **Pure in-process `amhelper` streaming with ALAC click concealment**: Switched internal audio streaming to `amhelper.StartInProcess` (`http://amhelper.internal/...` over streaming `io.Pipe`, zero `127.0.0.1` loopback TCP port) with streaming ALAC damaged escape-frame concealment enabled by default.
 - **Unified AMP & Store pooling**: Ringo, `amcore.Manager`, and `playback.Resolver` now share a single `ampapi.Client`, pooled Store client, and `RequestGate`; native accounts no longer mirror `userTokenKey` into `storage.json`, and prefetch windows were tightened to avoid burst contention.
-- **Upgraded UI to MyGo `v1.0.0-beta.6` & cleaned up legacy wrapper remnants**: Removed obsolete `scripts/bundle-native*.sh` and `scripts/bundle-vz.sh` packaging scripts, stale wrapper status/edit-account UI, and unused legacy wrapper translations; preserved live Home content on transient refresh errors; updated documentation and third-party notices for the pure-Go architecture.
+- **Upgraded UI to MyGo `v1.0.0-beta.9` & cleaned up legacy wrapper remnants**: Removed obsolete `scripts/bundle-native*.sh` and `scripts/bundle-vz.sh` packaging scripts, stale wrapper status/edit-account UI, and unused legacy wrapper translations; preserved live Home content on transient refresh errors; updated documentation and third-party notices for the pure-Go architecture.
 
 ## [0.4.0]
 
