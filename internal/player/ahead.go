@@ -32,10 +32,16 @@ func (p *Player) upNext() (music.Track, bool) {
 	}
 	at := p.at + 1
 	if at >= len(p.order) {
-		if p.repeat != RepeatAll || p.feed != nil {
-			return music.Track{}, false
+		if p.repeat == RepeatAll && p.feed == nil {
+			if p.at == 0 {
+				return music.Track{}, false
+			}
+			return p.queue[p.order[0]], true
 		}
-		at = 0
+		if p.autoplayAllowed() && len(p.autoplay) > 0 {
+			return p.autoplay[0], true
+		}
+		return music.Track{}, false
 	}
 	if at == p.at {
 		return music.Track{}, false

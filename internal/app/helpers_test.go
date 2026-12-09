@@ -361,6 +361,7 @@ func newTestApp() *app {
 	a.pl = player.New(func(func()) {})
 	a.pl.OnUI = a.bumpPlay
 	a.pl.Source = a.src
+	a.pl.Autoplay = func() bool { return a.settings.Autoplay }
 	a.pl.More = a.autoplay
 	a.pl.SetVolume(0.5)
 	a.volume.Set(0.5)

@@ -78,10 +78,16 @@ type Player struct {
 	radio    string
 	feed     func(got func([]music.Track))
 	radioGen int  // counts radios, to drop what an old one gives
-	feeding  bool // the feed, or More, is asked
-	awaiting bool // at the queue's end, for what the feed gives
-	// moreAsked says More was asked at this end of the queue.
-	moreAsked bool
+	feeding  bool // the radio feed is asked
+	awaiting bool // at the queue's end, for what the feed or AutoPlay gives
+
+	// AutoPlay lines up similar tracks after the queue, kept apart from
+	// it so turning AutoPlay on fills them at once and turning it off
+	// drops them without touching what the listener queued.
+	autoplay        []music.Track
+	autoplayGen     int  // counts autoplay runs, to drop stale answers
+	autoplayFeeding bool // More is asked
+	autoplayAsked   bool // More was asked for this tail and hasn't been reset
 
 	track      *music.Track
 	eng        *engine.Engine
@@ -208,13 +214,18 @@ func (p *Player) ended() {
 		p.sync()
 		return
 	}
-	if p.at+1 >= len(p.order) && p.awaitMore() {
-		return
-	}
-	if p.at+1 >= len(p.order) && p.repeat == RepeatOff {
-		p.playing = false
-		p.sync()
-		return
+	if p.at+1 >= len(p.order) {
+		if p.advanceAutoplay() {
+			return
+		}
+		if p.awaitMore() {
+			return
+		}
+		if p.repeat == RepeatOff {
+			p.playing = false
+			p.sync()
+			return
+		}
 	}
 	p.Next()
 }
@@ -252,11 +263,17 @@ func stamped(tracks []music.Track, from music.Origin) []music.Track {
 // playQueue plays tracks from start; a start below 0, when shuffled, lets
 // any track come first.
 func (p *Player) playQueue(tracks []music.Track, start, dir int) {
+	p.playQueueWithRadio(tracks, start, dir, "", nil)
+}
+
+func (p *Player) playQueueWithRadio(tracks []music.Track, start, dir int, radio string, feed func(got func([]music.Track))) {
 	if len(tracks) == 0 {
 		return
 	}
 	p.stopped(music.StopChanged)
 	p.endRadio()
+	p.clearAutoplay()
+	p.radio, p.feed = radio, feed
 	start = min(start, len(tracks)-1)
 	p.queue = tracks
 	p.order = make([]int, len(p.queue))
@@ -280,15 +297,15 @@ func (p *Player) PlayRadio(name string, tracks []music.Track, feed func(got func
 	}
 	shuffle := p.shuffle
 	p.shuffle = false
-	p.playQueue(append([]music.Track(nil), tracks...), 0, forward)
+	p.playQueueWithRadio(append([]music.Track(nil), tracks...), 0, forward, name, feed)
 	p.shuffle = shuffle
-	p.AttachRadio(name, feed)
 }
 
 // AttachRadio makes the queue the radio name's, which feed goes on with,
 // as after restoring a session that played it.
 func (p *Player) AttachRadio(name string, feed func(got func([]music.Track))) {
 	p.endRadio()
+	p.clearAutoplay()
 	p.radio, p.feed = name, feed
 	p.notifyUI()
 	p.refill()
@@ -324,15 +341,75 @@ func (p *Player) EndRadio() {
 func (p *Player) endRadio() {
 	p.radioGen++
 	p.radio, p.feed, p.feeding, p.awaiting = "", nil, false, false
-	p.moreAsked = false
+}
+
+// autoplayLowWater is the fewest AutoPlay tracks kept lined up before More
+// is asked for another batch.
+const autoplayLowWater = 3
+
+func (p *Player) clearAutoplay() {
+	p.autoplayGen++
+	p.autoplay, p.autoplayFeeding, p.autoplayAsked = nil, false, false
 }
 
 // Radio returns the name of the radio playing, or "".
 func (p *Player) Radio() string { return p.radio }
 
-// refill asks the radio, or else More, for what follows once the queue is
-// near its end.
+// AutoplayQueue returns the AutoPlay tracks lined up after the queue, or nil
+// when AutoPlay isn't active (off, under repeat, or while a radio plays).
+func (p *Player) AutoplayQueue() []music.Track {
+	if !p.autoplayAllowed() {
+		return nil
+	}
+	return p.autoplay
+}
+
+// AutoplayLoading reports whether AutoPlay is currently fetching candidates.
+func (p *Player) AutoplayLoading() bool {
+	return p.autoplayFeeding && p.autoplayAllowed()
+}
+
+// autoplayAllowed reports whether AutoPlay may line up tracks after the queue.
+func (p *Player) autoplayAllowed() bool {
+	if p.track == nil || len(p.order) == 0 || p.feed != nil || p.radio != "" || p.More == nil || p.repeat != RepeatOff {
+		return false
+	}
+	return p.Autoplay == nil || p.Autoplay()
+}
+
+// SyncAutoplay reacts to the AutoPlay setting changing: turning it on fills
+// candidates at once, and turning it off drops them without touching the queue.
+func (p *Player) SyncAutoplay() {
+	if !p.autoplayAllowed() {
+		had := len(p.autoplay) > 0 || p.autoplayFeeding
+		p.clearAutoplay()
+		if p.awaiting && p.feed == nil {
+			p.awaiting, p.playing = false, false
+			p.sync()
+			return
+		}
+		if had {
+			p.refreshAhead()
+			p.notifyUI()
+		}
+		return
+	}
+	p.autoplayAsked = false
+	p.refillAutoplay()
+	p.refreshAhead()
+	p.notifyUI()
+}
+
+// refill asks the radio as the queue nears its end, or tops up AutoPlay.
 func (p *Player) refill() {
+	if p.feed != nil {
+		p.refillRadio()
+		return
+	}
+	p.refillAutoplay()
+}
+
+func (p *Player) refillRadio() {
 	if p.feeding || p.at < len(p.order)-2 {
 		return
 	}
@@ -344,66 +421,106 @@ func (p *Player) refill() {
 		p.feeding = false
 		n := len(p.order)
 		p.appendTracks(more)
-		if len(p.order) > n && p.feed == nil {
-			// What More gave may run out too: it's asked again then.
-			p.moreAsked = false
-		}
 		switch {
 		case !p.awaiting:
 			if len(p.order) > n {
+				p.refreshAhead()
 				p.notifyUI()
 			}
 		case p.at+1 < len(p.order):
 			p.awaiting = false
 			p.load(p.at + 1)
 		default:
-			// Nothing more: it stops at its end, saying so of a station,
-			// but as any queue does after AutoPlay.
 			p.awaiting, p.playing = false, false
-			if p.feed != nil {
-				p.err = i18n.T("The station has nothing more right now")
-			}
+			p.err = i18n.T("The station has nothing more right now")
 			p.sync()
 		}
 	}
-	if p.feed != nil {
-		p.feeding = true
-		p.feed(got)
+	p.feeding = true
+	p.feed(got)
+}
+
+func (p *Player) refillAutoplay() {
+	if p.autoplayFeeding || !p.mayAskAutoplay() {
 		return
 	}
-	if !p.mayAskMore() {
+	if len(p.autoplay) >= autoplayLowWater {
 		return
 	}
-	p.feeding, p.moreAsked = true, true
-	if !p.More(got) && gen == p.radioGen {
-		// Nothing to give for now, as with AutoPlay off: asked again at the
-		// end, it may have something then.
-		p.feeding, p.moreAsked = false, false
+	gen := p.autoplayGen
+	got := func(more []music.Track) {
+		if gen != p.autoplayGen {
+			return
+		}
+		p.autoplayFeeding = false
+		n := len(p.autoplay)
+		p.appendAutoplay(more)
+		switch {
+		case !p.awaiting:
+			if len(p.autoplay) > n {
+				p.refreshAhead()
+			}
+			p.notifyUI()
+		case p.autoplayAllowed() && len(p.autoplay) > 0:
+			p.awaiting = false
+			p.advanceAutoplay()
+		default:
+			// Nothing more: it stops quietly at the queue's end.
+			p.awaiting, p.playing = false, false
+			p.sync()
+		}
+	}
+	p.autoplayFeeding, p.autoplayAsked = true, true
+	if !p.More(got) && gen == p.autoplayGen {
+		// Nothing to give for now, as with AutoPlay off: asked again later,
+		// it may have something then.
+		p.autoplayFeeding, p.autoplayAsked = false, false
 	}
 }
 
-// mayAskMore reports whether More may be asked for what follows the queue.
-func (p *Player) mayAskMore() bool {
-	return p.feed == nil && p.More != nil && p.repeat == RepeatOff && !p.moreAsked
+// mayAskAutoplay reports whether More may be asked for AutoPlay candidates.
+func (p *Player) mayAskAutoplay() bool {
+	return p.autoplayAllowed() && !p.autoplayAsked
 }
 
-// awaitMore waits at the end of the queue for what the radio, or More, gives,
-// and reports whether anything may come.
+// awaitMore waits at the end of the queue for what the radio, or AutoPlay,
+// gives, and reports whether anything may come.
 func (p *Player) awaitMore() bool {
-	if p.feed == nil && !p.feeding && !p.mayAskMore() {
+	if p.feed != nil {
+		gen := p.gen
+		p.awaiting = true
+		p.refillRadio()
+		return p.gen != gen || p.feeding
+	}
+	if !p.autoplayFeeding && !p.mayAskAutoplay() {
 		return false
 	}
 	gen := p.gen
 	p.awaiting = true
-	p.refill()
+	p.refillAutoplay()
 	switch {
 	case p.gen != gen:
 		// It gave at once, and what it gave loads.
 		return true
-	case p.feed == nil && !p.feeding:
+	case !p.autoplayFeeding:
 		p.awaiting = false
 		return false
 	}
+	return true
+}
+
+// advanceAutoplay moves the first AutoPlay track onto the end of the queue and
+// plays it, if AutoPlay is active and has one ready.
+func (p *Player) advanceAutoplay() bool {
+	if !p.autoplayAllowed() || len(p.autoplay) == 0 {
+		return false
+	}
+	tr := p.autoplay[0]
+	p.autoplay = slices.Clone(p.autoplay[1:])
+	p.autoplayAsked = false
+	p.queue = append(slices.Clone(p.queue), tr)
+	p.order = append(slices.Clone(p.order), len(p.queue)-1)
+	p.load(len(p.order) - 1)
 	return true
 }
 
@@ -420,6 +537,127 @@ func (p *Player) appendTracks(tracks []music.Track) {
 			p.queue = append(p.queue, t)
 		}
 	}
+}
+
+// appendAutoplay adds tracks to the AutoPlay list, skipping those already in
+// the queue or AutoPlay list.
+func (p *Player) appendAutoplay(tracks []music.Track) {
+	in := make(map[string]bool, len(p.queue)+len(p.autoplay))
+	for _, t := range p.queue {
+		in[t.ID] = true
+	}
+	for _, t := range p.autoplay {
+		in[t.ID] = true
+	}
+	ap := slices.Clone(p.autoplay)
+	for _, t := range tracks {
+		if !in[t.ID] {
+			in[t.ID] = true
+			ap = append(ap, t)
+		}
+	}
+	p.autoplay = ap
+}
+
+// dropAutoplayIDs removes from AutoPlay any track IDs that are now in tracks.
+func (p *Player) dropAutoplayIDs(tracks []music.Track) {
+	if len(p.autoplay) == 0 || len(tracks) == 0 {
+		return
+	}
+	in := make(map[string]bool, len(tracks))
+	for _, t := range tracks {
+		in[t.ID] = true
+	}
+	var kept []music.Track
+	changed := false
+	for _, t := range p.autoplay {
+		if in[t.ID] {
+			changed = true
+			continue
+		}
+		kept = append(kept, t)
+	}
+	if changed {
+		p.autoplay = kept
+		p.autoplayAsked = false
+	}
+}
+
+// PlayAutoplay promotes the AutoPlay track at i onto the end of the queue and
+// plays it, dropping any AutoPlay tracks that came before it.
+func (p *Player) PlayAutoplay(i int) bool {
+	if !p.autoplayAllowed() || i < 0 || i >= len(p.autoplay) {
+		return false
+	}
+	tr := p.autoplay[i]
+	p.autoplay = slices.Clone(p.autoplay[i+1:])
+	p.autoplayAsked = false
+	p.queue = append(slices.Clone(p.queue), tr)
+	p.order = append(slices.Clone(p.order), len(p.queue)-1)
+	p.stopped(music.StopChanged)
+	p.loadSkipping(len(p.order)-1, 0, stay, true, 0)
+	return true
+}
+
+// RemoveAutoplay removes track i from the AutoPlay list and tops it up if few
+// remain.
+func (p *Player) RemoveAutoplay(i int) bool {
+	if !p.autoplayAllowed() || i < 0 || i >= len(p.autoplay) {
+		return false
+	}
+	p.autoplay = slices.Delete(slices.Clone(p.autoplay), i, i+1)
+	p.autoplayAsked = false
+	p.refreshAhead()
+	p.refillAutoplay()
+	p.sync()
+	return true
+}
+
+// MoveAutoplay moves the AutoPlay track at from to place to within the
+// AutoPlay list.
+func (p *Player) MoveAutoplay(from, to int) bool {
+	if !p.autoplayAllowed() || from < 0 || from >= len(p.autoplay) || to < 0 || to >= len(p.autoplay) || from == to {
+		return false
+	}
+	ap := slices.Clone(p.autoplay)
+	tr := ap[from]
+	ap = slices.Insert(slices.Delete(ap, from, from+1), to, tr)
+	p.autoplay = ap
+	p.refreshAhead()
+	p.sync()
+	return true
+}
+
+// PromoteAutoplay moves the AutoPlay track at from into the queue at place to
+// in play order (after the current track), so it stays queued even if AutoPlay
+// is switched off.
+func (p *Player) PromoteAutoplay(from, to int) bool {
+	if !p.autoplayAllowed() || from < 0 || from >= len(p.autoplay) {
+		return false
+	}
+	if to <= p.at || to > len(p.order) {
+		return false
+	}
+	tr := p.autoplay[from]
+	p.autoplay = slices.Delete(slices.Clone(p.autoplay), from, from+1)
+	p.autoplayAsked = false
+
+	queue := slices.Clone(p.queue)
+	order := slices.Clone(p.order)
+	if p.shuffle {
+		idx := len(queue)
+		queue = append(queue, tr)
+		order = slices.Insert(order, to, idx)
+	} else {
+		queue = slices.Insert(queue, to, tr)
+		order = make([]int, len(queue))
+		for j := range order {
+			order[j] = j
+		}
+	}
+	p.queue, p.order = queue, order
+	p.afterReorder()
+	return true
 }
 
 // PlayNext puts tracks after the one playing, to play next in the order they
@@ -456,16 +694,15 @@ func (p *Player) insert(tracks []music.Track, next bool, from music.Origin) {
 	}
 	p.queue = slices.Insert(slices.Clip(p.queue), q, tracks...)
 	p.order = slices.Insert(slices.Clip(p.order), o, add...)
-	p.moreAsked = false
+	p.dropAutoplayIDs(tracks)
 	if p.awaiting {
-		// At the end, waiting on a radio for more: these come first.
+		// At the end, waiting on a radio or AutoPlay for more: these come first.
 		p.awaiting = false
 		p.load(p.at + 1)
 		return
 	}
-	if p.out != nil {
-		p.getAhead(p.quality)
-	}
+	p.refreshAhead()
+	p.refillAutoplay()
 	p.sync()
 }
 
@@ -534,10 +771,7 @@ func (p *Player) orderAt(i int) int {
 	return -1
 }
 
-// afterReorder follows a change to what comes after the track playing: the
-// next may be another now, so what was asked for ahead is asked again, and
-// the end of the queue may be near enough for a radio or AutoPlay to give more.
-func (p *Player) afterReorder() {
+func (p *Player) refreshAhead() {
 	if p.out != nil {
 		p.getAhead(p.quality)
 	} else if key := p.engine().AheadKey(); key != "" {
@@ -547,6 +781,13 @@ func (p *Player) afterReorder() {
 			p.dropAhead()
 		}
 	}
+}
+
+// afterReorder follows a change to what comes after the track playing: the
+// next may be another now, so what was asked for ahead is asked again, and
+// the end of the queue may be near enough for a radio or AutoPlay to give more.
+func (p *Player) afterReorder() {
+	p.refreshAhead()
 	p.refill()
 	p.sync()
 }
@@ -583,6 +824,10 @@ func (p *Player) ToggleShuffle() {
 
 func (p *Player) CycleRepeat() {
 	p.repeat = (p.repeat + 1) % 3
+	if p.repeat == RepeatOff {
+		p.refillAutoplay()
+	}
+	p.refreshAhead()
 	p.notifyUI()
 }
 
@@ -616,12 +861,9 @@ func (p *Player) ClearNext() {
 	}
 	p.queue, p.order = queue, order
 	p.radioGen++
-	p.feeding, p.moreAsked = false, false
-	if p.out != nil {
-		p.getAhead(p.quality)
-	} else {
-		p.dropAhead()
-	}
+	p.feeding = false
+	p.clearAutoplay()
+	p.refreshAhead()
 	p.refill()
 	p.sync()
 }
@@ -666,7 +908,10 @@ func (p *Player) Next() {
 	p.stopped(music.StopNext)
 	at := p.at + 1
 	if at >= len(p.order) {
-		if p.feed != nil || p.feeding || p.mayAskMore() {
+		if p.advanceAutoplay() {
+			return
+		}
+		if p.feed != nil || p.feeding || p.autoplayFeeding || p.mayAskAutoplay() {
 			p.stop()
 			if p.awaitMore() {
 				return
@@ -1104,12 +1349,17 @@ type Session struct {
 	Repeat   RepeatMode    `json:"repeat"`
 	Position int64         `json:"position"` // milliseconds
 	Radio    string        `json:"radio,omitempty"`
+	Autoplay []music.Track `json:"autoplay,omitempty"`
 }
 
 // Session returns where playback is, or false with nothing queued.
 func (p *Player) Session() (Session, bool) {
 	if p.track == nil || p.at < 0 {
 		return Session{}, false
+	}
+	var ap []music.Track
+	if p.autoplayAllowed() && len(p.autoplay) > 0 {
+		ap = p.autoplay
 	}
 	return Session{
 		Queue:    p.queue,
@@ -1119,6 +1369,7 @@ func (p *Player) Session() (Session, bool) {
 		Repeat:   p.repeat,
 		Position: p.Position().Milliseconds(),
 		Radio:    p.radio,
+		Autoplay: ap,
 	}, true
 }
 
@@ -1136,7 +1387,16 @@ func (p *Player) Restore(s Session) {
 		}
 		seen[i] = true
 	}
+	p.endRadio()
+	p.clearAutoplay()
 	p.queue, p.order = s.Queue, s.Order
 	p.shuffle, p.repeat = s.Shuffle, s.Repeat%3
+	p.radio = s.Radio
+	if s.Radio == "" && len(s.Autoplay) > 0 && (p.Autoplay == nil || p.Autoplay()) {
+		p.appendAutoplay(s.Autoplay)
+		if len(p.autoplay) >= autoplayLowWater {
+			p.autoplayAsked = true
+		}
+	}
 	p.loadSkipping(s.At, 0, stay, false, time.Duration(s.Position)*time.Millisecond)
 }

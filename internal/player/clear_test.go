@@ -79,8 +79,11 @@ func TestClearNextAsksForMore(t *testing.T) {
 	}
 	answers[0]([]music.Track{{ID: "old"}})
 	answers[1]([]music.Track{{ID: "new"}})
-	if got := strings.Join(ids(p), " "); got != "1 new" {
+	if got := strings.Join(ids(p), " "); got != "1" {
 		t.Errorf("the queue plays %s", got)
+	}
+	if ap := p.AutoplayQueue(); len(ap) != 1 || ap[0].ID != "new" {
+		t.Errorf("autoplay queued %+v", ap)
 	}
 
 	p = &Player{at: -1}

@@ -174,6 +174,7 @@ func vinylChange(t *testing.T, next []music.LyricLine) (a *app, tt *ui.Tester, c
 	a.pl = player.New(a.post)
 	a.pl.OnUI = a.bumpPlay
 	a.pl.Source = a.src
+	a.pl.Autoplay = func() bool { return a.settings.Autoplay }
 	a.pl.More = a.autoplay
 	release = make(chan struct{})
 	fake(a).lyrics = func(id string) (*music.Lyrics, error) {
