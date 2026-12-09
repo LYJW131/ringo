@@ -11,7 +11,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/AMDL-Web/amcore-go/hls"
+	"github.com/SyngUp/amcore-hiro-go/hls"
 	"github.com/egoist/mygo/netproxy"
 	"github.com/egoist/mygo/ui"
 	sysvideo "github.com/egoist/mygo/ui/video"

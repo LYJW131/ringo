@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/AMDL-Web/amcore-go/activity"
+	"github.com/SyngUp/amcore-hiro-go/activity"
 	"ringo/internal/music"
 )
 
@@ -118,13 +118,42 @@ func (s *Source) Played(ev music.PlayEvent) {
 	switch ev.Action {
 	case music.Started:
 		s.reporter.Start(song, ev.Position, false)
+		s.ensurePlaybackLeaseAsync(ev.Track.ID)
 	case music.Resumed:
 		s.reporter.Resume(song, ev.Position)
+		s.ensurePlaybackLeaseAsync(ev.Track.ID)
 	case music.Stopped:
 		s.reporter.End(ev.Track.ID, ev.Position, stopReason(ev.Why), song.Duration)
 	case music.Sought:
 		s.reporter.Seek(ev.Track.ID, ev.From, ev.Position, song.Duration)
 	}
+}
+
+// ensurePlaybackLeaseAsync best-effort starts or renews the native account's
+// subscription playback lease (sync_type=308) off the playback hot path.
+func (s *Source) ensurePlaybackLeaseAsync(trackID string) {
+	if !isCatalogID(trackID) {
+		return
+	}
+	a, ok := s.currentAccount()
+	if !ok || a.Method != SignInMethodBuiltin || !s.hasNativeAccount(a) {
+		return
+	}
+	sel := firstNonEmptyString(a.Selector, a.AppleID)
+	if sel == "" {
+		return
+	}
+	s.spawn(func() {
+		eng, err := s.nativeEngine()
+		if err != nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(s.ctx, 15*time.Second)
+		defer cancel()
+		if _, err := eng.EnsurePlaybackLease(ctx, sel, trackID); err != nil && s.ctx.Err() == nil {
+			log.Printf("Apple Music: playback lease keepalive: %v", err)
+		}
+	})
 }
 
 // Flush waits, up to d, for what the player has said to be sent, for the

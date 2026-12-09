@@ -13,10 +13,6 @@ import (
 // The app's one source is Apple Music, in Go like the rest of it: see
 // package applemusic.
 
-// signInPage is what the source asks for when the listener signs in on a
-// page of Apple's (webSignIn).
-type signInPage = applemusic.WebSignIn
-
 // newSource makes the source, which starts nothing until it's first asked.
 func (a *app) newSource() music.Source {
 	music.ImageHeaders = applemusic.ImageHeaders
@@ -24,22 +20,13 @@ func (a *app) newSource() music.Source {
 		music.CoverCacheDir = filepath.Join(dir, "covers")
 	}
 	src := applemusic.New(applemusic.Options{
-		DataDir:                 userDataDir("apple-music"),
-		WebSignIn:               a.webSignIn,
-		OpenURL:                 a.openURL,
-		OnCoversReady:           a.onCoversReady,
-		OnNativeRuntimeProgress: a.onNativeRuntimeProgress,
-		Region:                  systemRegion(),
+		DataDir:       userDataDir("apple-music"),
+		OpenURL:       a.openURL,
+		OnCoversReady: a.onCoversReady,
+		Region:        systemRegion(),
 	})
 	music.CoverResolver = src.ResolveCover
 	return src
-}
-
-func (a *app) onNativeRuntimeProgress(p applemusic.NativeRuntimeProgress) {
-	a.post(func() {
-		a.nativeRuntime = p
-		a.bumpSettings()
-	})
 }
 
 // systemRegion is the country or region of the first of the system's

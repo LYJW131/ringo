@@ -2,14 +2,13 @@ package applemusic
 
 import (
 	"errors"
-	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/SyngUp/amcore-hiro-go/amhelper"
 	"ringo/internal/i18n"
 	"ringo/internal/music"
 )
@@ -49,75 +48,57 @@ func TestSignedOut(t *testing.T) {
 	}
 }
 
-// A token is taken as pasted: alone, quoted, or among the cookies copied
-// from a browser, with or without the header's name.
-func TestTokenIn(t *testing.T) {
-	for pasted, want := range map[string]string{
-		"Cookie: geo=US; media-user-token=AbC+/12=; itspod=55": "AbC+/12=",
-		"cookie:media-user-token=Spaceless":                    "Spaceless",
-		` "XyZ" `:                                              "XyZ",
-		"geo=US; itspod=55":                                    "geo=US; itspod=55",
-	} {
-		if got := tokenIn(pasted); got != want {
-			t.Errorf("%q: %q", pasted, got)
-		}
-	}
-}
-
-// What isn't a token is said before Apple is asked, and whoever is signed in stays.
-func TestAddingWhatIsntAToken(t *testing.T) {
+// Non-native sign-in methods (web/token) are rejected in native-only mode.
+func TestUnsupportedWebAndTokenSignIn(t *testing.T) {
 	ts := newTestSource(t, nowhere(t))
-	ts.storage.set(accountsKey, []accountEntry{{ID: "a", Method: SignInMethodToken, Token: "Kept"}})
-	ts.storage.set(currentKey, accountPrefix+"a")
-	ts.storage.set(userTokenKey, "Kept")
-	for _, pasted := range []string{"geo=US; itspod=55", ""} {
-		if _, err := ts.AddAccount(SignInMethodToken, music.AccountFields{Token: pasted}); !errors.Is(err, music.ErrSetup) || ts.userToken() != "Kept" {
-			t.Errorf("%q: %v, %q", pasted, err, ts.userToken())
+	for _, method := range []string{SignInMethodWeb, SignInMethodToken} {
+		if _, err := ts.AddAccount(method, music.AccountFields{Token: "tok"}); !errors.Is(err, music.ErrUnsupported) {
+			t.Errorf("AddAccount(%q) = %v, want ErrUnsupported", method, err)
 		}
 	}
-	// What's kept is the source's own: 0600.
+	if _, err := ts.SignIn(); !errors.Is(err, music.ErrUnsupported) {
+		t.Errorf("SignIn() = %v, want ErrUnsupported", err)
+	}
 	if fi, err := os.Stat(filepath.Join(ts.dataDir, "storage.json")); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("storage.json: %v %v", fi.Mode(), err)
 	}
 }
 
-// The real amhelper starts as the settings say, again when they change, and stops with the source.
+// The real amhelper starts in-process (zero 127.0.0.1 loopback TCP listener),
+// updates its engine hot, and stops with the source.
 func TestHelperFollowsSettings(t *testing.T) {
-	wrapper := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"code":0,"msg":"SUCCESS","data":{"ready":true,"regions":[],"instances":[]}}`)
-	}))
-	defer wrapper.Close()
-
 	s := New(Options{DataDir: t.TempDir()})
 	defer s.Close()
 	base, err := s.helperBase()
-	if err != nil || !strings.HasPrefix(base, "http://127.0.0.1:") {
+	if err != nil || !strings.HasPrefix(base, "http://"+amhelper.InProcessHost+"/") {
 		t.Fatalf("base %q %v", base, err)
 	}
-	res, err := http.Get(base + "/status")
+	res, err := s.StreamHTTPClient().Get(base + "/status")
 	if err != nil {
 		t.Fatal(err)
 	}
 	res.Body.Close()
 	if res.StatusCode != http.StatusBadGateway {
-		t.Errorf("status without a wrapper: %d", res.StatusCode)
+		t.Errorf("status without a native account: %d", res.StatusCode)
 	}
 	if again, _ := s.helperBase(); again != base {
 		t.Error("started again with the same settings")
 	}
-	s.storage.set(accountsKey, []accountEntry{{ID: "remote", Method: SignInMethodRemote, WrapperURL: wrapper.URL}})
-	s.storage.set(currentKey, accountPrefix+"remote")
-	if again, _ := s.helperBase(); again != base {
-		t.Error("started again for a new wrapper instead of following it")
+	s.storage.set(accountsKey, []accountEntry{{ID: "native", Method: SignInMethodBuiltin, AppleID: "alice@example.com"}})
+	s.storage.set(currentKey, accountPrefix+"native")
+	if err := s.configureCurrentEngine(); err != nil {
+		t.Fatal(err)
 	}
-	res, err = http.Get(base + "/status")
+	if again, _ := s.helperBase(); again != base {
+		t.Error("started again instead of reusing helper")
+	}
+	res, err = s.StreamHTTPClient().Get(base + "/status")
 	if err != nil {
 		t.Fatal(err)
 	}
 	res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		t.Errorf("status with the new wrapper: %d", res.StatusCode)
+		t.Errorf("status with native engine: %d", res.StatusCode)
 	}
 }
 

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AMDL-Web/amcore-go/player/audio"
+	"github.com/SyngUp/amcore-hiro-go/player/audio"
 
 	"ringo/internal/music"
 )
@@ -374,10 +374,11 @@ func TestPlayNextShuffled(t *testing.T) {
 	}
 }
 
-// More is asked for what follows once a queue nears its end, but not under
-// repeat or while a radio plays, and not again for a queue it gave nothing.
+// More is asked for AutoPlay candidates apart from the queue, topped up once
+// consumed, not asked under repeat or while a radio plays, and not asked again
+// after it gave nothing.
 func TestMore(t *testing.T) {
-	p := &Player{at: -1}
+	p := &Player{at: -1, post: func(func()) {}}
 	asked := 0
 	give := []music.Track{{ID: "3"}}
 	p.More = func(got func([]music.Track)) bool {
@@ -387,18 +388,25 @@ func TestMore(t *testing.T) {
 	}
 	p.Cue([]music.Track{{ID: "1"}, {ID: "2"}})
 	p.refill()
-	if asked != 1 || strings.Join(ids(p), " ") != "1 2 3" {
+	if asked != 1 || strings.Join(ids(p), " ") != "1 2" {
 		t.Fatalf("asked %d, the queue plays %v", asked, ids(p))
 	}
+	if ap := p.AutoplayQueue(); len(ap) != 1 || ap[0].ID != "3" {
+		t.Fatalf("autoplay queued %+v", ap)
+	}
 	give = nil
-	p.at = 2
-	p.refill()
+	p.at = 1
+	p.ended()
+	if strings.Join(ids(p), " ") != "1 2 3" || p.Current().ID != "3" {
+		t.Fatalf("after ending, queue plays %v on %+v", ids(p), p.Current())
+	}
 	p.refill()
 	if asked != 2 {
 		t.Errorf("asked %d times", asked)
 	}
 
 	p.endRadio()
+	p.clearAutoplay()
 	p.repeat = RepeatAll
 	p.refill()
 	p.repeat = RepeatOff

@@ -10,9 +10,9 @@ import (
 )
 
 // AutoPlay goes on with music like what played once the queue ends, as Apple
-// Music's does. The player asks for it as its queue nears its end
-// (player.More), but not under repeat, which goes round the queue instead,
-// or while a station plays, which goes on with its own songs.
+// Music's does. Its candidates are lined up apart from the queue as soon as
+// AutoPlay is on, and dropped if it is turned off, except under repeat or
+// while a station plays.
 
 // autoplayFrom is how many of the last songs queued autoplay goes on from.
 const autoplayFrom = 5
@@ -20,18 +20,27 @@ const autoplayFrom = 5
 // station is the name of the station playing, as the player knows it, or "".
 func (a *app) station() string { return a.pl.Radio() }
 
-// autoplay gives the player songs like the last ones of its queue, if
-// AutoPlay is on.
+// autoplay gives the player songs like the last ones lined up, if AutoPlay is
+// on.
 func (a *app) autoplay(got func([]music.Track)) bool {
 	tr := a.pl.Current()
 	if tr == nil || !a.settings.Autoplay {
 		return false
 	}
 	var ids []string
+	add := func(id string) {
+		if id != "" && len(ids) < autoplayFrom {
+			ids = append([]string{id}, ids...)
+		}
+	}
+	ap := a.pl.AutoplayQueue()
+	for i := len(ap) - 1; i >= 0 && len(ids) < autoplayFrom; i-- {
+		add(ap[i].ID)
+	}
 	order, _ := a.pl.PlayOrder()
 	queue := a.pl.Queue()
 	for i := len(order) - 1; i >= 0 && len(ids) < autoplayFrom; i-- {
-		ids = append([]string{queue[order[i]].ID}, ids...)
+		add(queue[order[i]].ID)
 	}
 	go func() {
 		tracks, err := a.src.Autoplay(ids)
@@ -78,7 +87,23 @@ func (a *app) queueFoot() {
 					a.settings.Autoplay = !a.settings.Autoplay
 					a.settings.save()
 					a.bumpSettings()
+					a.pl.SyncAutoplay()
 				})
+		})
+	})
+}
+
+// autoplayHead introduces the AutoPlay candidates under the queue controls,
+// with a quiet loading label while the first batch is on its way.
+func (a *app) autoplayHead() {
+	ui.Row().Key("autoplay-head").Style(s.Padding(14, 10, 6, 10), s.Gap(8), s.Align(s.Center)).Children(func() {
+		ui.Text(T("Similar music will keep playing")).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(white.Alpha(0.45)))
+		ui.Show(func() bool {
+			a.playRev.Get()
+			return a.pl.AutoplayLoading() && len(a.pl.AutoplayQueue()) == 0
+		}, func() {
+			ui.Spacer()
+			ui.Text(T("Loading…")).Style(s.FontSize(12), s.TextColor(white.Alpha(0.35)))
 		})
 	})
 }

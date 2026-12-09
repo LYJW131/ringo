@@ -1,6 +1,7 @@
 package applemusic
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -9,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AMDL-Web/amcore-go/ampapi"
+	"github.com/SyngUp/amcore-hiro-go/ampapi"
 )
 
 func TestAPI429RetryRewindsBody(t *testing.T) {
@@ -17,7 +18,7 @@ func TestAPI429RetryRewindsBody(t *testing.T) {
 	var seen []string
 	ts := newTestSource(t, func(r *http.Request) *http.Response {
 		b := readBody(r)
-		if id, ok := b["salableAdamId"].(string); ok {
+		if id, ok := b["universalLibraryId"].(string); ok {
 			seen = append(seen, id)
 		}
 		if hits.Add(1) == 1 {
@@ -25,19 +26,32 @@ func TestAPI429RetryRewindsBody(t *testing.T) {
 			res.Header.Set("Retry-After", "1")
 			return res
 		}
-		return answer(http.StatusOK, `{"songList":[{"hls-playlist-url":"https://aod-ssl.itunes.apple.com/a.m3u8"}]}`)
+		return answer(http.StatusOK, `{"songList":[{"assets":[{"URL":"https://us.blobstore.apple.com/upload.m4a","metadata":{"fileExtension":"m4a"}}]}]}`)
 	})
 	ts.retryDelay = func(http.Header) time.Duration { return time.Millisecond }
 	ts.storage.set(userTokenKey, "test-user-token")
 
-	got, err := ts.webPlayback("12345")
+	cli := ampapi.NewClient(ampapi.Config{
+		HTTPClient:        ts.client,
+		Gate:              ts.gate,
+		RetryDelay:        ts.retryDelay,
+		APIBase:           ts.amp,
+		WebPlaybackURL:    ts.playURL,
+		WebPlayerBase:     ts.web,
+		AllowInsecureHTTP: ts.allowInsecureHTTP,
+		DeveloperTokenProvider: func(ctx context.Context, force bool) (string, time.Time, error) {
+			tok, err := ts.developerToken(force)
+			return tok, time.Time{}, err
+		},
+	})
+	got, err := cli.UploadAsset(context.Background(), ts.userToken(), "i.12345")
 	if err != nil {
-		t.Fatalf("webPlayback after 429: %v", err)
+		t.Fatalf("UploadAsset after 429: %v", err)
 	}
-	if got != "https://aod-ssl.itunes.apple.com/a.m3u8" {
-		t.Fatalf("playlist = %q", got)
+	if got != "https://us.blobstore.apple.com/upload.m4a" {
+		t.Fatalf("upload URL = %q", got)
 	}
-	if hits.Load() != 2 || len(seen) != 2 || seen[0] != "12345" || seen[1] != "12345" {
+	if hits.Load() != 2 || len(seen) != 2 || seen[0] != "i.12345" || seen[1] != "i.12345" {
 		t.Fatalf("hits=%d seen=%v, want 2 attempts with rewound body", hits.Load(), seen)
 	}
 }

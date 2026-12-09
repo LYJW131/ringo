@@ -237,7 +237,7 @@ func TestLiveUploads(t *testing.T) {
 	if len(elsewhere) > 0 {
 		for _, tr := range elsewhere[0].Tracks {
 			if isCatalogID(tr.ID) {
-				_, err := s.webPlayback(tr.ID)
+				_, err := s.Stream(tr.ID, "high")
 				t.Logf("a song the catalog has by ID but not here: greyed out %v; its playback: %v", tr.Unavailable, clean(err))
 				break
 			}

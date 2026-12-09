@@ -1,7 +1,7 @@
 package applemusic
 
 import (
-	"github.com/AMDL-Web/amcore-go/amhelper"
+	"github.com/SyngUp/amcore-hiro-go/amhelper"
 	"ringo/internal/music"
 )
 

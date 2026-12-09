@@ -3,8 +3,8 @@ package player
 import (
 	"time"
 
-	engine "github.com/AMDL-Web/amcore-go/player"
-	"github.com/AMDL-Web/amcore-go/player/audio"
+	engine "github.com/SyngUp/amcore-hiro-go/player"
+	"github.com/SyngUp/amcore-hiro-go/player/audio"
 
 	"ringo/internal/lyrics"
 	"ringo/internal/music"

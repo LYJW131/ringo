@@ -754,7 +754,7 @@ func (a *app) settingsPages(p palette) []settingsPage {
 				desc = T("ALAC, up to 24-bit/192 kHz. From the next song on")
 			}
 			if s.level() != "high" && noWrapper() {
-				desc += "\n" + T("High Efficiency, Lossless and Hi-Res Lossless require signing in with Apple ID or a Remote Wrapper in Account settings, or songs play in High Quality.")
+				desc += "\n" + T("High Efficiency, Lossless and Hi-Res Lossless require signing in with Apple ID in Account settings, or songs play in High Quality.")
 			}
 			return desc
 		}
@@ -790,7 +790,7 @@ func (a *app) settingsPages(p palette) []settingsPage {
 			if s.atmos() != music.AtmosOff {
 				atmosDesc = Tf("%s These versions are AAC, 256 kbps, so those songs no longer play lossless.", atmosDesc)
 				if noWrapper() {
-					atmosDesc += "\n" + T("Dolby Atmos requires signing in with Apple ID or a Remote Wrapper in Account settings, or songs play as Streaming is set.")
+					atmosDesc += "\n" + T("Dolby Atmos requires signing in with Apple ID in Account settings, or songs play as Streaming is set.")
 				}
 			}
 			return atmosDesc
@@ -913,7 +913,7 @@ func (a *app) settingsPages(p palette) []settingsPage {
 		})
 	}})
 
-	add := settingsPage{id: "add-account", title: T("Add Account"), icon: iconPlus, hidden: true, groups: a.accountFormGroups(p, false)}
-	edit := settingsPage{id: "edit-account", title: T("Edit Account"), icon: iconUser, hidden: true, groups: a.accountFormGroups(p, true)}
-	return []settingsPage{general, account, playback, advanced, add, edit}
+	add := settingsPage{id: "add-account", title: T("Add Account"), icon: iconPlus, hidden: true, groups: a.accountFormGroups(p)}
+	devices := settingsPage{id: "devices", title: T("Authorized Devices"), icon: iconUser, hidden: true, groups: a.deviceSlotsGroups(p), dynamic: true}
+	return []settingsPage{general, account, playback, advanced, add, devices}
 }

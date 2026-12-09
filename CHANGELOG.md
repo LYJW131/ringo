@@ -2,6 +2,44 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.0.0]
+
+[English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v0.4.0...v1.0.0)
+
+### English
+
+Ringo 1.0.0 is a milestone release that replaces external `native-lite` runtimes, virtual machines, and remote wrapper daemons with a **100% pure-Go (`CGO_ENABLED=0`) in-process Apple Music engine** powered by [`SyngUp/amcore-hiro-go`](https://github.com/SyngUp/amcore-hiro-go) (originally derived from [Hiro](https://github.com/SyngUp/Hiro)). Every desktop build — macOS (`arm64` / `amd64`), Windows (`amd64` / `arm64`), and Linux (`amd64` / `arm64`) — now delivers native Apple ID sign-in, Hi-Res Lossless up to 24-bit/192 kHz ALAC, Dolby Atmos, and gapless direct audio output inside a single self-contained app with zero extra downloads.
+
+> **Upgrade notes from `v0.4.x`:**
+> - **Zero external wrapper or runtime downloads:** Legacy wrapper settings, runtime binaries, and VM guests are no longer required and obsolete `storage.json` keys are cleaned up automatically. Sign in directly with your Apple ID under **Settings → Account**.
+> - **Full 6-platform release matrix:** Native `windows/arm64` and `linux/arm64` installers and signed updaters now ship alongside `darwin/arm64`, `darwin/amd64`, `windows/amd64`, and `linux/amd64`.
+
+#### Highlights
+
+- **100% pure-Go native Apple Music engine (`SyngUp/amcore-hiro-go v1.0.0` + `player/v1.0.0`)**: Native in-process device provisioning, ADI/OTP headers, SAP signing, Apple ID + 2FA login, FairPlay SPC v2 / CKC key acquisition, and hardware-accelerated AES-128-CBC decryption (`amd64` AES-NI/VAES, `arm64` ARMv8 Crypto, pure-Go fallback) with default-account-aware region selection.
+- **Zero-port in-process streaming with ALAC click concealment**: Switched internal audio streaming to `amhelper.StartInProcess` (`http://amhelper.internal/...` over streaming `io.Pipe`, zero `127.0.0.1` loopback TCP port) with streaming ALAC damaged escape-frame concealment enabled by default and non-blocking single-flight playback lease keepalive.
+- **Subscription status badges, authorized device manager & session recovery**: Account rows show live subscription status, the `⋯` menu opens an **Authorized Devices** subpage to inspect and unbind old device slots, Apple error `3058` navigates directly to device management, and expired sessions pre-fill your Apple ID for one-click re-login.
+- **Dedicated AutoPlay section in Up Next**: Separated AutoPlay candidates into a dedicated Up Next section with immediate candidate fetch/clear, drag-to-promote into the manual queue, per-item removal/refill, and session persistence.
+- **Unified AMP & Store pooling + MyGo `v1.0.0-beta.9` polish**: Ringo, `amcore.Manager`, and `playback.Resolver` share a single `ampapi.Client`, pooled Store client, and `RequestGate`; tightened prefetch windows, preserved live Home content on transient refresh errors, and removed obsolete `native-lite`/VM packaging scripts and legacy wrapper UI remnants.
+
+---
+
+### 简体中文
+
+Ringo 1.0.0 是里程碑式的重磅版本：彻底告别外部 `native-lite` 运行时、虚拟机与远端 wrapper 服务，全面切换为基于 [`SyngUp/amcore-hiro-go`](https://github.com/SyngUp/amcore-hiro-go)（源实现来自 [Hiro](https://github.com/SyngUp/Hiro)）的 **100% 纯 Go（`CGO_ENABLED=0`）进程内原生 Apple Music 引擎**。全部 6 个桌面平台——macOS（`arm64` / `amd64`）、Windows（`amd64` / `arm64`）与 Linux（`amd64` / `arm64`）——现在仅凭单一安装包即可开箱即享原生 Apple ID 登录、至高 24-bit/192 kHz ALAC 高解析度无损、杜比全景声与原采样率直出播放，零外部依赖、零运行时下载。
+
+> **从 `v0.4.x` 升级说明：**
+> - **零外部 Wrapper 与运行时依赖**：不再需要下载 `native-lite` 运行时或配置外部 wrapper 服务，旧版遗留配置自动忽略清理；直接在 **设置 → 账号** 中用 Apple ID 登录即可畅享原生无损。
+> - **全 6 平台完整覆盖**：在原有四平台基础上正式解锁原生 **`windows/arm64`** 与 **`linux/arm64`** 安装包及签名自动更新。
+
+#### 重点更新
+
+- **100% 纯 Go 进程内原生 Apple Music 引擎（`SyngUp/amcore-hiro-go v1.0.0` + `player/v1.0.0`）**：进程内原生实现设备注册、ADI/OTP、SAP 签名、Apple ID + 双重认证直登、FairPlay SPC v2 / CKC 密钥获取与硬件加速 AES-128-CBC 解密（`amd64` AES-NI/VAES、`arm64` ARMv8 Crypto、纯 Go 回退），地区路由优先匹配默认账号。
+- **零端口进程内直通流播放与 ALAC 爆音掩蔽**：音频流内部切换为 `amhelper.StartInProcess`（基于流式 `io.Pipe`，不再占用本地 `127.0.0.1` 回环 TCP 端口），默认开启流式 ALAC 受损逃逸帧掩蔽，并接入无阻塞单飞播放租约保活。
+- **订阅状态徽章、已授权设备槽位管理与会话自愈**：账号行实时展示订阅状态，点击 `⋯` 菜单可进入 **已授权设备** 子页查看并解绑旧设备槽位，遇 Apple `3058` 设备上限错误直达设备管理页，会话过期自动预填 Apple ID 一键重登。
+- **待播清单独立自动播放分区**：将自动播放候选曲目从手动队列中独立分区展示，支持即时拉取/清空、拖拽提升至手动队列、单曲移除自动补位与会话持久化。
+- **统一连接池与 MyGo `v1.0.0-beta.9` 体验打磨**：Ringo、`amcore.Manager` 与 `playback.Resolver` 共享单一 `ampapi.Client`、Store 连接池与 `RequestGate`；优化预取窗口、保留主页瞬时刷新失败时的既有内容，并彻底清理旧版 `native-lite`/VM 打包脚本与残留 wrapper 界面文案。
+
 ## [0.4.0]
 
 ### Changed

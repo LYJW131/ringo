@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AMDL-Web/amcore-go/amhelper"
-	"github.com/AMDL-Web/amcore-go/ampapi"
+	"github.com/SyngUp/amcore-hiro-go/amhelper"
+	"github.com/SyngUp/amcore-hiro-go/ampapi"
 )
 
 // The tests' stand-ins for what the source reaches: Apple and amhelper
@@ -205,9 +205,10 @@ type fakeHelper struct{}
 
 const helperBaseURL = "http://127.0.0.1:1/s"
 
-func (fakeHelper) Base() string                    { return helperBaseURL }
-func (fakeHelper) Close() error                    { return nil }
-func (fakeHelper) SetWrapper(string, string) error { return nil }
+func (fakeHelper) Base() string                      { return helperBaseURL }
+func (fakeHelper) Close() error                      { return nil }
+func (fakeHelper) SetEngine(amhelper.FairPlayEngine) {}
+func (fakeHelper) RoundTripper() http.RoundTripper   { return nil }
 
 // devJWT is a developer token that runs out at exp.
 func devJWT(exp time.Time) string {

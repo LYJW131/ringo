@@ -429,8 +429,12 @@ func (a *app) prefetchNeighborCovers() {
 	}
 	cur := imgAt(at)
 	next := imgAt(at + 1)
-	if next == "" && len(order) > 1 {
-		next = imgAt(0)
+	if next == "" {
+		if ap := a.pl.AutoplayQueue(); len(ap) > 0 {
+			next = ap[0].Album.ImageURL
+		} else if len(order) > 1 {
+			next = imgAt(0)
+		}
 	}
 	prev := imgAt(at - 1)
 	sig := cur + "\n" + next + "\n" + prev

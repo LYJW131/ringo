@@ -105,6 +105,7 @@ func (a *app) afterAccount() {
 	lib.forget()
 	lib.mine, lib.saved, lib.pins, lib.mineAt = nil, nil, nil, time.Time{}
 	lib.home, lib.recent, lib.homeKept, lib.homeErr = nil, nil, false, ""
+	lib.homeAt, lib.homeFailAt = time.Time{}, time.Time{}
 	a.doubtPlayer()
 	a.resetPages()
 	lib.needsSignIn, lib.askedSignIn = false, false
@@ -150,112 +151,6 @@ func (a *app) promptSignInInSettings() {
 	a.openAddAccount()
 }
 
-// startWebSignIn starts web sign-in directly from the onboarding page or
-// Settings -> Add Account, anchoring the WebView window over the window it
-// was requested from.
-func (a *app) startWebSignIn(inSettings bool) {
-	a.signIn.ensure()
-	a.signIn.lib = a.library
-	a.signIn.here = inSettings
-	a.signIn.waiting = false
-	a.signIn.err = ""
-	a.signIn.gen++
-	a.signIn.open.Set(!inSettings && a.signIn.open.Peek())
-	bump(a.signInRev)
-	a.startSignIn()
-}
-
-// startRemoteWebSignIn opens Apple's web sign-in page and binds the resulting
-// account to a remote wrapper for decrypt-only lossless playback.
-func (a *app) startRemoteWebSignIn(inSettings bool, wrapperURL, wrapperKey string) {
-	conn := a.library.remoteConnector()
-	if conn == nil {
-		a.adding.err = T("This source doesn't support web sign-in with a remote wrapper.")
-		bump(a.addingRev)
-		return
-	}
-	a.signIn.ensure()
-	a.signIn.lib = a.library
-	a.signIn.here = inSettings
-	a.signIn.waiting = false
-	a.signIn.err = ""
-	a.signIn.gen++
-	a.signIn.open.Set(!inSettings && a.signIn.open.Peek())
-	bump(a.signInRev)
-	a.startSignInWith(func() (*music.Account, error) {
-		return conn.SignInRemoteWeb(wrapperURL, wrapperKey)
-	})
-}
-
-// cancelSignIn aborts an in-flight web sign-in and closes its window.
-func (a *app) cancelSignIn() {
-	a.signIn.gen++
-	a.signIn.waiting = false
-	a.signIn.err = ""
-	a.closeSignInPage()
-	bump(a.signInRev)
-}
-
-// startSignIn begins the web sign-in flow. The source opens its own page and
-// answers once it finishes there; the form shows waiting status inline and
-// reports any error if it fails.
-func (a *app) startSignIn() {
-	if a.signIn.lib == nil {
-		return
-	}
-	lib := a.signIn.lib
-	a.startSignInWith(lib.src.SignIn)
-}
-
-func (a *app) startSignInWith(run func() (*music.Account, error)) {
-	d := &a.signIn
-	d.ensure()
-	if d.waiting || d.lib == nil {
-		return
-	}
-	a.closeSignInPage()
-	gen := d.gen + 1
-	d.gen, d.waiting, d.err, d.last, d.asked = gen, true, "", d.err, time.Time{}
-	bump(a.signInRev)
-	over := a.win
-	if d.here && a.settingsWin != nil {
-		over = a.settingsWin
-	}
-	if a.signInOver != nil {
-		a.signInOver.Store(over)
-	}
-	lib := d.lib
-	go func() {
-		acc, err := run()
-		a.post(func() {
-			if d.gen != gen {
-				return
-			}
-			d.waiting = false
-			if err != nil {
-				d.err = errText(err)
-				bump(a.signInRev)
-				return
-			}
-			current := d.lib == a.library
-			if current {
-				d.open.Set(false)
-				if pg := a.settingsPage.Peek(); pg == "add-account" || pg == "edit-account" {
-					a.settingsPage.Set("account")
-					a.adding.reset("", "")
-					bump(a.addingRev)
-				}
-			}
-			lib.account = acc
-			bump(a.signInRev)
-			if current {
-				a.closeSignInPage()
-				a.afterAccount()
-			}
-		})
-	}()
-}
-
 // signOut signs out of a source. One that goes on as another account the
 // listener signed in to says so as it's asked who's signed in after.
 func (a *app) signOut() {
@@ -278,12 +173,6 @@ func (a *app) signOut() {
 func (l *library) switcher() music.Switcher {
 	sw, _ := l.src.(music.Switcher)
 	return sw
-}
-
-// remoteConnector is the source as a music.RemoteWrapperConnector, if supported.
-func (l *library) remoteConnector() music.RemoteWrapperConnector {
-	c, _ := l.src.(music.RemoteWrapperConnector)
-	return c
 }
 
 // choicesKept is how long the accounts listed are shown before they're
@@ -404,7 +293,9 @@ func (a *app) addAccount(method string, fields music.AccountFields) {
 			}
 			editing := add.editing
 			add.reset("", "")
-			if editing == "" {
+			reopenDevices := lib.devices.reopenAfterLogin && lib.devices.accountID != ""
+			lib.devices.reopenAfterLogin = false
+			if editing == "" && !reopenDevices {
 				a.settingsPage.Set("account")
 			}
 			a.signIn.open.Set(false)
@@ -413,6 +304,9 @@ func (a *app) addAccount(method string, fields music.AccountFields) {
 			lib.account = acc
 			lib.needsSetup, lib.setupReason = false, ""
 			a.afterAccount()
+			if reopenDevices {
+				a.openDeviceSlots(lib.devices.accountID, lib.devices.accountName)
+			}
 		})
 	}()
 }
@@ -476,124 +370,11 @@ func (a *app) removeAccount(id string) {
 	}()
 }
 
-// probeRemoteWrapper connects to the remote wrapper in step 1 without altering
-// the currently active wrapper, then advances the form to step 2 with its
-// ready accounts (or the decrypt-only sign-in options when it provides none).
-func (a *app) probeRemoteWrapper() {
-	conn := a.library.remoteConnector()
-	add := &a.adding
-	add.ensure()
-	if conn == nil || add.remoteProbing || add.busy {
-		return
-	}
-	wrapperURL := strings.TrimSpace(add.wrapper.Peek())
-	wrapperKey := strings.TrimSpace(add.key.Peek())
-	add.probeGen++
-	gen := add.probeGen
-	add.remoteProbing, add.err = true, ""
-	bump(a.addingRev)
-	go func() {
-		info, err := conn.ProbeRemoteWrapper(wrapperURL, wrapperKey)
-		a.post(func() {
-			if add.probeGen != gen {
-				return
-			}
-			add.remoteProbing = false
-			if err != nil {
-				add.err = errText(err)
-				bump(a.addingRev)
-				return
-			}
-			add.remoteConnected = true
-			add.remoteURL = info.URL
-			if add.remoteURL == "" {
-				add.remoteURL = strings.TrimRight(wrapperURL, "/")
-			}
-			add.wrapper.Set(add.remoteURL)
-			add.remoteAccounts = info.Accounts
-			add.remoteSelected = map[int]bool{}
-			for i, acct := range info.Accounts {
-				if acct.Ready {
-					add.remoteSelected[i] = true
-				}
-			}
-			add.remoteOwnAccount = false
-			add.showToken = false
-			add.token.Set("")
-			add.err = ""
-			bump(a.addingRev)
-		})
-	}()
-}
-
-// addRemoteWrapperAccounts adds one or more accounts selected from a connected
-// remote wrapper. Accounts are added in reverse order so the first selected
-// account becomes the active one.
-func (a *app) addRemoteWrapperAccounts(wrapperURL, wrapperKey string, selectors []string) {
-	lib := a.library
-	sw := lib.switcher()
-	add := &a.adding
-	add.ensure()
-	if sw == nil || add.busy || len(selectors) == 0 {
-		return
-	}
-	add.busy, add.err = true, ""
-	bump(a.addingRev)
-	go func() {
-		var (
-			lastAcc *music.Account
-			added   int
-			firstEr error
-		)
-		for i := len(selectors) - 1; i >= 0; i-- {
-			acc, err := sw.AddAccount(music.SignInMethodRemote, music.AccountFields{
-				WrapperURL: wrapperURL,
-				WrapperKey: wrapperKey,
-				Selector:   selectors[i],
-			})
-			if err != nil {
-				firstEr = err
-				break
-			}
-			lastAcc = acc
-			added++
-		}
-		a.post(func() {
-			add.busy = false
-			if firstEr != nil {
-				if added > 0 {
-					lib.choicesAt = time.Time{}
-					a.loadAccounts(false)
-					if lastAcc != nil {
-						lib.account = lastAcc
-						a.afterAccount()
-					}
-				}
-				add.err = errText(firstEr)
-				bump(a.addingRev)
-				return
-			}
-			add.reset("", "")
-			a.settingsPage.Set("account")
-			a.signIn.open.Set(false)
-			bump(a.signInRev)
-			bump(a.addingRev)
-			lib.account = lastAcc
-			lib.needsSetup, lib.setupReason = false, ""
-			a.afterAccount()
-		})
-	}()
-}
-
-// addingAccount is the Add Account… of the settings, opened: the ways to
-// add one, and the token being pasted.
+// addingAccount is the Add Account… of the settings, opened: the Apple ID
+// sign-in form fields.
 type addingAccount struct {
 	method    string
 	editing   string
-	showToken bool
-	token     *ui.Signal[string]
-	wrapper   *ui.Signal[string]
-	key       *ui.Signal[string]
 	selector  *ui.Signal[string]
 	appleID   *ui.Signal[string]
 	password  *ui.Signal[string]
@@ -601,27 +382,9 @@ type addingAccount struct {
 	needsCode bool
 	busy      bool
 	err       string
-
-	// Two-step remote wrapper flow.
-	probeGen         int
-	remoteProbing    bool
-	remoteConnected  bool
-	remoteURL        string
-	remoteAccounts   []music.RemoteWrapperAccount
-	remoteSelected   map[int]bool
-	remoteOwnAccount bool
 }
 
 func (a *addingAccount) ensure() {
-	if a.token == nil {
-		a.token = ui.NewSignal("")
-	}
-	if a.wrapper == nil {
-		a.wrapper = ui.NewSignal("")
-	}
-	if a.key == nil {
-		a.key = ui.NewSignal("")
-	}
 	if a.selector == nil {
 		a.selector = ui.NewSignal("")
 	}
@@ -640,10 +403,6 @@ func (a *addingAccount) reset(method, editing string) {
 	a.ensure()
 	a.method = method
 	a.editing = editing
-	a.showToken = false
-	a.token.Set("")
-	a.wrapper.Set("")
-	a.key.Set("")
 	a.selector.Set("")
 	a.appleID.Set("")
 	a.password.Set("")
@@ -651,25 +410,15 @@ func (a *addingAccount) reset(method, editing string) {
 	a.needsCode = false
 	a.busy = false
 	a.err = ""
-	a.probeGen++
-	a.remoteProbing = false
-	a.remoteConnected = false
-	a.remoteURL = ""
-	a.remoteAccounts = nil
-	a.remoteSelected = nil
-	a.remoteOwnAccount = false
 }
 
 func (a *addingAccount) fields() music.AccountFields {
 	a.ensure()
 	return music.AccountFields{
-		Token:      a.token.Peek(),
-		WrapperURL: a.wrapper.Peek(),
-		WrapperKey: a.key.Peek(),
-		Selector:   a.selector.Peek(),
-		AppleID:    a.appleID.Peek(),
-		Password:   a.password.Peek(),
-		Code:       a.code.Peek(),
+		Selector: a.selector.Peek(),
+		AppleID:  a.appleID.Peek(),
+		Password: a.password.Peek(),
+		Code:     a.code.Peek(),
 	}
 }
 

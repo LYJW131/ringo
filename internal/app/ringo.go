@@ -61,16 +61,7 @@ func (a *app) accountNote(p palette, text string, retry bool) {
 }
 
 func accountMethodName(method string) string {
-	switch method {
-	case music.SignInMethodWeb:
-		return T("Web sign-in")
-	case music.SignInMethodToken:
-		return T("Manual token")
-	case music.SignInMethodRemote:
-		return T("Remote wrapper")
-	case music.SignInMethodRemoteToken:
-		return T("Remote wrapper + token")
-	case music.SignInMethodBuiltin:
+	if method == music.SignInMethodBuiltin {
 		return T("Apple ID")
 	}
 	return T("Sign-in")
@@ -80,6 +71,9 @@ func accountMethodName(method string) string {
 // and whether it can play lossless. Choosing it switches to it; its menu
 // edits or removes it.
 func (a *app) choiceRow(p palette, ch music.AccountChoice) {
+	if ch.Method == music.SignInMethodBuiltin {
+		ui.Current().Post(func() { a.loadSubscription(ch.ID, false) })
+	}
 	ui.Row().Key("choice:"+ch.ID).Style(s.Align(s.Center), s.Gap(8), s.PaddingEnd(12)).Children(func() {
 		b := ui.ButtonBase().Key("use").Style(s.Grow(1), s.MinWidth(0), s.MinHeight(56), s.Padding(10, 8, 10, 16), s.Gap(12), s.Align(s.Center), s.Justify(s.Start)).FocusRing(false).Label(ch.Name)
 		b.Children(func() {
@@ -93,6 +87,9 @@ func (a *app) choiceRow(p palette, ch music.AccountChoice) {
 					regionBadge(p, accountMethodName(ch.Method))
 					if ch.Lossless {
 						regionBadge(p, T("Lossless"))
+					}
+					if badge := subscriptionBadgeText(a.library.subs[ch.ID]); badge != "" {
+						regionBadge(p, badge)
 					}
 					if ch.TokenRejected {
 						regionBadge(p, T("Token rejected"))
@@ -123,14 +120,11 @@ func (a *app) choiceRow(p palette, ch music.AccountChoice) {
 		).FocusRing(false).Label(T("More"))
 		m.Children(func() { ui.Icon(iconMore).Style(s.Width(14), s.Height(14)) })
 		m.Menu(func(menu *ui.Menu) {
-			if ch.Current && !ch.Shared {
-				menu.Item(T("Sign Out")).OnClick(func() {
-					a.signOut()
+			if ch.Method == music.SignInMethodBuiltin && a.library.accountManager() != nil {
+				menu.Item(T("Manage Devices…")).OnClick(func() {
+					a.openDeviceSlots(ch.ID, ch.Name)
 				})
 			}
-			menu.Item(T("Edit Account")).OnClick(func() {
-				a.openEditAccount(ch)
-			})
 			menu.Item(T("Remove Account")).OnClick(func() {
 				a.removeAccount(ch.ID)
 			})
@@ -153,8 +147,7 @@ func (a *app) addAccountEntry(p palette) {
 	})
 }
 
-// accountCard is who is signed in, with the way out of it or into it. An
-// account the wrapper holds has no way out but switching to another.
+// accountCard is who is signed in, or a button to sign in when signed out.
 func (a *app) accountCard(p palette) {
 	c := ui.Current()
 	lib := a.library
@@ -169,9 +162,6 @@ func (a *app) accountCard(p palette) {
 			name = acc.Name
 		}
 		status = T("Signed in to Apple Music")
-		if acc.Shared {
-			status = T("Signed in through the wrapper")
-		}
 	}
 	if lib.needsSetup && lib.setupReason != "" {
 		status = lib.setupReason

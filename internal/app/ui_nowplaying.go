@@ -469,7 +469,7 @@ func npBodyKind(pane int) string {
 // open; its way in is its own. With less motion, they change at once.
 func (a *app) paneFade(e ui.Element) {
 	c := ui.Current()
-	if a.npT < 1 || c.Preferences().ReduceMotion {
+	if a.npT < 1 || ui.Untrack(func() bool { return c.Preferences().ReduceMotion }) {
 		return
 	}
 	e.Style(
@@ -1011,43 +1011,133 @@ func (a *app) queueItems(tr *music.Track, i int, toPlay bool) func(m *ui.Menu) {
 	}
 }
 
+// queueAutoplayItems is songItems for a candidate AutoPlay row, offering to
+// remove it from Up Next first.
+func (a *app) queueAutoplayItems(tr *music.Track, i int) func(m *ui.Menu) {
+	rest := a.songItems(tr, "")
+	id := tr.ID
+	return func(m *ui.Menu) {
+		m.Item(T("Remove from Up Next")).OnClick(func() {
+			if ap := a.pl.AutoplayQueue(); i < len(ap) && ap[i].ID == id {
+				a.pl.RemoveAutoplay(i)
+			}
+		})
+		m.Separator()
+		rest(m)
+	}
+}
+
 // queuePane lists the whole queue in play order, the track playing marked
 // among the others: a click plays one there, and the list stays as it is.
-// AutoPlay ends it, on glass.
+// Clear and AutoPlay sit below it on glass, followed by AutoPlay's candidates
+// while AutoPlay is active.
 func (a *app) queuePane() {
 	c := ui.Current()
 	pl := a.pl
 	sz := c.Size()
 
+	type queueKind uint8
+	const (
+		queueTrack queueKind = iota
+		queueFooter
+		queueAutoplayHeader
+		queueAutoplayTrack
+	)
 	type queueEntry struct {
-		idx int // index into pl.Queue(), or -1 for autoplay footer
-		id  string
+		kind queueKind
+		idx  int // index into pl.Queue() or pl.AutoplayQueue()
+		id   string
 	}
 	var curTracks []music.Track
+	var curAutoplay []music.Track
 	entriesFn := func() []queueEntry {
 		a.playRev.Get()
+		a.settingsRev.Get()
 		order, _ := pl.PlayOrder()
 		tracks := pl.Queue()
+		auto := pl.AutoplayQueue()
+		autoLoading := pl.AutoplayLoading()
 		curTracks = tracks
-		entries := make([]queueEntry, len(order)+1)
-		for r, idx := range order {
+		curAutoplay = auto
+
+		showAuto := len(auto) > 0 || autoLoading
+		capN := len(order) + 1
+		if showAuto {
+			capN += 1 + len(auto)
+		}
+		entries := make([]queueEntry, 0, capN)
+		for _, idx := range order {
 			id := ""
 			if idx >= 0 && idx < len(tracks) {
 				id = tracks[idx].ID
 			}
-			entries[r] = queueEntry{idx: idx, id: id}
+			entries = append(entries, queueEntry{kind: queueTrack, idx: idx, id: id})
 		}
-		entries[len(order)] = queueEntry{idx: -1, id: "autoplay"}
+		entries = append(entries, queueEntry{kind: queueFooter, idx: -1, id: "autoplay"})
+		if showAuto {
+			entries = append(entries, queueEntry{kind: queueAutoplayHeader, idx: -2, id: "autoplay-head"})
+			for j, tr := range auto {
+				entries = append(entries, queueEntry{kind: queueAutoplayTrack, idx: j, id: tr.ID})
+			}
+		}
 		return entries
 	}
 
 	queue := ui.List(entriesFn, func(e queueEntry) queueEntry { return e }, func(e queueEntry, _ ui.ListRow) {
-		if e.idx < 0 {
+		switch e.kind {
+		case queueFooter:
 			a.queueFoot()
+			return
+		case queueAutoplayHeader:
+			a.autoplayHead()
+			return
+		case queueAutoplayTrack:
+			j := e.idx
+			if j < 0 || j >= len(curAutoplay) {
+				return
+			}
+			tr := curAutoplay[j]
+			id := tr.ID
+			hovered := ui.NewSignal(false)
+			attrs := []style.Attr{
+				style.Height(58), style.Padding(0, 10, 0, 10), style.Gap(14), style.Radius(12), style.Align(style.Center),
+				style.Background(func() style.Color {
+					if hovered.Get() {
+						return white.Alpha(0.08)
+					}
+					return style.Transparent
+				}),
+			}
+			if tr.Unavailable {
+				attrs = append(attrs, ui.LiveOpacity(0.4))
+			}
+			row := ui.ButtonBase().Key(e).Style(attrs...).FocusRing(false).Label(tr.Name).
+				OnHover(hovered.Set).
+				ContextMenu(func(m *ui.Menu) {
+					if ap := pl.AutoplayQueue(); j < len(ap) && ap[j].ID == id {
+						a.queueAutoplayItems(&ap[j], j)(m)
+					}
+				})
+			row.Children(func() {
+				a.cover(tr.Album.ImageURL, 96, 42, 7)
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+					ui.Text(tr.Name).Style(style.FontSize(14), style.FontWeight(600), style.SingleLine(true))
+					a.artistLinks(&tr, white.Alpha(0.55), white).Style(style.FontSize(12.5), style.SingleLine(true))
+				})
+				ui.Text(clock(tr.Length())).Style(style.FontSize(12), style.FontFeatures("tnum"), style.TextColor(white.Alpha(0.4)))
+			})
+			row.OnClick(func() {
+				if tr.Unavailable {
+					return
+				}
+				if ap := pl.AutoplayQueue(); j < len(ap) && ap[j].ID == id {
+					pl.PlayAutoplay(j)
+				}
+			})
 			return
 		}
 		i := e.idx
-		if i >= len(curTracks) {
+		if i < 0 || i >= len(curTracks) {
 			return
 		}
 		tr := curTracks[i]
@@ -1097,17 +1187,38 @@ func (a *app) queuePane() {
 			}
 		})
 	}).Reorder(func(rows []int, to int) {
-		order, _ := pl.PlayOrder()
-		// A row dragged to a place among those still to play moves there; one
-		// dragged to or from any other, or past the end, goes back where it was.
-		if len(rows) != 1 || rows[0] >= len(order) {
+		if len(rows) != 1 {
 			return
 		}
-		from, to := rows[0], min(to, len(order))
-		if to > from {
-			to--
+		order, _ := pl.PlayOrder()
+		from := rows[0]
+		if from < len(order) {
+			// A queue row dragged among those still to play moves there; one
+			// dragged past the queue's end goes to its end.
+			dst := min(to, len(order))
+			if dst > from {
+				dst--
+			}
+			pl.Move(order[from], dst)
+			return
 		}
-		pl.Move(order[from], to)
+		apStart := len(order) + 2
+		auto := pl.AutoplayQueue()
+		if from < apStart || from-apStart >= len(auto) {
+			return
+		}
+		apFrom := from - apStart
+		if to <= len(order) {
+			// Dragged above the footer into Up Next: promote into the queue.
+			pl.PromoteAutoplay(apFrom, to)
+			return
+		}
+		apTo := max(to-apStart, 0)
+		if to > from {
+			apTo--
+		}
+		apTo = min(apTo, len(auto)-1)
+		pl.MoveAutoplay(apFrom, apTo)
 	}).Style(style.Grow(1), style.Padding(8, 0, 40, 0), style.Gap(2))
 	queue.Key("queue").TrackScroll(a.queueScroll)
 
@@ -1136,8 +1247,9 @@ func (a *app) queuePane() {
 
 	a.bars.attach(queue.Element, "queue", a.queueScroll, func() any {
 		a.playRev.Get()
+		a.settingsRev.Get()
 		order, _ := pl.PlayOrder()
 		s := sz.Get()
-		return [4]float32{float32(len(order)), float32(a.queueAt), s.Width, s.Height}
+		return [5]float32{float32(len(order)), float32(len(pl.AutoplayQueue())), float32(a.queueAt), s.Width, s.Height}
 	})
 }

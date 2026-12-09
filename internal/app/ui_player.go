@@ -329,7 +329,7 @@ func (a *app) volumeButton(color style.Color) {
 // what opened it is, and takes it away a little quicker. With less motion,
 // it comes and goes at once.
 func popIn(panel ui.Element, across float32) {
-	if ui.Current().Preferences().ReduceMotion {
+	if ui.Untrack(func() bool { return ui.Current().Preferences().ReduceMotion }) {
 		return
 	}
 	panel.Style(
@@ -508,7 +508,7 @@ func barLayout(w float32) (left, mid float32) {
 // songIn fades e, the player bar's cover or title of the song playing, in
 // as another song takes the last one's place.
 func songIn(e ui.Element, crossed bool) ui.Element {
-	if ui.Current().Preferences().ReduceMotion {
+	if ui.Untrack(func() bool { return ui.Current().Preferences().ReduceMotion }) {
 		return e
 	}
 	if crossed {

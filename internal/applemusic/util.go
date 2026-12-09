@@ -19,6 +19,10 @@ func fail(code, message string) error {
 		kind = music.ErrSignIn
 	case "setup":
 		kind = music.ErrSetup
+	case "deviceLimit":
+		kind = music.ErrDeviceLimit
+	case "reauth":
+		kind = music.ErrReauthRequired
 	case "unavailable":
 		kind = music.ErrUnavailable
 	}
@@ -28,6 +32,7 @@ func fail(code, message string) error {
 // coded reports whether err is one the app acts on by its kind.
 func coded(err error) bool {
 	return errors.Is(err, music.ErrSignIn) || errors.Is(err, music.ErrSetup) ||
+		errors.Is(err, music.ErrDeviceLimit) || errors.Is(err, music.ErrReauthRequired) ||
 		errors.Is(err, music.ErrUnavailable) || errors.Is(err, music.ErrUnsupported)
 }
 

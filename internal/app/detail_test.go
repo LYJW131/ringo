@@ -399,8 +399,8 @@ func TestPlayNextAndLast(t *testing.T) {
 	}
 }
 
-// Near the end of the queue, AutoPlay asks the source for songs like the
-// last ones and queues them after; switched off, it asks for none.
+// With AutoPlay on, playing a queue asks the source for similar songs and
+// lines them up apart from the queue; switched off, it asks for none.
 func TestAutoplay(t *testing.T) {
 	asked := make(chan []string, 4)
 	a := newTestApp()
@@ -418,13 +418,19 @@ func TestAutoplay(t *testing.T) {
 	if ids := wait(t, asked, "songs to go on with"); !slices.Equal(ids, []string{"q1", "q2"}) {
 		t.Fatalf("asked with %q", ids)
 	}
-	until(t, ch, func() bool { return len(a.pl.Queue()) > 2 })
-	var got []string
+	until(t, ch, func() bool { return len(a.pl.AutoplayQueue()) > 0 })
+	var gotQ, gotAP []string
 	for _, tr := range a.pl.Queue() {
-		got = append(got, tr.ID)
+		gotQ = append(gotQ, tr.ID)
 	}
-	if !slices.Equal(got, []string{"q1", "q2", "a1", "a2"}) {
-		t.Errorf("the queue is %q", got)
+	for _, tr := range a.pl.AutoplayQueue() {
+		gotAP = append(gotAP, tr.ID)
+	}
+	if !slices.Equal(gotQ, []string{"q1", "q2"}) {
+		t.Errorf("the queue is %q", gotQ)
+	}
+	if !slices.Equal(gotAP, []string{"a1", "a2"}) {
+		t.Errorf("autoplay is %q", gotAP)
 	}
 	if a.station() != "" {
 		t.Errorf("autoplay reads as station %q", a.station())
@@ -432,6 +438,7 @@ func TestAutoplay(t *testing.T) {
 
 	// Off, a new queue asks for nothing.
 	a.settings.Autoplay = false
+	a.pl.SyncAutoplay()
 	a.pl.Cue(queue)
 	tt.Frame()
 	a.pl.PlayQueue(queue, 1, music.Origin{})

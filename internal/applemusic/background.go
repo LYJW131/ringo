@@ -19,21 +19,14 @@ const quiet = time.Second
 const forever = time.Duration(math.MaxInt64)
 
 // asked marks a call of the app's: until done is called, the work in the
-// background waits. It also starts fetching the library ahead, once it's
-// quiet, and wakes the wrapper for lossless, unless wakes is false: a song
-// to play asks the wrapper itself if it has to.
-func (s *Source) asked(wakes bool) (done func()) {
-	// The first thing asked waits for the current account, which may be the
-	// wrapper's, to have its token: answered before it, the app's first pages
-	// would be those of nobody signed in, and it would ask the listener to
-	// sign in while the wrapper was still being asked.
+// background waits. It also starts fetching the library ahead once idle.
+func (s *Source) asked(_ bool) (done func()) {
+	// The first thing asked settles the current account before the app's first
+	// pages are answered.
 	s.settle.Do(func() {
 		s.migrate()
 	})
 	s.warmLibrary(firstWarmAfter)
-	if wakes {
-		s.wake()
-	}
 	s.askMu.Lock()
 	s.asking++
 	s.askMu.Unlock()

@@ -5,10 +5,8 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
-	"time"
 
-	"github.com/AMDL-Web/amcore-go/ampapi"
-	amplayback "github.com/AMDL-Web/amcore-go/playback"
+	amplayback "github.com/SyngUp/amcore-hiro-go/playback"
 	"ringo/internal/i18n"
 	"ringo/internal/music"
 )
@@ -36,51 +34,17 @@ func (s *Source) playbackResolver() *amplayback.Resolver {
 	if s.playbackR != nil {
 		return s.playbackR
 	}
-	cfg := ampapi.Config{
-		HTTPClient:        s.client,
-		Gate:              s.gate,
-		RetryDelay:        s.retryDelay,
-		APIBase:           s.amp,
-		WebPlaybackURL:    s.playURL,
-		WebLicenseURL:     s.licenseURL,
-		WebPlayerBase:     s.web,
-		AllowInsecureHTTP: s.allowInsecureHTTP,
-		Language:          "en-US",
-	}
 	r, err := amplayback.New(amplayback.Config{
 		HTTPClient: s.client,
-		APIConfig:  cfg,
-		DeveloperTokenProvider: func(ctx context.Context, force bool) (string, time.Time, error) {
-			tok, err := s.developerToken(force)
-			return tok, time.Time{}, err
-		},
+		API:        s.sharedAMPClient(),
 		MediaUserToken: func(ctx context.Context, refresh bool) (string, error) {
 			if refresh {
 				s.renewRefused(s.userToken())
-			} else {
-				s.renewIfDue()
 			}
 			return s.userToken(), nil
 		},
 		Storefront: func(ctx context.Context) (string, error) {
 			return s.storefront()
-		},
-		WrapperEndpoint: func(ctx context.Context) (amplayback.Endpoint, error) {
-			if !s.hasWrapper() {
-				return amplayback.Endpoint{}, amplayback.ErrNoWrapper
-			}
-			if err := s.ensureWrapper(ctx); err != nil {
-				return amplayback.Endpoint{}, err
-			}
-			h, err := s.configuredWrapperHost()
-			if err != nil {
-				return amplayback.Endpoint{}, err
-			}
-			ep, err := h.Endpoint(ctx)
-			if err != nil {
-				return amplayback.Endpoint{}, err
-			}
-			return amplayback.Endpoint{URL: ep.URL, Key: ep.Key, Mode: ep.Mode}, nil
 		},
 		HelperBase: func(ctx context.Context) (string, error) {
 			return s.helperBase()
@@ -128,7 +92,14 @@ func streamFailure(err error) error {
 	}
 }
 
+func isRadioID(id string) bool {
+	return strings.HasPrefix(id, "ra.") && len(id) > 3
+}
+
 func playbackKind(id string) amplayback.Kind {
+	if isRadioID(id) {
+		return amplayback.KindRadio
+	}
 	if isLibrarySong(id) {
 		return amplayback.KindUpload
 	}
@@ -155,10 +126,13 @@ func musicStream(st *amplayback.Stream) *music.Stream {
 }
 
 func (s *Source) stream(id, quality string) (*music.Stream, error) {
-	if !isCatalogID(id) && !isLibrarySong(id) {
+	if !isCatalogID(id) && !isLibrarySong(id) && !isRadioID(id) {
 		return nil, fail("unavailable", i18n.T("Apple Music won't play this song"))
 	}
-	if quality != s.wantedQuality() {
+	if !s.signedIn() {
+		return nil, fail("signIn", "")
+	}
+	if !isRadioID(id) && quality != s.wantedQuality() {
 		s.qualityMu.Lock()
 		s.quality = &quality
 		s.qualityMu.Unlock()
@@ -168,34 +142,5 @@ func (s *Source) stream(id, quality string) (*music.Stream, error) {
 	if err != nil {
 		return nil, streamFailure(err)
 	}
-	// A cached FairPlay plan returns the helper /song/ URL without invoking
-	// WrapperEndpoint again. Ensure the local wrapper is awake in case it shut
-	// down after idling.
-	if s.hasWrapper() && strings.Contains(st.URL, "/song/") {
-		if err := s.ensureWrapper(s.ctx); err != nil {
-			return nil, streamFailure(err)
-		}
-	}
 	return musicStream(st), nil
-}
-
-// webPlayback remains a narrow test/live-test hook around ampapi. Production
-// stream resolution uses playbackResolver, which has the same endpoint and
-// credential-protection configuration.
-func (s *Source) webPlayback(id string) (string, error) {
-	cli := ampapi.NewClient(ampapi.Config{
-		HTTPClient:        s.client,
-		Gate:              s.gate,
-		RetryDelay:        s.retryDelay,
-		APIBase:           s.amp,
-		WebPlaybackURL:    s.playURL,
-		WebLicenseURL:     s.licenseURL,
-		WebPlayerBase:     s.web,
-		AllowInsecureHTTP: s.allowInsecureHTTP,
-		DeveloperTokenProvider: func(ctx context.Context, force bool) (string, time.Time, error) {
-			tok, err := s.developerToken(force)
-			return tok, time.Time{}, err
-		},
-	})
-	return cli.WebPlayback(s.ctx, s.userToken(), id)
 }

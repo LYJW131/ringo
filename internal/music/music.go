@@ -225,24 +225,20 @@ type Account struct {
 
 // The sign-in methods an account carries.
 const (
-	SignInMethodWeb         = "web"
-	SignInMethodToken       = "token"
-	SignInMethodRemote      = "remote"
-	SignInMethodRemoteToken = "remote-token"
-	SignInMethodBuiltin     = "builtin"
+	SignInMethodWeb     = "web"
+	SignInMethodToken   = "token"
+	SignInMethodBuiltin = "builtin"
 )
 
 // AccountFields are what adding or editing an account takes. A source uses
 // the fields of the sign-in method chosen and ignores the rest. Secrets are
 // kept only as the source already keeps its accounts, and never logged.
 type AccountFields struct {
-	Token      string `json:"token,omitempty"`
-	WrapperURL string `json:"wrapperUrl,omitempty"`
-	WrapperKey string `json:"wrapperKey,omitempty"`
-	Selector   string `json:"selector,omitempty"`
-	AppleID    string `json:"appleId,omitempty"`
-	Password   string `json:"-"`
-	Code       string `json:"-"`
+	Token    string `json:"token,omitempty"`
+	Selector string `json:"selector,omitempty"`
+	AppleID  string `json:"appleId,omitempty"`
+	Password string `json:"-"`
+	Code     string `json:"-"`
 }
 
 // NeedsCodeError says a sign-in needs Apple's two-factor code before it can
@@ -279,27 +275,43 @@ type Switcher interface {
 	RemoveAccount(id string) error
 }
 
-// RemoteWrapperAccount is one account reported by a remote wrapper's /status.
-type RemoteWrapperAccount struct {
-	ID     string `json:"id"`
-	Name   string `json:"name,omitempty"`
-	Region string `json:"region,omitempty"`
-	Ready  bool   `json:"ready"`
+// AccountManager is an optional capability for native Apple ID sources that
+// can inspect Apple Music subscription state and manage Apple's 10-device slots.
+type AccountManager interface {
+	SubscriptionStatus(id string) (*SubscriptionStatus, error)
+	ListDeviceSlots(id string) (*DeviceSlotList, error)
+	RemoveDeviceSlot(id, guid string) error
 }
 
-// RemoteWrapperInfo describes a remote wrapper after connecting to it.
-type RemoteWrapperInfo struct {
-	URL             string                 `json:"url"`
-	StatusSupported bool                   `json:"statusSupported"`
-	Accounts        []RemoteWrapperAccount `json:"accounts,omitempty"`
+// SubscriptionStatus summarizes an account's Apple Music subscription state.
+type SubscriptionStatus struct {
+	Active    *bool      `json:"active"`
+	State     string     `json:"state"`
+	RawStatus string     `json:"rawStatus,omitempty"`
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	Reason    string     `json:"reason,omitempty"`
 }
 
-// RemoteWrapperConnector is an optional interface for sources that can inspect
-// a remote wrapper for its available accounts and sign in via Apple's web page
-// using that wrapper solely for decryption.
-type RemoteWrapperConnector interface {
-	ProbeRemoteWrapper(wrapperURL, wrapperKey string) (*RemoteWrapperInfo, error)
-	SignInRemoteWeb(wrapperURL, wrapperKey string) (*Account, error)
+// DeviceSlot describes one remote device bound to an Apple ID (out of 10 max).
+type DeviceSlot struct {
+	GUID            string `json:"guid"`
+	DeviceName      string `json:"deviceName,omitempty"`
+	ProductName     string `json:"productName,omitempty"`
+	RegisterDate    string `json:"registerDate,omitempty"`
+	UnlinkDisabled  bool   `json:"unlinkDisabled"`
+	Removable       bool   `json:"removable"`
+	DaysRemaining   string `json:"daysRemaining,omitempty"`
+	IsCurrentDevice bool   `json:"isCurrentDevice,omitempty"`
+}
+
+// DeviceSlotList summarizes all remote device slots bound to an Apple ID.
+type DeviceSlotList struct {
+	Total          int          `json:"total"`
+	Limit          int          `json:"limit"`
+	RemovableCount int          `json:"removableCount"`
+	LockedCount    int          `json:"lockedCount"`
+	AtLimit        bool         `json:"atLimit"`
+	Slots          []DeviceSlot `json:"slots"`
 }
 
 // AccountChoice is an account a Switcher can switch to.
@@ -498,6 +510,11 @@ var (
 	ErrSignIn = errors.New("sign in first")
 	// ErrSetup says a setting the source needs is missing.
 	ErrSetup = errors.New("the source needs setting up")
+	// ErrDeviceLimit says Apple's 10-device slot limit (3058) was reached.
+	ErrDeviceLimit = errors.New("device slot limit reached")
+	// ErrReauthRequired says a sensitive account action (such as managing
+	// authorized device slots) requires a fresh Apple ID sign-in.
+	ErrReauthRequired = errors.New("fresh authentication required")
 	// ErrUnavailable says the track can't be played.
 	ErrUnavailable = errors.New("not available")
 	// ErrUnsupported says the source doesn't do this.

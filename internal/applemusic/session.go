@@ -1,13 +1,11 @@
 package applemusic
 
 import (
-	"errors"
-	"net/http"
-	"regexp"
+	"context"
+	"strings"
 	"time"
 
-	"github.com/AMDL-Web/amcore-go/ampapi"
-	"ringo/internal/i18n"
+	"github.com/SyngUp/amcore-hiro-go/ampapi"
 )
 
 // Apple's addresses, and who the source says it is to them: Safari, as the
@@ -17,9 +15,7 @@ const (
 	webBase        = "https://music.apple.com"
 	ampBase        = "https://amp-api.music.apple.com"
 	playbackURL    = "https://play.music.apple.com/WebObjects/MZPlay.woa/wa/webPlayback"
-	licenseURL     = "https://play.itunes.apple.com/WebObjects/MZPlay.woa/wa/acquireWebPlaybackLicense"
 	activityURL    = "https://universal-activity-service.itunes.apple.com/play"
-	widevineSystem = "edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"
 	devTokenLeeway = time.Hour
 )
 
@@ -41,16 +37,9 @@ const (
 	buildKey       = "webBuild"
 )
 
-// Tokens. The developer token is the web player's own, read out of its
-// script. The media-user-token is the listener's, from signing in on
-// music.apple.com.
-
-var (
-	scriptPath = regexp.MustCompile(`/assets/index[~-][^"'\s]+\.js`)
-	jwtPattern = regexp.MustCompile(`eyJ[\w-]{10,}\.[\w-]+\.[\w-]+`)
-	// The web player's own version, which sits beside its token in the script.
-	buildPattern = regexp.MustCompile(`"(\d+\.\d+\.\d+-external)"`)
-)
+// Tokens. The developer token is the web player's own, acquired and cached by
+// the shared ampapi.Client. The media-user-token for native Apple ID accounts
+// is managed in-process by amcore.Manager without mirroring to storage.json.
 
 // defaultBuild is the web player's version as it was on 2026-11-10, for
 // before the script has been read, or when it didn't show one.
@@ -58,73 +47,161 @@ const defaultBuild = "2644.9.0-external"
 
 // webBuild is the web player's version, as the plays reported say it.
 func (s *Source) webBuild() string {
+	s.ampMu.Lock()
+	amp := s.ampClient
+	s.ampMu.Unlock()
+	if amp != nil {
+		if b := amp.WebBuild(); b != "" {
+			return b
+		}
+	}
 	if b := s.storage.getString(buildKey); b != "" {
 		return b
 	}
 	return defaultBuild
 }
 
-const maxFetchBytes int64 = 64 << 20
+// sharedAMPClient returns the single ampapi.Client shared across Ringo's AMP
+// calls, amcore.Manager, and playback.Resolver so developer JWT scraping and
+// rate-limit/429 cooldown state are never duplicated.
+func (s *Source) sharedAMPClient() *ampapi.Client {
+	s.ampMu.Lock()
+	defer s.ampMu.Unlock()
+	if s.ampClient != nil {
+		return s.ampClient
+	}
+	s.ampClient = ampapi.NewClient(ampapi.Config{
+		HTTPClient:        s.client,
+		Gate:              s.gate,
+		RetryDelay:        s.retryDelay,
+		APIBase:           s.amp,
+		WebPlayerBase:     s.web,
+		WebPlaybackURL:    s.playURL,
+		AllowedAPIHosts:   []string{"universal-activity-service.itunes.apple.com"},
+		AllowInsecureHTTP: s.allowInsecureHTTP,
+		DeveloperTokenProvider: func(_ context.Context, forceRefresh bool) (string, time.Time, error) {
+			if forceRefresh {
+				return "", time.Time{}, nil
+			}
+			if tok := s.storage.getString(devTokenKey); tok != "" {
+				if exp, ok := ampapi.ParseJWTExpiry(tok); ok && exp.After(s.clk.Now().Add(devTokenLeeway)) {
+					return tok, exp, nil
+				}
+			}
+			return "", time.Time{}, nil
+		},
+	})
+	return s.ampClient
+}
 
 func (s *Source) developerToken(fresh bool) (string, error) {
-	// One at a time: requests that find it run out wait for the one reading it.
 	s.devMu.Lock()
 	defer s.devMu.Unlock()
-	if !fresh {
-		if s.devToken == "" {
-			s.devToken = s.storage.getString(devTokenKey)
+	amp := s.sharedAMPClient()
+	prev := s.lastDevToken
+	if !fresh && prev != "" {
+		if exp, ok := ampapi.ParseJWTExpiry(prev); ok && !exp.After(s.clk.Now().Add(devTokenLeeway)) {
+			fresh = true
 		}
-		if s.devToken != "" {
-			if exp, ok := ampapi.ParseJWTExpiry(s.devToken); ok && exp.After(s.clk.Now().Add(devTokenLeeway)) {
-				return s.devToken, nil
+	}
+	var (
+		tok string
+		err error
+	)
+	if fresh {
+		tok, err = amp.RefreshDeveloperToken(s.ctx, prev)
+	} else {
+		tok, err = amp.DeveloperToken(s.ctx)
+		if err == nil && tok != "" {
+			if exp, ok := ampapi.ParseJWTExpiry(tok); ok && !exp.After(s.clk.Now().Add(devTokenLeeway)) {
+				tok, err = amp.RefreshDeveloperToken(s.ctx, tok)
 			}
 		}
 	}
-	page, err := s.fetchText(s.web)
 	if err != nil {
 		return "", err
 	}
-	seen := map[string]bool{}
-	for _, path := range scriptPath.FindAllString(page, -1) {
-		if seen[path] {
-			continue
+	s.lastDevToken = tok
+	if s.storage.getString(devTokenKey) != tok {
+		s.storage.set(devTokenKey, tok)
+	}
+	if b := amp.WebBuild(); b != "" && s.storage.getString(buildKey) != b {
+		s.storage.set(buildKey, b)
+	}
+	return tok, nil
+}
+
+func (s *Source) setNativeToken(accountID, token string) {
+	s.nativeTokMu.Lock()
+	s.nativeTokAccountID = accountID
+	s.nativeTok = token
+	s.nativeTokMu.Unlock()
+}
+
+func (s *Source) clearNativeToken() {
+	s.nativeTokMu.Lock()
+	s.nativeTokAccountID = ""
+	s.nativeTok = ""
+	s.nativeTokMu.Unlock()
+}
+
+func (s *Source) cachedNativeToken(accountID string) string {
+	s.nativeTokMu.RLock()
+	defer s.nativeTokMu.RUnlock()
+	if s.nativeTokAccountID != "" && s.nativeTokAccountID == accountID {
+		return s.nativeTok
+	}
+	return ""
+}
+
+func (s *Source) hasNativeAccount(a accountEntry) bool {
+	if a.Method != SignInMethodBuiltin {
+		return false
+	}
+	sel := firstNonEmptyString(a.Selector, a.AppleID)
+	if sel == "" {
+		return false
+	}
+	eng, err := s.nativeEngine()
+	if err != nil {
+		return false
+	}
+	for _, info := range eng.Accounts() {
+		if strings.EqualFold(info.ID, sel) || strings.EqualFold(info.Name, sel) || (a.AppleID != "" && strings.EqualFold(info.Name, a.AppleID)) {
+			return true
 		}
-		seen[path] = true
-		js, err := s.fetchText(s.web + path)
-		if err != nil {
-			return "", err
-		}
-		if found := jwtPattern.FindString(js); found != "" {
-			s.devToken = found
-			s.storage.set(devTokenKey, found)
-			if m := buildPattern.FindStringSubmatch(js); m != nil {
-				s.storage.set(buildKey, m[1])
+	}
+	return false
+}
+
+func (s *Source) userToken() string {
+	if a, ok := s.currentAccount(); ok && a.Method == SignInMethodBuiltin {
+		sel := firstNonEmptyString(a.Selector, a.AppleID)
+		if sel != "" {
+			if tok, err := s.ensureNativeToken(s.ctx, sel, false); err == nil && tok.MusicToken != "" {
+				s.setNativeToken(a.ID, tok.MusicToken)
+				return tok.MusicToken
 			}
-			return found, nil
 		}
+		if tok := s.cachedNativeToken(a.ID); tok != "" {
+			return tok
+		}
+		// Read-only fallback for pre-migration storage snapshots that have not
+		// yet been backed by an on-disk amcore session.
+		return s.storage.getString(userTokenKey)
 	}
-	return "", errors.New(i18n.T("Couldn't read the Apple Music web player's token"))
+	return s.storage.getString(userTokenKey)
 }
 
-// fetchText GETs u as Safari, for its text.
-func (s *Source) fetchText(u string) (string, error) {
-	req, err := http.NewRequestWithContext(s.ctx, "GET", u, nil)
-	if err != nil {
-		return "", err
+func (s *Source) signedIn() bool {
+	if a, ok := s.currentAccount(); ok && a.Method == SignInMethodBuiltin {
+		if s.cachedNativeToken(a.ID) != "" || s.hasNativeAccount(a) {
+			return true
+		}
+		return s.storage.getString(userTokenKey) != ""
 	}
-	req.Header.Set("User-Agent", userAgent)
-	res, err := s.client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer res.Body.Close()
-	b, err := ampapi.ReadLimited(res.Body, maxFetchBytes)
-	return string(b), err
+	return s.storage.getString(userTokenKey) != ""
 }
-
-func (s *Source) userToken() string { return s.storage.getString(userTokenKey) }
-
-func (s *Source) signedIn() bool { return s.userToken() != "" }
 
 func (s *Source) needAccount() error {
 	if !s.signedIn() {

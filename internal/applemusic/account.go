@@ -3,17 +3,15 @@ package applemusic
 import (
 	"cmp"
 	"errors"
-	"net/url"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	amcore "github.com/SyngUp/amcore-hiro-go"
 	"ringo/internal/i18n"
 	"ringo/internal/music"
-
-	"github.com/AMDL-Web/amcore-go/wrapperhost"
 )
 
 // Accounts. Every account in the list carries the way it was signed in:
@@ -33,11 +31,9 @@ import (
 // The sign-in methods an account can carry. Their labels are the app's;
 // these values are kept in storage and shown by the account list's badge.
 const (
-	SignInMethodWeb         = "web"
-	SignInMethodToken       = "token"
-	SignInMethodRemote      = "remote"
-	SignInMethodRemoteToken = "remote-token"
-	SignInMethodBuiltin     = "builtin"
+	SignInMethodWeb     = "web"
+	SignInMethodToken   = "token"
+	SignInMethodBuiltin = "builtin"
 )
 
 const (
@@ -77,71 +73,14 @@ type accountEntry struct {
 func (a accountEntry) choiceID() string { return accountPrefix + a.ID }
 
 func validSignInMethod(method string) bool {
-	switch method {
-	case SignInMethodWeb, SignInMethodToken, SignInMethodRemote, SignInMethodRemoteToken, SignInMethodBuiltin:
-		return true
-	}
-	return false
+	return method == SignInMethodBuiltin
 }
 
-// wrapperSuppliesToken says the wrapper is the account: it supplies and
-// refreshes the media-user-token. With remote-token the token is the account
-// and the wrapper only decrypts.
 func wrapperSuppliesToken(method string) bool {
-	return method == SignInMethodRemote || method == SignInMethodBuiltin
+	return method == SignInMethodBuiltin
 }
 
-func methodUsesWrapper(method string) bool {
-	return wrapperSuppliesToken(method) || method == SignInMethodRemoteToken
-}
-
-func methodHasManualToken(method string) bool {
-	return method == SignInMethodToken || method == SignInMethodRemoteToken
-}
-
-func cookieValue(cookie, name string) string {
-	for _, part := range strings.Split(cookie, ";") {
-		at := strings.Index(part, "=")
-		if at > 0 && strings.TrimSpace(part[:at]) == name {
-			v := strings.TrimSpace(part[at+1:])
-			if d, err := url.PathUnescape(v); err == nil {
-				return d
-			}
-			return v
-		}
-	}
-	return ""
-}
-
-var (
-	cookiePrefix = regexp.MustCompile(`(?i)^cookie:\s*`)
-	tokenCookie  = regexp.MustCompile(`(^|[\s;])media-user-token=`)
-	quoted       = regexp.MustCompile(`^"(.*)"$`)
-	notAToken    = regexp.MustCompile(`[\s;,]`)
-	instanceID   = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-)
-
-// tokenIn is the token in what the listener pasted. The window can't sign
-// in to an account that signs in with a passkey or a security key, as it has
-// no WebAuthn: such a listener copies the media-user-token out of their own
-// browser's cookies for music.apple.com, as the token alone or the cookies
-// as copied.
-func tokenIn(given string) string {
-	given = strings.TrimSpace(given)
-	cookie := cookiePrefix.ReplaceAllString(given, "")
-	if tokenCookie.MatchString(cookie) {
-		given = cookieValue(cookie, "media-user-token")
-	}
-	return strings.TrimSpace(quoted.ReplaceAllString(given, "$1"))
-}
-
-func cleanToken(token string) (string, error) {
-	token = tokenIn(token)
-	if token == "" || notAToken.MatchString(token) {
-		return "", fail("setup", i18n.T("That isn't a media-user-token: paste the value of the media-user-token cookie"))
-	}
-	return token, nil
-}
+var instanceID = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 func (s *Source) accountList() []accountEntry {
 	var list []accountEntry
@@ -185,12 +124,11 @@ func (s *Source) accountByChoiceID(id string) (accountEntry, bool) {
 	return accountEntry{}, false
 }
 
-// become makes token the one used, for the account named current, and
-// forgets what was kept for whoever was before. sf is the account's
-// storefront, if it's known. Under acctMu.
-func (s *Source) become(current, token, sf string) {
-	s.storage.set(userTokenKey, token)
-	s.storage.remove(storefrontKey, profileKey)
+// become makes the account named current active and forgets what was kept for
+// whoever was before. Native media-user-tokens live in amcore.Manager rather
+// than storage.json. Under acctMu.
+func (s *Source) become(current, sf string) {
+	s.storage.remove(userTokenKey, wrapperAcctKey, storefrontKey, profileKey)
 	if sf != "" {
 		s.storage.set(storefrontKey, sf)
 	}
@@ -204,22 +142,31 @@ func (s *Source) become(current, token, sf string) {
 
 // signOut leaves nobody current. Under acctMu.
 func (s *Source) signOut() {
+	if a, ok := s.currentAccount(); ok && a.Method == SignInMethodBuiltin {
+		s.engineMu.Lock()
+		eng := s.engine
+		s.engineMu.Unlock()
+		if eng != nil {
+			if sel := firstNonEmptyString(a.Selector, a.AppleID); sel != "" {
+				eng.StopLease(sel)
+			}
+		}
+	}
+	s.clearNativeToken()
 	s.storage.remove(userTokenKey, storefrontKey, profileKey, currentKey, wrapperAcctKey)
 	s.forgetLibrary()
 }
 
-// activateAccount makes a current after its token has been accepted. The
-// wrapper follows the account: its own remote one, the built-in one, or none.
-func (s *Source) activateAccount(a accountEntry, token, sf string) error {
+// activateAccount makes a current after its token has been accepted.
+func (s *Source) activateAccount(a accountEntry, sf string) error {
 	s.acctMu.Lock()
 	if sf == "" {
 		sf = a.Storefront
 	}
-	s.become(a.choiceID(), token, sf)
+	s.become(a.choiceID(), sf)
 	s.touchAccountLocked(a.ID)
 	s.acctMu.Unlock()
-	_, err := s.configureCurrentWrapper()
-	return err
+	return s.configureCurrentEngine()
 }
 
 func (s *Source) touchAccountLocked(id string) {
@@ -275,16 +222,6 @@ func rememberWho(a *accountEntry, token string, w who) {
 	a.TokenRejected = false
 }
 
-func endpointSame(a accountEntry, method, wrapperURL string) bool {
-	if a.Method != method {
-		return false
-	}
-	if !methodUsesWrapper(method) || method == SignInMethodBuiltin {
-		return true
-	}
-	return strings.EqualFold(strings.TrimRight(a.WrapperURL, "/"), strings.TrimRight(wrapperURL, "/"))
-}
-
 // upsertAccount inserts entry or replaces the one of the same method that is
 // the same sign-in. It returns the stored copy. Under acctOpMu.
 func (s *Source) upsertAccount(entry accountEntry) accountEntry {
@@ -295,19 +232,11 @@ func (s *Source) upsertAccount(entry accountEntry) accountEntry {
 			continue
 		}
 		switch entry.Method {
-		case SignInMethodWeb, SignInMethodToken:
-			if entry.Social != "" && a.Social == entry.Social || entry.Token != "" && a.Token == entry.Token {
+		case SignInMethodBuiltin:
+			if entry.Selector != "" && a.Selector == entry.Selector {
 				at = i
 			}
-		case SignInMethodRemoteToken:
-			if endpointSame(a, entry.Method, entry.WrapperURL) && (entry.Social != "" && a.Social == entry.Social || entry.Token != "" && a.Token == entry.Token) {
-				at = i
-			}
-		case SignInMethodRemote, SignInMethodBuiltin:
-			if entry.Selector != "" && a.Selector == entry.Selector && endpointSame(a, entry.Method, entry.WrapperURL) {
-				at = i
-			}
-			if entry.AppleID != "" && a.AppleID != "" && strings.EqualFold(a.AppleID, entry.AppleID) && endpointSame(a, entry.Method, entry.WrapperURL) {
+			if entry.AppleID != "" && a.AppleID != "" && strings.EqualFold(a.AppleID, entry.AppleID) {
 				at = i
 			}
 		}
@@ -340,79 +269,11 @@ func (s *Source) upsertAccount(entry accountEntry) accountEntry {
 func (s *Source) addAccount(method string, fields music.AccountFields) (*music.Account, error) {
 	s.migrate()
 	if !validSignInMethod(method) {
-		return nil, fail("unsupported", i18n.T("This sign-in method isn't known"))
+		return nil, fail("unsupported", i18n.T("Sign in with your Apple ID in the app"))
 	}
 	s.acctOpMu.Lock()
 	defer s.acctOpMu.Unlock()
-	switch method {
-	case SignInMethodWeb, SignInMethodToken:
-		return s.addTokenAccountLocked(method, fields)
-	case SignInMethodRemoteToken:
-		return s.addTokenAccountLocked(method, fields)
-	case SignInMethodRemote:
-		return s.addRemoteAccountLocked(fields)
-	case SignInMethodBuiltin:
-		return s.addBuiltinAccountLocked(fields)
-	}
-	panic("unreachable")
-}
-
-func (s *Source) addTokenAccountLocked(method string, fields music.AccountFields) (*music.Account, error) {
-	token, err := cleanToken(fields.Token)
-	if err != nil {
-		return nil, err
-	}
-	entry := accountEntry{Method: method, Token: token}
-	if method == SignInMethodRemoteToken {
-		u, err := normalizeWrapperURL(fields.WrapperURL)
-		if err != nil {
-			return nil, err
-		}
-		entry.WrapperURL = u
-		entry.WrapperKey = strings.TrimSpace(fields.WrapperKey)
-	}
-	w, err := s.whoIs(token)
-	if errors.Is(err, music.ErrSignIn) {
-		return nil, fail("setup", i18n.T("Apple Music didn't accept this Media User Token. Copy a new one and try again."))
-	}
-	if err != nil {
-		return nil, err
-	}
-	rememberWho(&entry, token, w)
-	entry = s.upsertAccount(entry)
-	if err := s.activateAccount(entry, entry.Token, w.storefront); err != nil {
-		return nil, err
-	}
-	s.storage.set(profileKey, w.profile)
-	return s.account()
-}
-
-func (s *Source) addRemoteAccountLocked(fields music.AccountFields) (*music.Account, error) {
-	u, err := normalizeWrapperURL(fields.WrapperURL)
-	if err != nil {
-		return nil, err
-	}
-	entry := accountEntry{
-		Method:     SignInMethodRemote,
-		WrapperURL: u,
-		WrapperKey: strings.TrimSpace(fields.WrapperKey),
-		Selector:   strings.TrimSpace(fields.Selector),
-	}
-	got, w, err := s.prepareWrapperAccount(entry)
-	if err != nil {
-		s.restoreWrapperAfterFailedAdd()
-		return nil, err
-	}
-	entry.Selector = got.selector
-	entry.AppleID = firstNonEmptyString(got.appleID, entry.AppleID)
-	entry.Storefront = firstNonEmptyString(w.storefront, got.region)
-	rememberWho(&entry, "", w)
-	entry.Token = ""
-	entry = s.upsertAccount(entry)
-	if err := s.usePreparedWrapperAccount(entry, got, w); err != nil {
-		return nil, err
-	}
-	return s.account()
+	return s.addBuiltinAccountLocked(fields)
 }
 
 func (s *Source) addBuiltinAccountLocked(fields music.AccountFields) (*music.Account, error) {
@@ -420,85 +281,53 @@ func (s *Source) addBuiltinAccountLocked(fields music.AccountFields) (*music.Acc
 	if appleID == "" || fields.Password == "" {
 		return nil, fail("setup", i18n.T("Enter your Apple ID and password"))
 	}
-	entry := accountEntry{Method: SignInMethodBuiltin, AppleID: appleID}
-	if err := s.ensureNativeRuntime(s.ctx); err != nil {
-		return nil, fail("setup", i18n.Tf("Couldn't download the built-in wrapper component: %s", err.Error()))
-	}
-	if _, err := s.configureWrapperFor(entry); err != nil {
-		return nil, wrapperHostError(err)
-	}
-	h, err := s.wrapperHost()
+	eng, err := s.nativeEngine()
 	if err != nil {
 		return nil, err
 	}
-	var out struct {
-		NeedsCode bool
-		SignedIn  bool
-		Message   string
-		Token     string
-		Region    string
-		Account   string
-		Instance  string
-		Next      int64
-	}
-	var login wrapperhost.LoginResult
+	var res amcore.LoginResult
 	if strings.TrimSpace(fields.Code) != "" {
-		login, err = h.SubmitCode(s.ctx, appleID, fields.Password, fields.Code)
+		res, err = eng.SubmitTwoFactor(s.ctx, amcore.AccountID(appleID), strings.TrimSpace(fields.Code))
 	} else {
-		login, err = h.Login(s.ctx, appleID, fields.Password)
+		res, err = eng.StartLogin(s.ctx, appleID, fields.Password)
 	}
 	if err != nil {
-		s.releaseBuiltinLogin()
-		s.restoreWrapperAfterFailedAdd()
-		return nil, wrapperHostError(err)
+		return nil, nativeError(err)
 	}
-	out.NeedsCode, out.SignedIn, out.Message = login.NeedsCode, login.SignedIn, login.Message
-	out.Token, out.Region, out.Account, out.Instance, out.Next = login.Token, login.Region, login.Account, login.Instance, login.Next
-	if out.NeedsCode {
-		// Keep the local wrapper VM alive until the user submits the 2FA code;
-		// restoring Mode "none" here would stop amdl-vz and drop the pending session.
-		s.holdBuiltinLogin(h)
-		message := out.Message
-		if message == "" {
-			message = i18n.T("Enter the verification code sent to your device.")
-		}
-		return nil, &music.NeedsCodeError{Message: message}
+	if res.Status == amcore.LoginStatusNeedsTwoStep {
+		return nil, &music.NeedsCodeError{Message: i18n.T("Enter the verification code sent to your device.")}
 	}
-	s.releaseBuiltinLogin()
-	if !out.SignedIn || out.Token == "" {
-		message := localizeWrapperMessage(out.Message)
-		if message == "" {
-			message = i18n.T("Apple Music didn't sign you in")
-		}
-		s.restoreWrapperAfterFailedAdd()
-		return nil, fail("signIn", message)
+	selector := res.LoginID
+	if res.Account != nil && res.Account.ID != "" {
+		selector = res.Account.ID
 	}
-	entry.Selector = firstNonEmptyString(out.Instance, out.Account)
-	if entry.AppleID == "" || instanceID.MatchString(entry.AppleID) {
-		entry.AppleID = appleID
-	}
-	w, err := s.whoIs(out.Token)
+	tok, err := s.ensureNativeToken(s.ctx, selector, false)
 	if err != nil {
-		s.restoreWrapperAfterFailedAdd()
+		return nil, err
+	}
+	w, err := s.whoIs(tok.MusicToken)
+	if err != nil {
 		if errors.Is(err, music.ErrSignIn) {
-			return nil, fail("setup", i18n.T("Apple Music didn't accept the token of the wrapper's account. Log it in to the wrapper again."))
+			return nil, fail("signIn", i18n.T("Apple Music didn't accept the sign-in. Sign in again."))
 		}
 		return nil, err
+	}
+	entry := accountEntry{
+		Method:     SignInMethodBuiltin,
+		AppleID:    appleID,
+		Selector:   firstNonEmptyString(selector, tok.AccountID, appleID),
+		Storefront: firstNonEmptyString(w.storefront, strings.ToLower(tok.Region)),
 	}
 	rememberWho(&entry, "", w)
 	entry.Token = ""
-	entry.Storefront = firstNonEmptyString(w.storefront, strings.ToLower(out.Region))
 	entry = s.upsertAccount(entry)
-	got := &preparedWrapper{
+	got := &preparedNative{
 		selector: entry.Selector,
 		appleID:  entry.AppleID,
-		region:   strings.ToLower(out.Region),
-		token: wrapperToken{
-			Token: out.Token,
-			Next:  out.Next,
-		},
+		region:   strings.ToLower(tok.Region),
+		token:    tok,
 	}
-	if err := s.usePreparedWrapperAccount(entry, got, w); err != nil {
+	if err := s.usePreparedNativeAccount(entry, got, w); err != nil {
 		return nil, err
 	}
 	return s.account()
@@ -520,44 +349,25 @@ func (s *Source) useAccountLocked(id string) (*music.Account, error) {
 	}
 	if s.current() == id {
 		if wrapperSuppliesToken(a.Method) {
-			if k := s.wrapperInUse(); k != nil && k.AccountID == a.ID {
+			if s.signedIn() {
+				_ = s.configureCurrentEngine()
 				return s.account()
 			}
 		} else if s.userToken() == a.Token && !a.TokenRejected {
 			return s.account()
 		}
 	}
-	if wrapperSuppliesToken(a.Method) {
-		got, w, err := s.prepareWrapperAccount(a)
-		if err != nil {
-			s.configureCurrentWrapper()
-			return nil, err
-		}
-		if err := s.usePreparedWrapperAccount(a, got, w); err != nil {
-			return nil, err
-		}
-		return s.account()
+	if !wrapperSuppliesToken(a.Method) {
+		return nil, fail("signIn", i18n.T("Sign in with your Apple ID in the app"))
 	}
-	w, err := s.whoIs(a.Token)
-	if errors.Is(err, music.ErrSignIn) {
-		if methodHasManualToken(a.Method) {
-			s.markTokenRejected(a.ID)
-			return nil, fail("signIn", i18n.T("This token was rejected. Paste a new one."))
-		}
-		return nil, fail("signIn", i18n.T("Apple Music didn't accept this account's sign-in. Sign in again."))
-	}
+	got, w, err := s.prepareNativeAccount(a)
 	if err != nil {
+		_ = s.configureCurrentEngine()
 		return nil, err
 	}
-	s.acctMu.Lock()
-	s.updateAccountLocked(a.ID, func(stored *accountEntry) { rememberWho(stored, a.Token, w) })
-	a.Social, a.Storefront, a.Name, a.ImageURL = w.social, w.storefront, w.Name, w.ImageURL
-	a.TokenRejected = false
-	s.acctMu.Unlock()
-	if err := s.activateAccount(a, a.Token, w.storefront); err != nil {
+	if err := s.usePreparedNativeAccount(a, got, w); err != nil {
 		return nil, err
 	}
-	s.storage.set(profileKey, w.profile)
 	return s.account()
 }
 
@@ -586,89 +396,23 @@ func (s *Source) fieldsOfAccount(id string) (music.AccountFields, error) {
 		return music.AccountFields{}, fail("unavailable", i18n.T("This account isn't here anymore"))
 	}
 	return music.AccountFields{
-		Token:      a.Token,
-		WrapperURL: a.WrapperURL,
-		WrapperKey: a.WrapperKey,
-		Selector:   a.Selector,
-		AppleID:    a.AppleID,
+		Token:    a.Token,
+		Selector: a.Selector,
+		AppleID:  a.AppleID,
 	}, nil
 }
 
 // updateAccount replaces the editable fields of an account. The method itself
 // doesn't change. Editing the current account applies it at once; a token or
 // wrapper that fails leaves everything as it was.
-func (s *Source) updateAccount(id string, fields music.AccountFields) error {
+func (s *Source) updateAccount(id string, _ music.AccountFields) error {
 	s.migrate()
 	s.acctOpMu.Lock()
 	defer s.acctOpMu.Unlock()
-	a, ok := s.accountByChoiceID(id)
-	if !ok {
+	if _, ok := s.accountByChoiceID(id); !ok {
 		return fail("unavailable", i18n.T("This account isn't here anymore"))
 	}
-	next := a
-	switch a.Method {
-	case SignInMethodWeb:
-		return fail("unsupported", i18n.T("Sign in on Apple's page again to renew this account"))
-	case SignInMethodToken, SignInMethodRemoteToken:
-		token, err := cleanToken(fields.Token)
-		if err != nil {
-			return err
-		}
-		w, err := s.whoIs(token)
-		if errors.Is(err, music.ErrSignIn) {
-			return fail("setup", i18n.T("Apple Music didn't accept this Media User Token. Copy a new one and try again."))
-		}
-		if err != nil {
-			return err
-		}
-		rememberWho(&next, token, w)
-		if a.Method == SignInMethodRemoteToken {
-			u, err := normalizeWrapperURL(fields.WrapperURL)
-			if err != nil {
-				return err
-			}
-			next.WrapperURL = u
-			next.WrapperKey = strings.TrimSpace(fields.WrapperKey)
-		}
-	case SignInMethodRemote:
-		u, err := normalizeWrapperURL(fields.WrapperURL)
-		if err != nil {
-			return err
-		}
-		next.WrapperURL = u
-		next.WrapperKey = strings.TrimSpace(fields.WrapperKey)
-		next.Selector = strings.TrimSpace(fields.Selector)
-		if s.current() == id {
-			got, w, err := s.prepareWrapperAccount(next)
-			if err != nil {
-				s.configureCurrentWrapper()
-				return err
-			}
-			next.Selector = got.selector
-			next.AppleID = firstNonEmptyString(got.appleID, next.AppleID)
-			rememberWho(&next, "", w)
-			next.Token = ""
-			s.acctMu.Lock()
-			s.updateAccountLocked(next.ID, func(stored *accountEntry) { *stored = next })
-			s.acctMu.Unlock()
-			return s.usePreparedWrapperAccount(next, got, w)
-		}
-		selector, appleID, _, err := s.probeWrapperAccount(next)
-		s.configureCurrentWrapper()
-		if err != nil {
-			return err
-		}
-		next.Selector, next.AppleID = selector, firstNonEmptyString(appleID, next.AppleID)
-	case SignInMethodBuiltin:
-		return fail("unsupported", i18n.T("An Apple ID account has nothing to edit"))
-	}
-	s.acctMu.Lock()
-	s.updateAccountLocked(next.ID, func(stored *accountEntry) { *stored = next })
-	s.acctMu.Unlock()
-	if s.current() == id {
-		return s.activateAccount(next, next.Token, next.Storefront)
-	}
-	return nil
+	return fail("unsupported", i18n.T("An Apple ID account has nothing to edit"))
 }
 
 // removeAccount forgets an account. Removing the current one goes on as the
@@ -699,8 +443,8 @@ func (s *Source) removeAccount(id string) error {
 			}
 		}
 		if selector != "" && !stillUsed {
-			if h, err := s.wrapperHost(); err == nil {
-				_ = h.LogoutAccount(s.ctx, selector)
+			if eng, err := s.nativeEngine(); err == nil {
+				_ = eng.RemoveAccount(selector)
 			}
 		}
 	}
@@ -708,8 +452,7 @@ func (s *Source) removeAccount(id string) error {
 		return nil
 	}
 	if len(list) == 0 {
-		_, err := s.configureCurrentWrapper()
-		return err
+		return s.configureCurrentEngine()
 	}
 	last := slices.MaxFunc(list, func(a, b accountEntry) int { return cmp.Compare(a.Used, b.Used) })
 	_, err := s.useAccountLocked(last.choiceID())
@@ -717,99 +460,24 @@ func (s *Source) removeAccount(id string) error {
 		s.acctMu.Lock()
 		s.signOut()
 		s.acctMu.Unlock()
-		s.configureCurrentWrapper()
+		_ = s.configureCurrentEngine()
 	}
 	return nil
 }
 
 // leave signs out of the current account, forgetting it, and goes on as the
-// account used last, if there's another. An account whose wrapper holds its
-// sign-in has nothing here to sign out of; remove it instead.
+// account used last, if there's another.
 func (s *Source) leave() error {
 	s.migrate()
 	a, ok := s.currentAccount()
-	if ok && wrapperSuppliesToken(a.Method) && s.signedIn() {
-		return fail("unsupported", i18n.T("An account the wrapper holds can't be signed out of: switch to another account instead"))
-	}
 	if !ok {
 		return nil
 	}
 	return s.removeAccount(a.choiceID())
 }
 
-func (s *Source) webSignInToken() (string, error) {
-	if s.webSignIn == nil {
-		return "", fail("unsupported", i18n.T("This computer can't show the page to sign in on"))
-	}
-	cookie, err := s.webSignIn(WebSignIn{
-		Name:      "Apple Music",
-		URL:       s.web + "/us/browse",
-		CookiesOf: s.web,
-		Until:     []string{"media-user-token"},
-		UserAgent: userAgent,
-	})
-	if err != nil {
-		return "", err
-	}
-	token := cookieValue(cookie, "media-user-token")
-	if token == "" {
-		return "", errors.New(i18n.T("Apple Music didn't sign you in"))
-	}
-	return token, nil
-}
-
 func (s *Source) signIn() (*music.Account, error) {
-	token, err := s.webSignInToken()
-	if err != nil {
-		return nil, err
-	}
-	return s.addAccount(SignInMethodWeb, music.AccountFields{Token: token})
-}
-
-func (s *Source) signInRemoteWeb(wrapperURL, wrapperKey string) (*music.Account, error) {
-	u, err := normalizeWrapperURL(wrapperURL)
-	if err != nil {
-		return nil, err
-	}
-	token, err := s.webSignInToken()
-	if err != nil {
-		return nil, err
-	}
-	return s.addAccount(SignInMethodRemoteToken, music.AccountFields{
-		Token:      token,
-		WrapperURL: u,
-		WrapperKey: wrapperKey,
-	})
-}
-
-func (s *Source) probeRemoteWrapper(wrapperURL, wrapperKey string) (*music.RemoteWrapperInfo, error) {
-	if _, err := normalizeWrapperURL(wrapperURL); err != nil {
-		return nil, err
-	}
-	h, err := s.wrapperHost()
-	if err != nil {
-		return nil, err
-	}
-	// Pass raw wrapperURL so ProbeRemote can try the alternate scheme when
-	// the user omitted http:// or https://.
-	probe, err := h.ProbeRemote(s.ctx, wrapperURL, wrapperKey)
-	if err != nil {
-		return nil, wrapperHostError(err)
-	}
-	accts := make([]music.RemoteWrapperAccount, 0, len(probe.Accounts))
-	for _, a := range probe.Accounts {
-		accts = append(accts, music.RemoteWrapperAccount{
-			ID:     a.ID,
-			Name:   a.Name,
-			Region: strings.ToLower(a.Region),
-			Ready:  a.Ready,
-		})
-	}
-	return &music.RemoteWrapperInfo{
-		URL:             probe.URL,
-		StatusSupported: probe.StatusSupported,
-		Accounts:        accts,
-	}, nil
+	return nil, fail("unsupported", i18n.T("Sign in with your Apple ID in the app"))
 }
 
 // accounts lists the accounts signed in to here, in the order they were added.
@@ -821,7 +489,7 @@ func (s *Source) accounts(fresh bool) ([]music.AccountChoice, error) {
 		out = append(out, music.AccountChoice{
 			ID: a.choiceID(), Name: displayName(a), ImageURL: a.ImageURL, Region: a.Storefront,
 			Method: a.Method, Lossless: s.accountLossless(a), TokenRejected: a.TokenRejected,
-			Shared: wrapperSuppliesToken(a.Method), Current: cur == a.choiceID() && s.signedIn(), Used: usedAt(a.Used),
+			Current: cur == a.choiceID() && s.signedIn(), Used: usedAt(a.Used),
 		})
 	}
 	return out, nil
@@ -896,46 +564,28 @@ func (s *Source) migrate() {
 		}
 		var list []accountEntry
 		s.storage.get(accountsKey, &list)
-		given := tokenIn(s.Setting("mediaUserToken"))
-		if given != "" && notAToken.MatchString(given) {
-			given = ""
-		}
 		var p profile
 		s.storage.get(profileKey, &p)
 		inUse := s.userToken()
 		kept := legacyFromWrapper{}
 		haveKept := s.storage.get(wrapperAcctKey, &kept)
-		mode := sourceMode(s.Setting("source"))
-		if mode == "" {
-			mode = sourceMode(s.Setting("wrapperMode"))
-		}
-		remoteURL := strings.TrimRight(strings.TrimSpace(s.Setting("wrapper")), "/")
-		remoteKey := strings.TrimSpace(s.Setting("wrapperKey"))
 		named := strings.TrimSpace(s.Setting("wrapperAccount"))
-		for i := range list {
-			if list[i].ID == "" {
-				list[i].ID = uuid()
+		var filtered []accountEntry
+		for _, a := range list {
+			if a.Method != SignInMethodBuiltin {
+				continue
 			}
-			if list[i].Method == "" {
-				if remoteURL != "" && list[i].Token != "" {
-					list[i].Method = SignInMethodRemoteToken
-					list[i].WrapperURL, list[i].WrapperKey = remoteURL, remoteKey
-				} else {
-					list[i].Method = SignInMethodWeb
-					if given != "" && list[i].Token == given {
-						list[i].Method = SignInMethodToken
-					}
-				}
+			if a.ID == "" {
+				a.ID = uuid()
 			}
+			filtered = append(filtered, a)
 		}
+		list = filtered
 		oldCurrent := s.current()
 		current := ""
 		upsert := func(entry accountEntry) accountEntry {
 			for i := range list {
-				if list[i].Method == entry.Method && entry.Selector != "" && list[i].Selector == entry.Selector && endpointSame(list[i], entry.Method, entry.WrapperURL) {
-					return list[i]
-				}
-				if list[i].Method == entry.Method && entry.Token != "" && list[i].Token == entry.Token {
+				if list[i].Method == entry.Method && entry.Selector != "" && list[i].Selector == entry.Selector {
 					return list[i]
 				}
 			}
@@ -951,14 +601,7 @@ func (s *Source) migrate() {
 			if oldPick, ok := strings.CutPrefix(oldCurrent, "wrapper:"); ok && oldPick != "" {
 				pick = oldPick
 			}
-			method := SignInMethodRemote
-			if mode == SignInMethodBuiltin || mode == "local" || mode == "" && remoteURL == "" {
-				method = SignInMethodBuiltin
-			}
-			entry := accountEntry{Method: method, Selector: pick, Used: s.now()}
-			if method == SignInMethodRemote {
-				entry.WrapperURL, entry.WrapperKey = remoteURL, remoteKey
-			}
+			entry := accountEntry{Method: SignInMethodBuiltin, Selector: pick, Used: s.now()}
 			if kept.Name != "" && !instanceID.MatchString(kept.Name) && !strings.EqualFold(kept.Name, kept.Region) {
 				entry.AppleID = kept.Name
 			}
@@ -966,67 +609,10 @@ func (s *Source) migrate() {
 			entry.Storefront = firstNonEmptyString(s.storage.getString(storefrontKey), kept.Region)
 			entry = upsert(entry)
 			current = entry.choiceID()
-			s.storage.set(wrapperAcctKey, fromWrapper{
-				AccountID: entry.ID,
-				Of:        wrapperOfAccount(entry),
-				Token:     inUse,
-				Next:      kept.Next,
-			})
-		} else if inUse != "" {
-			var entry *accountEntry
-			for i := range list {
-				if list[i].Token == inUse {
-					entry = &list[i]
-					break
-				}
-			}
-			if entry == nil {
-				e := accountEntry{ID: uuid(), Token: inUse, Method: SignInMethodWeb}
-				if remoteURL != "" {
-					e.Method, e.WrapperURL, e.WrapperKey = SignInMethodRemoteToken, remoteURL, remoteKey
-				} else if given == inUse {
-					e.Method = SignInMethodToken
-				}
-				list = append(list, e)
-				entry = &list[len(list)-1]
-			}
-			entry.Name, entry.ImageURL = firstNonEmptyString(entry.Name, p.Name), firstNonEmptyString(entry.ImageURL, p.ImageURL)
-			entry.Storefront = firstNonEmptyString(entry.Storefront, s.storage.getString(storefrontKey))
-			entry.Used = s.now()
-			current = entry.choiceID()
-		}
-
-		// A configured remote wrapper becomes a remote-wrapper account even when
-		// nothing signed in with it yet; its selector empty means the wrapper's
-		// only or first account, as adding one does now.
-		if remoteURL != "" {
-			selector := ""
-			if mode == "remote" {
-				selector = named
-			}
-			upsert(accountEntry{Method: SignInMethodRemote, WrapperURL: remoteURL, WrapperKey: remoteKey, Selector: selector})
-		} else if named != "" && inUse == "" {
-			method := SignInMethodRemote
-			if mode == "local" {
-				method = SignInMethodBuiltin
-			}
-			upsert(accountEntry{Method: method, Selector: named})
-		}
-		if given != "" && given != inUse {
-			if remoteURL != "" {
-				upsert(accountEntry{Method: SignInMethodRemoteToken, WrapperURL: remoteURL, WrapperKey: remoteKey, Token: given})
-			} else {
-				upsert(accountEntry{Method: SignInMethodToken, Token: given})
-			}
+			s.setNativeToken(entry.ID, inUse)
 		}
 		if current == "" {
-			if own, ok := strings.CutPrefix(oldCurrent, "own:"); ok {
-				for _, a := range list {
-					if a.ID == own {
-						current = a.choiceID()
-					}
-				}
-			} else if strings.HasPrefix(oldCurrent, accountPrefix) {
+			if strings.HasPrefix(oldCurrent, accountPrefix) {
 				for _, a := range list {
 					if a.choiceID() == oldCurrent {
 						current = oldCurrent
@@ -1040,7 +626,7 @@ func (s *Source) migrate() {
 		} else if strings.HasPrefix(oldCurrent, "own:") || strings.HasPrefix(oldCurrent, "wrapper:") {
 			s.storage.remove(currentKey)
 		}
-		s.storage.remove(givenTokenKey, wrapperUsedKey)
+		s.storage.remove(givenTokenKey, wrapperUsedKey, wrapperAcctKey)
 		s.storage.set(accountsVersionKey, "2")
 		s.settings.remove("mediaUserToken", "wrapperAccount", "wrapper", "wrapperKey", "source", "wrapperMode")
 	})
@@ -1151,7 +737,7 @@ func (s *Source) account() (*music.Account, error) {
 		s.snapshot(p, sf)
 	}
 	id := s.current()
-	return &music.Account{ID: id, Name: name, ImageURL: p.ImageURL, Shared: hasEntry && wrapperSuppliesToken(cur.Method)}, nil
+	return &music.Account{ID: id, Name: name, ImageURL: p.ImageURL}, nil
 }
 
 // snapshot keeps what the list shows of the current account, as it's now.

@@ -2,8 +2,9 @@ package player
 
 import (
 	"context"
+	"strings"
 
-	engine "github.com/AMDL-Web/amcore-go/player"
+	engine "github.com/SyngUp/amcore-hiro-go/player"
 
 	"ringo/internal/music"
 )
@@ -47,9 +48,14 @@ func musicInfo(st *engine.StreamInfo) *music.Stream {
 	}
 }
 
+func isLiveStream(t music.Track, st *music.Stream) bool {
+	return strings.HasPrefix(t.ID, "ra.") || (st != nil && st.Quality == "live")
+}
+
 // trackRequest converts what Ringo's source resolved into the engine's open
 // request. Ringo has no per-request headers; the source's loopback serves the
-// stream it resolved.
+// stream it resolved. Live radio streams leave Quality empty so the engine
+// streams them continuously without writing them to the song cache.
 func trackRequest(t music.Track, quality string, st *music.Stream, key string) engine.TrackRequest {
 	format := engine.Format{}
 	var info *engine.StreamInfo
@@ -60,8 +66,12 @@ func trackRequest(t music.Track, quality string, st *music.Stream, key string) e
 		format.SampleRate = st.SampleRate
 		format.BitDepth = st.BitDepth
 	}
+	reqQuality := quality
+	if isLiveStream(t, st) {
+		reqQuality = ""
+	}
 	return engine.TrackRequest{
-		Key: key, TrackID: t.ID, CacheID: t.ID, Quality: quality,
+		Key: key, TrackID: t.ID, CacheID: t.ID, Quality: reqQuality,
 		URL: url, ExpectedDuration: t.Length(), Info: info, Format: format,
 	}
 }

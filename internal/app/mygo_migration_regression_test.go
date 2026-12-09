@@ -261,7 +261,7 @@ func TestMyGoDiagnosticsAllViewsAndIdleSettlement(t *testing.T) {
 	sa.library.account = &music.Account{ID: "u1", Name: "Listener"}
 	sa.library.accountAsked = true
 	st := ui.NewTester(sa.settingsView, 780, 640)
-	for _, pg := range []string{"general", "account", "playback", "advanced", "add-account", "edit-account"} {
+	for _, pg := range []string{"general", "account", "playback", "advanced", "add-account", "devices"} {
 		sa.settingsPage.Set(pg)
 		settled(st)
 		assertCleanDiagnostics(t, "settings:"+pg, st)

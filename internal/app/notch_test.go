@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AMDL-Web/amcore-go/player/audio"
+	"github.com/SyngUp/amcore-hiro-go/player/audio"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 

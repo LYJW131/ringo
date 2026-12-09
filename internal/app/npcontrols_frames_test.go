@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/AMDL-Web/amcore-go/player/audio"
+	"github.com/SyngUp/amcore-hiro-go/player/audio"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -291,21 +291,35 @@ func TestNowPlayingControlsFrames(t *testing.T) {
 }
 
 // With MM_FRAMES set, saves the foot of Up Next, under the last songs
-// queued: with AutoPlay off and on, and with nothing after the song
-// playing.
+// queued: with AutoPlay off and on, with nothing after the song playing, and
+// with AutoPlay candidates lined up underneath.
 func TestQueueFootFrames(t *testing.T) {
 	dir := framesDir(t)
 	defer i18n.SetLanguage(i18n.English)
 	i18n.SetLanguage(i18n.Chinese)
 	for _, s := range []struct {
-		name     string
-		autoplay bool
-		songs    int
-	}{{"off", false, 5}, {"on", true, 5}, {"last", true, 1}} {
+		name       string
+		autoplay   bool
+		songs      int
+		candidates int
+	}{
+		{"off", false, 5, 0},
+		{"on", true, 5, 0},
+		{"last", true, 1, 0},
+		{"last-candidates", true, 1, 4},
+	} {
 		a := newTestApp()
+		ch := posts(a)
 		a.account = &music.Account{ID: "1", Name: "Alex"}
 		a.settings.Autoplay = s.autoplay
-		a.pl.Cue(framesTracks(a)[:s.songs])
+		all := framesTracks(a)
+		a.pl.Cue(all[:s.songs])
+		if s.candidates > 0 {
+			cands := append([]music.Track(nil), all[s.songs:min(s.songs+s.candidates, len(all))]...)
+			fake(a).autoplay = func([]string) ([]music.Track, error) { return cands, nil }
+			a.pl.SyncAutoplay()
+			until(t, ch, func() bool { return len(a.pl.AutoplayQueue()) == len(cands) })
+		}
 		a.pl.SetLyrics(nil)
 		a.pl.Hold(61 * time.Second)
 		a.nowPlaying.Set(true)
@@ -323,7 +337,11 @@ func TestQueueFootFrames(t *testing.T) {
 		const scale, w = 2, 1440
 		left := npSideX(w) + 440 + 72
 		img := tt.Image()
-		crop := image.Rect(int((left-24)*scale), int(max(foot.Y-150, 0)*scale), int((w-npSideX(w)+24)*scale), min(int((foot.Y+foot.H+60)*scale), img.Bounds().Max.Y))
+		below := float32(60)
+		if s.candidates > 0 {
+			below = 340
+		}
+		crop := image.Rect(int((left-24)*scale), int(max(foot.Y-150, 0)*scale), int((w-npSideX(w)+24)*scale), min(int((foot.Y+foot.H+below)*scale), img.Bounds().Max.Y))
 		saveFrame(t, dir, "npc-queue-foot-"+s.name+".png", img.SubImage(crop))
 	}
 }

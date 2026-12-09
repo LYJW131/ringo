@@ -1,6 +1,7 @@
 package app
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,8 +12,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	"github.com/AMDL-Web/amcore-go/player/audio"
-	"ringo/internal/applemusic"
+	"github.com/SyngUp/amcore-hiro-go/player/audio"
 	"ringo/internal/i18n"
 	"ringo/internal/music"
 	"ringo/internal/player"
@@ -67,23 +67,15 @@ type app struct {
 	history []route
 	forward []route // the pages gone back from, the last first to go to
 
-	accountOpen *ui.Signal[bool] // the dropdown of the account row shows
-	signIn      signInDialog     // signing in to a source
-	adding      addingAccount    // adding an account, in the settings
-	// signInWin is the window of Apple's sign-in page, while it shows. Main
-	// thread only.
-	signInWin *mygo.Window
-	// signInOver is the window the sign-in dialog is in, for the sign-in page
-	// to open over: the settings window's, if asked there. Set on the main
-	// thread, read on the source's.
-	signInOver    *atomic.Pointer[mygo.Window]
-	uiCtx         *atomic.Pointer[ui.Context]   // context of a window, for opening the wrapper's sign-in page
+	accountOpen   *ui.Signal[bool]              // the dropdown of the account row shows
+	signIn        signInDialog                  // signing in to a source
+	adding        addingAccount                 // adding an account, in the settings
+	uiCtx         *atomic.Pointer[ui.Context]   // context of a window
 	naming        nameDialog                    // the name of a playlist asked for
 	deleting      deleteDialog                  // whether to delete a playlist, asked
 	toast         string                        // a message to show once
 	shownToastRev int                           // toastRev already shown in the main window
 	settingText   map[string]*ui.Signal[string] // the text settings, as being typed
-	nativeRuntime applemusic.NativeRuntimeProgress
 
 	trackScroll   *ui.ScrollState
 	trackListView listView
@@ -314,7 +306,6 @@ func Run() error {
 		return nil
 	}
 	a := &app{
-		signInOver:  new(atomic.Pointer[mygo.Window]),
 		settingText: map[string]*ui.Signal[string]{},
 		queueAt:     -1,
 		cacheUsed:   -1,
@@ -337,6 +328,9 @@ func Run() error {
 		a.pl = player.New(a.post)
 		a.pl.Quiet = func(fn func()) { mygo.RunOnMain(fn) }
 		a.pl.Source = a.src
+		if sc, ok := a.src.(interface{ StreamHTTPClient() *http.Client }); ok {
+			a.pl.SetHTTPClient(sc.StreamHTTPClient())
+		}
 		a.pl.Failed = a.sourceFailed
 		a.pl.Quality = func() string { return a.settings.quality() }
 		a.pl.Normalize = func() bool { return a.settings.Normalize }

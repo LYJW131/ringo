@@ -7,325 +7,235 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/AMDL-Web/amcore-go/amhelper"
-	"github.com/AMDL-Web/amcore-go/wrapperhost"
+	amcore "github.com/SyngUp/amcore-hiro-go"
+	"github.com/SyngUp/amcore-hiro-go/amhelper"
 
 	"ringo/internal/i18n"
+	"ringo/internal/music"
 )
 
-// amhelper takes the encryption off Apple's audio as it comes, the AAC with
-// the key the source got (playback.go) and the ALAC with a wrapper's
-// (lossless.go), and serves it on this machine as a fragmented MP4 the app
-// plays itself. It also keeps private playlists' covers (artwork.go). It
-// runs in this process, and is still asked over HTTP on 127.0.0.1, as the
-// player fetches what it serves from there.
-//
-// wrapperhost chooses the wrapper amhelper works through: a remote
-// wrapper-manager, or the local native-lite runtime (with macOS amdl-vz
-// fallback). The local one boots only when a wrapper operation needs it and
-// stops after its idle minutes; amhelper itself still answers AAC and covers
-// without either.
+// amhelper decrypts Apple Music streams in-process (FairPlay & Live Radio
+// directly via *amcore.Manager) and serves them locally on 127.0.0.1 for the
+// player. It also caches private playlist covers and iCloud uploads.
 
-// helperServer is a running amhelper; tests stand one in.
+// helperServer is a running amhelper; tests may stand one in.
 type helperServer interface {
 	Base() string
 	Close() error
-	SetWrapper(wrapperURL, wrapperKey string) error
+	SetEngine(engine amhelper.FairPlayEngine)
+	RoundTripper() http.RoundTripper
 }
 
-func startHelper(cfg amhelper.Config) (helperServer, error) { return amhelper.Start(cfg) }
+func startHelper(cfg amhelper.Config) (helperServer, error) { return amhelper.StartInProcess(cfg) }
 
-func wrapperArtifactRoots() []string {
-	exe, err := os.Executable()
-	if err != nil {
-		return nil
-	}
-	exeDir := filepath.Dir(exe)
-	// Linux and Windows ship resources next to the executable; in Ringo.app on
-	// macOS the executable is Contents/MacOS/Ringo and resources live under
-	// Contents/Resources.
-	return []string{
-		exeDir,
-		filepath.Clean(filepath.Join(exeDir, "..", "Resources")),
-	}
+// helperTransport dispatches requests targeting amhelper.InProcessHost directly
+// to the in-process amhelper http.Handler (zero 127.0.0.1 TCP loopback), and
+// forwards all other hosts to base (or http.DefaultTransport).
+type helperTransport struct {
+	s    *Source
+	base http.RoundTripper
 }
 
-// localWrapperArtifactRoots returns the artifact roots for the built-in local
-// wrapper, preferring a verified on-demand runtime under DataDir and otherwise
-// mirroring any bundled native-runtime into DataDir on Windows so the running
-// helper never locks the install directory against self-updates.
-func (s *Source) localWrapperArtifactRoots() []string {
-	if pin, ok := currentNativeRuntimePin(); ok {
-		if root := installedNativeRuntimeRoot(nativeRuntimeGOOS, s.dataDir, pin); root != "" {
-			return prependUniqueRoot(root, wrapperArtifactRootsFn())
-		}
-	}
-	s.nativeMirrorOnce.Do(func() {
-		s.nativeMirrorRoot = mirrorNativeRuntime(nativeMirrorGOOS, s.dataDir, wrapperArtifactRootsFn())
-	})
-	return s.nativeMirrorRoot
+func (s *Source) newHelperTransport(base http.RoundTripper) http.RoundTripper {
+	return &helperTransport{s: s, base: base}
 }
 
-// wrapperConfigFor is the wrapper of one account: its own remote endpoint,
-// the built-in local wrapper, or none for an AAC account. DataDir and the
-// artifact roots are the source's either way.
-func (s *Source) wrapperConfigFor(a accountEntry) wrapperhost.Config {
-	cfg := wrapperhost.Config{
-		DataDir:       s.dataDir,
-		ArtifactRoots: wrapperArtifactRoots(),
-		Mode:          "none",
-	}
-	switch a.Method {
-	case SignInMethodRemote, SignInMethodRemoteToken:
-		cfg.Mode = "remote"
-		cfg.RemoteURL = strings.TrimRight(strings.TrimSpace(a.WrapperURL), "/")
-		cfg.RemoteKey = strings.TrimSpace(a.WrapperKey)
-	case SignInMethodBuiltin:
-		cfg.Mode = "local"
-		cfg.ArtifactRoots = s.localWrapperArtifactRoots()
-		cfg.LocalAccount = firstNonEmptyString(a.Selector, a.AppleID)
-	}
-	return cfg
-}
-
-// sourceMode is the wrapper mode kept before accounts carried their own
-// methods. Migration reads it; new settings no longer have one.
-func sourceMode(v string) string {
-	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "local":
-		return "local"
-	case "remote":
-		return "remote"
-	default:
-		return ""
-	}
-}
-
-// wrapperHost is the source's one wrapper host, made when first needed so
-// tests can stand amhelper in before then.
-func (s *Source) wrapperHost() (*wrapperhost.Host, error) {
-	s.wrapperHostMu.Lock()
-	defer s.wrapperHostMu.Unlock()
-	if s.wrapperHostV != nil {
-		return s.wrapperHostV, nil
-	}
-	client := *s.client
-	h, err := wrapperhost.New(wrapperhost.Options{
-		HTTPClient: &client,
-		StartAmhelper: func(cfg amhelper.Config) (wrapperhost.AmhelperServer, error) {
-			helper, err := s.startHelper(cfg)
-			if err != nil {
+func (t *helperTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req != nil && req.URL != nil && strings.EqualFold(req.URL.Hostname(), amhelper.InProcessHost) {
+		t.s.helperMu.Lock()
+		h := t.s.helper
+		t.s.helperMu.Unlock()
+		if h == nil {
+			if _, err := t.s.helperBase(); err != nil {
 				return nil, err
 			}
-			return helper, nil
-		},
-	})
-	if err != nil {
-		return nil, err
-	}
-	s.wrapperHostV = h
-	return h, nil
-}
-
-// configureWrapperFor points the host and a running amhelper at the wrapper of
-// a. It is passive for a remote endpoint and doesn't boot the local VM.
-func (s *Source) configureWrapperFor(a accountEntry) (*wrapperhost.Host, error) {
-	h, err := s.wrapperHost()
-	if err != nil {
-		return nil, err
-	}
-	if err := h.Configure(s.wrapperConfigFor(a)); err != nil {
-		return nil, err
-	}
-	return h, nil
-}
-
-const builtinLoginHoldTTL = 5 * time.Minute
-
-func (s *Source) holdBuiltinLogin(h *wrapperhost.Host) {
-	s.builtinLoginMu.Lock()
-	defer s.builtinLoginMu.Unlock()
-	if s.builtinLoginTimer != nil {
-		s.builtinLoginTimer.Stop()
-	}
-	if !s.pendingBuiltinLogin {
-		s.pendingBuiltinLogin = true
+			t.s.helperMu.Lock()
+			h = t.s.helper
+			t.s.helperMu.Unlock()
+		}
 		if h != nil {
-			s.builtinLoginRelease = h.HoldBusy()
+			if rt := h.RoundTripper(); rt != nil {
+				return rt.RoundTrip(req)
+			}
 		}
 	}
-	s.builtinLoginTimer = time.AfterFunc(builtinLoginHoldTTL, func() {
-		s.releaseBuiltinLogin()
-		_, _ = s.configureCurrentWrapper()
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	return base.RoundTrip(req)
+}
+
+// StreamHTTPClient returns an http.Client for the audio player that routes
+// in-process amhelper URLs directly without opening a 127.0.0.1 loopback socket.
+func (s *Source) StreamHTTPClient() *http.Client {
+	return &http.Client{Transport: s.newHelperTransport(nil)}
+}
+
+// nativeEngine returns the lazily-opened in-process *amcore.Manager storing
+// native Apple ID sessions under <dataDir>/native.
+func (s *Source) nativeEngine() (*amcore.Manager, error) {
+	s.engineMu.Lock()
+	defer s.engineMu.Unlock()
+	if s.engine != nil {
+		return s.engine, nil
+	}
+	// Let amcore use its own pooled Store HTTP client in production (avoiding
+	// Ringo's AMP-only redirect policy and default 2-conn idle pool). Preserve
+	// a test-injected Transport when present.
+	var nativeHTTP *http.Client
+	if s.client != nil && s.client.Transport != nil {
+		if _, isProdHelper := s.client.Transport.(*helperTransport); !isProdHelper {
+			timeout := s.client.Timeout
+			if timeout <= 0 {
+				timeout = 30 * time.Second
+			}
+			nativeHTTP = &http.Client{
+				Transport: s.client.Transport,
+				Timeout:   timeout,
+			}
+		}
+	}
+	mgr, err := amcore.Open(filepath.Join(s.dataDir, "native"), amcore.ManagerOptions{
+		KeyCacheDir: filepath.Join(s.dataDir, "lossless", "keys"),
+		HTTPClient:  nativeHTTP,
+		AMPClient:   s.sharedAMPClient(),
 	})
-}
-
-func (s *Source) releaseBuiltinLogin() {
-	s.builtinLoginMu.Lock()
-	release := s.builtinLoginRelease
-	timer := s.builtinLoginTimer
-	s.pendingBuiltinLogin = false
-	s.builtinLoginRelease = nil
-	s.builtinLoginTimer = nil
-	s.builtinLoginMu.Unlock()
-	if timer != nil {
-		timer.Stop()
-	}
-	if release != nil {
-		release()
-	}
-}
-
-func (s *Source) isBuiltinLoginPending() bool {
-	s.builtinLoginMu.Lock()
-	defer s.builtinLoginMu.Unlock()
-	return s.pendingBuiltinLogin
-}
-
-// configureCurrentWrapper points the host at the current account's wrapper,
-// or at none for an AAC account and while signed out. While a built-in wrapper
-// 2FA login is waiting for its verification code, the local wrapper stays
-// configured so the VM isn't stopped before SubmitCode arrives.
-func (s *Source) configureCurrentWrapper() (*wrapperhost.Host, error) {
-	if s.isBuiltinLoginPending() {
-		return s.wrapperHost()
-	}
-	a, ok := s.currentAccount()
-	if !ok {
-		return s.configureWrapperFor(accountEntry{})
-	}
-	return s.configureWrapperFor(a)
-}
-
-func (s *Source) configuredWrapperHost() (*wrapperhost.Host, error) {
-	return s.configureCurrentWrapper()
-}
-
-func (s *Source) wrapperMode() string {
-	a, ok := s.currentAccount()
-	if !ok || !methodUsesWrapper(a.Method) {
-		return "none"
-	}
-	h, err := s.configuredWrapperHost()
 	if err != nil {
-		if a.Method == SignInMethodRemote || a.Method == SignInMethodRemoteToken {
-			return "remote"
+		return nil, err
+	}
+	s.engine = mgr
+	return mgr, nil
+}
+
+// configureCurrentEngine synchronizes the active native account selector and
+// attaches or detaches the in-process FairPlay engine on any running amhelper.
+func (s *Source) configureCurrentEngine() error {
+	a, ok := s.currentAccount()
+	useNative := ok && a.Method == SignInMethodBuiltin
+	var eng amhelper.FairPlayEngine
+	if useNative {
+		m, err := s.nativeEngine()
+		if err != nil {
+			return err
 		}
-		return "none"
+		if sel := firstNonEmptyString(a.Selector, a.AppleID); sel != "" {
+			_ = m.SetDefault(sel)
+		}
+		eng = m
 	}
-	return h.Mode()
+	s.helperMu.Lock()
+	h := s.helper
+	s.helperMu.Unlock()
+	if h != nil {
+		h.SetEngine(eng)
+	}
+	return nil
 }
 
-// accountLossless says whether the account can play lossless: a remote
-// account with an endpoint, or a built-in one on a machine with the local
-// wrapper's artifacts.
+// accountLossless reports whether the account supports native FairPlay lossless/Atmos.
 func (s *Source) accountLossless(a accountEntry) bool {
-	switch a.Method {
-	case SignInMethodRemote, SignInMethodRemoteToken:
-		return strings.TrimSpace(a.WrapperURL) != ""
-	case SignInMethodBuiltin:
-		h, err := s.wrapperHost()
-		return err == nil && (h.LocalSupported() || s.canInstallNativeRuntime())
-	}
-	return false
+	return a.Method == SignInMethodBuiltin
 }
 
-// HasWrapper says whether the current account can play through a wrapper.
+// HasWrapper reports whether the current account can play lossless/Atmos natively.
 func (s *Source) HasWrapper() bool {
 	a, ok := s.currentAccount()
-	return ok && methodUsesWrapper(a.Method) && s.accountLossless(a)
+	return ok && s.accountLossless(a)
 }
 
-// hasWrapper says whether the current account can play through a wrapper.
 func (s *Source) hasWrapper() bool { return s.HasWrapper() }
 
-// localizeWrapperMessage turns known English wrapperhost/wrapper errors into
-// localized messages.
-func localizeWrapperMessage(msg string) string {
+// nativeError maps amcore sentinel errors into user-facing localized errors.
+func nativeError(err error) error {
+	if err == nil {
+		return nil
+	}
 	switch {
-	case msg == "the wrapper holds no ready account":
-		return i18n.T("The wrapper holds no ready account.")
-	case strings.HasPrefix(msg, "the wrapper holds no account "):
-		name := strings.TrimPrefix(msg, "the wrapper holds no account ")
-		return i18n.Tf("The wrapper holds no account %s.", name)
-	case msg == "no wrapper configured and local virtualization is unavailable":
-		return i18n.T("No wrapper is configured and the built-in wrapper isn't available on this machine.")
-	case msg == "local amdl-vz binary or vz-runtime artifacts not found",
-		msg == "local wrapper runtime artifacts not found":
-		return i18n.T("The built-in wrapper runtime files weren't found.")
-	case msg == "wrapper returned empty token":
-		return i18n.T("The wrapper didn't return a token.")
-	case msg == "login session not found or expired":
-		return i18n.T("The sign-in session expired. Try again.")
-	case strings.Contains(msg, "no pending login for this account"):
-		return i18n.T("The verification session expired. Click Sign In to start again.")
-	case msg == "can't reach the wrapper; check the wrapper address and key":
-		return i18n.T("Couldn't reach the wrapper. Check the address and key.")
-	case msg == "wrapper rejected the key":
-		return i18n.T("The wrapper rejected the key.")
-	case msg == "enter the wrapper address":
-		return i18n.T("Enter the wrapper address")
-	case msg == "wrapper address must start with http:// or https://":
-		return i18n.T("The wrapper address has to start with http:// or https://")
-	case msg == "invalid wrapper address":
-		return i18n.T("That wrapper address isn't valid.")
+	case errors.Is(err, amcore.ErrSessionExpired):
+		return fail("signIn", i18n.T("Your Apple ID session expired. Sign in again."))
+	case errors.Is(err, amcore.ErrReauthRequired):
+		return fail("reauth", i18n.T("Apple requires a fresh Apple ID sign-in before viewing or unbinding authorized devices. Normal playback is unaffected — sign in again to continue."))
+	case errors.Is(err, amcore.ErrDeviceLimitReached):
+		return fail("deviceLimit", i18n.T("This Apple ID reached Apple's 10-device limit (3058). Open Manage Devices in Account settings to unbind an old device."))
+	case errors.Is(err, amcore.ErrInvalidTwoStepCode):
+		return fail("signIn", i18n.T("Invalid verification code. Try again."))
+	case errors.Is(err, amcore.ErrLoginSessionNotFound):
+		return fail("signIn", i18n.T("The verification session expired. Click Sign In to start again."))
+	case errors.Is(err, amcore.ErrCredentialsUnusable):
+		return fail("setup", i18n.T("Enter your Apple ID and password"))
+	case errors.Is(err, amcore.ErrAuthenticationFailed):
+		return fail("signIn", err.Error())
+	case errors.Is(err, amcore.ErrNoAccount), errors.Is(err, amcore.ErrAccountNotFound):
+		return fail("signIn", i18n.T("Sign in with your Apple ID again."))
 	}
-	return msg
-}
-
-// wrapperHostError gives a wrapper host error the kind the app acts on.
-func wrapperHostError(err error) error {
-	var he *wrapperhost.Error
-	if !errors.As(err, &he) {
-		return err
-	}
-	return fail(he.Code, localizeWrapperMessage(he.Message))
-}
-
-// ensureWrapper starts the local wrapper when it's the active one; a remote
-// one is only named, not woken, here.
-func (s *Source) ensureWrapper(ctx context.Context) error {
-	if a, ok := s.currentAccount(); ok && a.Method == SignInMethodBuiltin {
-		if err := s.ensureNativeRuntime(ctx); err != nil {
-			return fail("setup", i18n.Tf("Couldn't download the built-in wrapper component: %s", err.Error()))
-		}
-	}
-	h, err := s.configuredWrapperHost()
-	if err != nil {
-		return err
-	}
-	_, err = h.Endpoint(ctx)
 	return err
 }
 
-// helperBase is amhelper's address, starting it if it isn't running. The
-// wrapper host keeps the same server pointed at the active wrapper as the
-// settings change.
+// helperBase returns amhelper's loopback URL, starting it on demand.
 func (s *Source) helperBase() (string, error) {
-	h, err := s.configuredWrapperHost()
+	s.helperMu.Lock()
+	if s.helper != nil {
+		base := s.helper.Base()
+		s.helperMu.Unlock()
+		return base, nil
+	}
+	s.helperMu.Unlock()
+
+	var eng amhelper.FairPlayEngine
+	if a, ok := s.currentAccount(); ok && a.Method == SignInMethodBuiltin {
+		m, err := s.nativeEngine()
+		if err != nil {
+			return "", err
+		}
+		if sel := firstNonEmptyString(a.Selector, a.AppleID); sel != "" {
+			_ = m.SetDefault(sel)
+		}
+		eng = m
+	}
+
+	s.helperMu.Lock()
+	defer s.helperMu.Unlock()
+	if s.helper != nil {
+		return s.helper.Base(), nil
+	}
+	h, err := s.startHelper(amhelper.Config{
+		Engine:  eng,
+		Cache:   filepath.Join(s.dataDir, "lossless"),
+		Covers:  filepath.Join(s.dataDir, "covers"),
+		Uploads: filepath.Join(s.dataDir, "uploads"),
+	})
 	if err != nil {
 		return "", err
 	}
-	return h.AmhelperBase()
+	s.helper = h
+	return h.Base(), nil
 }
 
 // warmHelper starts amhelper ahead of the first song.
 func (s *Source) warmHelper() {
-	s.spawn(func() { s.helperBase() })
+	s.spawn(func() { _, _ = s.helperBase() })
 }
 
 func (s *Source) stopHelper() {
-	s.wrapperHostMu.Lock()
-	h := s.wrapperHostV
-	s.wrapperHostV = nil
-	s.wrapperHostMu.Unlock()
+	s.helperMu.Lock()
+	h := s.helper
+	s.helper = nil
+	s.helperMu.Unlock()
 	if h != nil {
-		h.Close()
+		_ = h.Close()
+	}
+
+	s.engineMu.Lock()
+	eng := s.engine
+	s.engine = nil
+	s.engineMu.Unlock()
+	if eng != nil {
+		_ = eng.Close()
 	}
 }
 
@@ -334,10 +244,8 @@ type helperAnswer struct {
 	body   []byte
 }
 
-// ok says whether amhelper answered 2xx.
 func (a *helperAnswer) ok() bool { return a.status/100 == 2 }
 
-// helperError is what amhelper answers when it fails: {code, message}.
 type helperError struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
@@ -345,11 +253,10 @@ type helperError struct {
 
 func (a *helperAnswer) err() helperError {
 	var e helperError
-	json.Unmarshal(a.body, &e)
+	_ = json.Unmarshal(a.body, &e)
 	return e
 }
 
-// helperDo asks amhelper, with v as JSON if there is one.
 func (s *Source) helperDo(method, u string, v any) (*helperAnswer, error) {
 	var rd io.Reader
 	if v != nil {
@@ -376,4 +283,106 @@ func (s *Source) helperDo(method, u string, v any) (*helperAnswer, error) {
 		return nil, err
 	}
 	return &helperAnswer{res.StatusCode, b}, nil
+}
+
+func (s *Source) ensureNativeToken(ctx context.Context, selector string, forceRefresh bool) (amcore.Token, error) {
+	eng, err := s.nativeEngine()
+	if err != nil {
+		return amcore.Token{}, err
+	}
+	tok, err := eng.MediaUserToken(ctx, strings.TrimSpace(selector), forceRefresh)
+	if err != nil {
+		return amcore.Token{}, nativeError(err)
+	}
+	return tok, nil
+}
+
+func (s *Source) nativeSelectorFor(choiceID string) (string, error) {
+	s.migrate()
+	if strings.TrimSpace(choiceID) == "" {
+		if a, ok := s.currentAccount(); ok && a.Method == SignInMethodBuiltin {
+			return firstNonEmptyString(a.Selector, a.AppleID), nil
+		}
+		return "", fail("signIn", i18n.T("Sign in with your Apple ID first."))
+	}
+	if a, ok := s.accountByChoiceID(choiceID); ok {
+		return firstNonEmptyString(a.Selector, a.AppleID), nil
+	}
+	return strings.TrimSpace(choiceID), nil
+}
+
+// SubscriptionStatus queries the Apple Music subscription status for choiceID.
+func (s *Source) SubscriptionStatus(choiceID string) (*music.SubscriptionStatus, error) {
+	sel, err := s.nativeSelectorFor(choiceID)
+	if err != nil {
+		return nil, err
+	}
+	eng, err := s.nativeEngine()
+	if err != nil {
+		return nil, err
+	}
+	st, err := eng.SubscriptionStatus(s.ctx, sel)
+	if err != nil {
+		return nil, nativeError(err)
+	}
+	return &music.SubscriptionStatus{
+		Active:    st.Active,
+		State:     st.State,
+		RawStatus: st.RawStatus,
+		ExpiresAt: st.ExpiresAt,
+		Reason:    st.Reason,
+	}, nil
+}
+
+// ListDeviceSlots lists all remote device slots bound to choiceID (10 max).
+func (s *Source) ListDeviceSlots(choiceID string) (*music.DeviceSlotList, error) {
+	sel, err := s.nativeSelectorFor(choiceID)
+	if err != nil {
+		return nil, err
+	}
+	eng, err := s.nativeEngine()
+	if err != nil {
+		return nil, err
+	}
+	list, err := eng.ListDeviceSlots(s.ctx, sel)
+	if err != nil {
+		return nil, nativeError(err)
+	}
+	slots := make([]music.DeviceSlot, 0, len(list.Slots))
+	for _, sl := range list.Slots {
+		slots = append(slots, music.DeviceSlot{
+			GUID:            sl.GUID,
+			DeviceName:      sl.DeviceName,
+			ProductName:     sl.ProductName,
+			RegisterDate:    sl.RegisterDate,
+			UnlinkDisabled:  sl.UnlinkDisabled,
+			Removable:       sl.Removable,
+			DaysRemaining:   sl.DaysRemaining,
+			IsCurrentDevice: sl.IsCurrentDevice,
+		})
+	}
+	return &music.DeviceSlotList{
+		Total:          list.Total,
+		Limit:          list.Limit,
+		RemovableCount: list.RemovableCount,
+		LockedCount:    list.LockedCount,
+		AtLimit:        list.AtLimit,
+		Slots:          slots,
+	}, nil
+}
+
+// RemoveDeviceSlot unbinds a remote device slot by GUID from choiceID.
+func (s *Source) RemoveDeviceSlot(choiceID, guid string) error {
+	sel, err := s.nativeSelectorFor(choiceID)
+	if err != nil {
+		return err
+	}
+	eng, err := s.nativeEngine()
+	if err != nil {
+		return err
+	}
+	if err := eng.RemoveDeviceSlot(s.ctx, sel, strings.TrimSpace(guid)); err != nil {
+		return nativeError(err)
+	}
+	return nil
 }

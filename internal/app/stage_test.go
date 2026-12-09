@@ -66,6 +66,7 @@ func TestTimedLyricsReachTheStage(t *testing.T) {
 	a.pl = player.New(a.post)
 	a.pl.OnUI = a.bumpPlay
 	a.pl.Source = a.src
+	a.pl.Autoplay = func() bool { return a.settings.Autoplay }
 	a.pl.More = a.autoplay
 	fake(a).lyrics = func(string) (*music.Lyrics, error) {
 		return &music.Lyrics{Lines: []music.LyricLine{

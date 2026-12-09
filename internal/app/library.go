@@ -49,6 +49,11 @@ type library struct {
 	choicesAt            time.Time
 	switching, switchErr string
 
+	// subs caches per-account Apple Music subscription probes.
+	subs map[string]*subState
+	// devices holds state for the Settings -> Account -> Devices sub-page.
+	devices deviceSlotsState
+
 	mine, saved []music.Playlist // the listener's playlists: made, and saved
 	mineAt      time.Time        // when they were last asked for
 	mineGen     int              // bumped on playlist list mutations to drop stale loads
@@ -73,7 +78,9 @@ type library struct {
 	home        *music.Browse // the source's own Home
 	homeErr     string
 	homeLoading bool
-	homeAt      time.Time // when what the home page shows was asked for
+	homeAt      time.Time // when what the home page shows was successfully loaded
+	homeFailAt  time.Time // when the last Home load failed, for retry backoff
+	homeGen     int       // bumped on loadHome/forget to drop stale in-flight loads
 	// homeKept says home is what was kept from last time (pagecache.go),
 	// which stays if asking again fails.
 	homeKept bool
@@ -145,6 +152,7 @@ func (l *library) forget() {
 	l.mineGen++
 	l.pinGen++
 	l.likedGen++
+	l.homeGen++
 	l.forgetGen++
 	l.warm = newWarmQueue()
 }
@@ -199,12 +207,28 @@ func (a *app) problem(err error, msg string) string {
 	switch {
 	case errors.Is(err, music.ErrSignIn):
 		lib.needsSignIn = true
+		a.prefillCurrentAppleID()
 		a.bumpAccount()
 		if !lib.askedSignIn {
 			lib.askedSignIn = true
 			a.promptSignIn()
 		}
+		if reason := music.Reason(err); reason != "" {
+			return reason
+		}
 		return Tf("Sign in to %s to see this", lib.name())
+	case errors.Is(err, music.ErrDeviceLimit):
+		reason := music.Reason(err)
+		if reason == "" {
+			reason = T("This Apple ID reached Apple's 10-device limit. Manage devices in Account settings to unbind an old device.")
+		}
+		a.showToast(reason)
+		if lib.account != nil {
+			a.openDeviceSlots(lib.account.ID, lib.account.Name)
+		} else {
+			a.openAccountSettings()
+		}
+		return reason
 	case errors.Is(err, music.ErrSetup):
 		lib.needsSetup, lib.setupReason = true, music.Reason(err)
 		a.bumpAccount()
@@ -234,7 +258,18 @@ func (a *app) actionFailed(err error, msg string) {
 	log.Printf("%s: %v", msg, err)
 	switch {
 	case errors.Is(err, music.ErrSignIn):
+		a.prefillCurrentAppleID()
 		a.promptSignIn()
+	case errors.Is(err, music.ErrDeviceLimit):
+		reason := music.Reason(err)
+		if reason != "" {
+			a.showToast(reason)
+		}
+		if a.library.account != nil {
+			a.openDeviceSlots(a.library.account.ID, a.library.account.Name)
+		} else {
+			a.openAccountSettings()
+		}
 	case errors.Is(err, music.ErrSetup):
 		a.library.needsSetup, a.library.setupReason = true, music.Reason(err)
 		a.bumpAccount()

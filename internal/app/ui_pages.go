@@ -86,11 +86,11 @@ func (a *app) homePage() {
 		// None of this shows until Home is known to have nothing: the playlists,
 		// loaded first, would show here, then make way.
 		nothing := hk.nothing
+		if !loading && lib.homeErr != "" {
+			a.centered(lib.homeErr, func() { a.loadHome() })
+			return
+		}
 		if nothing && !loading {
-			if lib.homeErr != "" {
-				a.centered(lib.homeErr, func() { a.loadHome() })
-				return
-			}
 			a.emptyHome()
 			return
 		}
