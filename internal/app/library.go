@@ -78,7 +78,9 @@ type library struct {
 	home        *music.Browse // the source's own Home
 	homeErr     string
 	homeLoading bool
-	homeAt      time.Time // when what the home page shows was asked for
+	homeAt      time.Time // when what the home page shows was successfully loaded
+	homeFailAt  time.Time // when the last Home load failed, for retry backoff
+	homeGen     int       // bumped on loadHome/forget to drop stale in-flight loads
 	// homeKept says home is what was kept from last time (pagecache.go),
 	// which stays if asking again fails.
 	homeKept bool
@@ -150,6 +152,7 @@ func (l *library) forget() {
 	l.mineGen++
 	l.pinGen++
 	l.likedGen++
+	l.homeGen++
 	l.forgetGen++
 	l.warm = newWarmQueue()
 }

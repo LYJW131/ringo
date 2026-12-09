@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"log"
 	"runtime"
 	"slices"
@@ -678,13 +679,20 @@ func (a *app) remedy() {
 // Loading what the pages show.
 
 // homeFresh is how long what Home shows stays good. Apple's picks may change
-// by the hour; the app may stay open overnight.
-const homeFresh = time.Hour
+// by the hour; the app may stay open overnight. homeRetryAfter paces retries
+// after a transient failure so focus/navigation recovers promptly once Apple
+// or the network is back, without spamming requests during an outage.
+const (
+	homeFresh      = time.Hour
+	homeRetryAfter = 30 * time.Second
+)
 
 // loadHome loads what Home shows: Apple Music's page, or what was played
 // lately if that has nothing, the playlists being the sidebar's.
 func (a *app) loadHome() {
 	lib := a.library
+	lib.homeGen++
+	gen := lib.homeGen
 	lib.homeLoading, lib.homeErr = true, ""
 	a.bumpHome()
 	at := time.Now()
@@ -693,26 +701,45 @@ func (a *app) loadHome() {
 		var recent []music.Track
 		var homeErr, recentErr error
 		home, homeErr = lib.src.Home()
-		if home == nil || len(home.Sections) == 0 {
+		if errors.Is(homeErr, music.ErrUnsupported) {
+			homeErr = nil
+		}
+		if homeErr == nil && (home == nil || len(home.Sections) == 0) {
 			home = nil
 			recent, recentErr = lib.src.Recent()
 		}
 		a.post(func() {
+			if lib.homeGen != gen {
+				return
+			}
 			lib.homeLoading = false
-			// What was kept from last time stays, if Home can't be loaded now.
-			if homeErr != nil && lib.homeKept && lib.home != nil {
-				log.Printf("Home: %v", homeErr)
+			// Keep whatever Home is already showing (staged from disk or loaded
+			// earlier in this session) when a refresh fails transiently, instead
+			// of wiping it into the Recently Played + Playlists fallback.
+			if homeErr != nil && lib.home != nil && len(lib.home.Sections) > 0 {
+				lib.homeFailAt = time.Now()
+				if errors.Is(homeErr, music.ErrSignIn) || errors.Is(homeErr, music.ErrSetup) || errors.Is(homeErr, music.ErrDeviceLimit) {
+					a.problem(homeErr, T("Couldn't load this page"))
+				} else {
+					log.Printf("Home: %v", homeErr)
+				}
+				a.bumpHome()
+				return
+			}
+			if homeErr != nil {
+				lib.home, lib.recent, lib.homeKept = nil, nil, false
+				lib.homeFailAt = time.Now()
+				lib.homeErr = a.problem(homeErr, T("Couldn't load this page"))
 				a.bumpHome()
 				return
 			}
 			lib.home, lib.recent, lib.homeKept = home, recent, false
-			lib.homeAt = at
-			switch {
-			case homeErr != nil:
-				lib.homeErr = a.problem(homeErr, T("Couldn't load this page"))
-			case recentErr != nil:
+			if recentErr != nil {
+				lib.homeFailAt = time.Now()
 				lib.homeErr = a.problem(recentErr, T("Couldn't load this page"))
-			default:
+			} else {
+				lib.homeAt = at
+				lib.homeFailAt = time.Time{}
 				a.keepPages()
 			}
 			a.bumpHome()
@@ -720,10 +747,20 @@ func (a *app) loadHome() {
 	}()
 }
 
-// freshenHome loads the home page again a while after it last did.
+// freshenHome loads the home page again a while after it last did, or retries
+// a failed load after a short backoff.
 func (a *app) freshenHome() {
 	lib := a.library
-	if !lib.homeLoading && !lib.homeAt.IsZero() && time.Since(lib.homeAt) > homeFresh {
+	if lib.homeLoading {
+		return
+	}
+	if !lib.homeFailAt.IsZero() {
+		if time.Since(lib.homeFailAt) >= homeRetryAfter {
+			a.loadHome()
+		}
+		return
+	}
+	if !lib.homeAt.IsZero() && time.Since(lib.homeAt) > homeFresh {
 		a.loadHome()
 	}
 }

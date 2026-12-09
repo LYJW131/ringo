@@ -105,6 +105,7 @@ func (a *app) afterAccount() {
 	lib.forget()
 	lib.mine, lib.saved, lib.pins, lib.mineAt = nil, nil, nil, time.Time{}
 	lib.home, lib.recent, lib.homeKept, lib.homeErr = nil, nil, false, ""
+	lib.homeAt, lib.homeFailAt = time.Time{}, time.Time{}
 	a.doubtPlayer()
 	a.resetPages()
 	lib.needsSignIn, lib.askedSignIn = false, false

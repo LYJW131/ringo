@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -302,4 +303,136 @@ func TestLibraryChangedReloadsWhatShows(t *testing.T) {
 		t.Fatalf("asked for %q", page)
 	}
 	until(t, ch, func() bool { return a.browses["top"].page.Title == "Page top" })
+}
+
+// A transient error while refreshing a live Home (e.g. Apple 5xx outage or
+// wake-from-sleep) keeps the existing Home sections intact instead of wiping
+// them into the Recently Played + Playlists fallback, and retries on focus
+// after homeRetryAfter instead of locking out for homeFresh (1 hour).
+func TestHomeRefreshFailureKeepsLiveHomeAndRetries(t *testing.T) {
+	a := newTestApp()
+	ch := posts(a)
+	a.account = &music.Account{ID: "1", Name: "Alex"}
+	recentCalls := 0
+	fake(a).recent = func() ([]music.Track, error) {
+		recentCalls++
+		return []music.Track{song("1", "一")}, nil
+	}
+	fake(a).home = func() (*music.Browse, error) {
+		return &music.Browse{Sections: []music.Section{{Title: "Top Picks", Albums: []music.Album{{ID: "8", Name: "迷跡波"}}}}}, nil
+	}
+	a.loadHome()
+	runPost(t, ch)
+	if a.home == nil || len(a.home.Sections) != 1 || a.homeKept {
+		t.Fatalf("initial live home unexpected: home=%+v kept=%v", a.home, a.homeKept)
+	}
+
+	// Simulate stale Home (>1h) hitting a transient Apple outage.
+	a.homeAt = time.Now().Add(-2 * homeFresh)
+	fake(a).home = func() (*music.Browse, error) {
+		return nil, errors.New("Apple Music: HTTP 500 Service failure")
+	}
+	a.freshenHome()
+	runPost(t, ch)
+
+	if a.home == nil || len(a.home.Sections) != 1 {
+		t.Fatalf("live Home was wiped on refresh error: %+v", a.home)
+	}
+	if recentCalls != 0 {
+		t.Errorf("Recent() called %d times on Home error, want 0", recentCalls)
+	}
+	if a.homeErr != "" {
+		t.Errorf("homeErr = %q, want empty while keeping live Home", a.homeErr)
+	}
+	if a.homeFailAt.IsZero() {
+		t.Fatal("homeFailAt was not recorded")
+	}
+
+	// Within retry backoff, freshenHome does not spam Apple.
+	asked := make(chan struct{}, 2)
+	fake(a).home = func() (*music.Browse, error) {
+		asked <- struct{}{}
+		return &music.Browse{Sections: []music.Section{{Title: "Fresh Picks", Albums: []music.Album{{ID: "9", Name: "春日影"}}}}}, nil
+	}
+	a.freshenHome()
+	if a.homeLoading {
+		t.Fatal("freshenHome retried before homeRetryAfter elapsed")
+	}
+
+	// Once homeRetryAfter elapses, freshenHome retries and recovers live Home.
+	a.homeFailAt = time.Now().Add(-homeRetryAfter - time.Second)
+	a.freshenHome()
+	wait(t, asked, "Home retry")
+	runPost(t, ch)
+	if a.home == nil || len(a.home.Sections) != 1 || a.home.Sections[0].Title != "Fresh Picks" {
+		t.Fatalf("Home did not recover after retry: %+v", a.home)
+	}
+	if !a.homeFailAt.IsZero() {
+		t.Errorf("homeFailAt not cleared after recovery: %v", a.homeFailAt)
+	}
+}
+
+// When Home fails on a cold start with playlists already loaded, it shows the
+// error with Retry instead of silently morphing into the fallback playlists view,
+// and retries via freshenHome after homeRetryAfter.
+func TestHomeColdErrorShowsErrorInsteadOfFallback(t *testing.T) {
+	a := newTestApp()
+	ch := posts(a)
+	a.account = &music.Account{ID: "1", Name: "Alex"}
+	a.mine = []music.Playlist{{ID: "10", Name: "通勤", Mine: true}}
+	a.mineCollapsed.Set(true)
+	recentCalls := 0
+	fake(a).recent = func() ([]music.Track, error) {
+		recentCalls++
+		return []music.Track{song("1", "一")}, nil
+	}
+	fake(a).home = func() (*music.Browse, error) {
+		return nil, errors.New("Apple Music: HTTP 500")
+	}
+	a.loadHome()
+	runPost(t, ch)
+
+	if recentCalls != 0 {
+		t.Errorf("Recent() called %d times on Home error, want 0", recentCalls)
+	}
+	if a.homeErr == "" {
+		t.Fatal("homeErr is empty on cold Home failure")
+	}
+	if !a.homeAt.IsZero() {
+		t.Errorf("homeAt was advanced on failure: %v", a.homeAt)
+	}
+	tt := ui.NewTester(a.view, 1200, 800)
+	tt.Frame()
+	if !tt.HasText(a.homeErr) {
+		t.Errorf("expected error text %q, got %q", a.homeErr, tt.Texts())
+	}
+	if tt.HasText("通勤") {
+		t.Errorf("playlists fallback rendered on Home error: %q", tt.Texts())
+	}
+
+	// Retry via freshenHome after homeRetryAfter succeeds.
+	fake(a).home = func() (*music.Browse, error) {
+		return &music.Browse{Sections: []music.Section{{Title: "Top Picks", Albums: []music.Album{{ID: "8", Name: "迷跡波"}}}}}, nil
+	}
+	a.homeFailAt = time.Now().Add(-homeRetryAfter - time.Second)
+	a.freshenHome()
+	runPost(t, ch)
+	tt.Frame()
+	if !tt.HasText("迷跡波") || tt.HasText("通勤") {
+		t.Errorf("Home did not recover after retry: %q", tt.Texts())
+	}
+}
+
+// A source that reports ErrUnsupported for Home falls back cleanly to Recent + Playlists.
+func TestHomeUnsupportedFallsBackToRecent(t *testing.T) {
+	a := newTestApp()
+	ch := posts(a)
+	a.account = &music.Account{ID: "1", Name: "Alex"}
+	fake(a).home = func() (*music.Browse, error) { return nil, music.ErrUnsupported }
+	fake(a).recent = func() ([]music.Track, error) { return []music.Track{song("1", "一")}, nil }
+	a.loadHome()
+	runPost(t, ch)
+	if a.home != nil || a.homeErr != "" || len(a.recent) != 1 {
+		t.Errorf("home=%+v err=%q recent=%+v", a.home, a.homeErr, a.recent)
+	}
 }
