@@ -6,15 +6,16 @@ All notable changes to Ringo are written down here. Versions follow [Semantic Ve
 
 ### Added
 
-- **100% pure-Go native Apple Music engine (`SyngUp/amcore-hiro-go v1.0.0` + `player/v1.0.0`)**: Replaced external `native-lite` runtimes, VMs, and remote wrapper dependencies with native in-process device provisioning, Apple ID + 2FA login, FairPlay SPC v2 / CKC key acquisition, hardware-accelerated AES-128-CBC decryption, and native live radio streaming across all six platforms (`darwin/arm64`, `darwin/amd64`, `windows/amd64`, `windows/arm64`, `linux/amd64`, `linux/arm64`).
+- **100% pure-Go native Apple Music engine (`SyngUp/amcore-hiro-go v1.0.0` + `player/v1.0.0`)**: Replaced external `native-lite` runtimes, VMs, and remote wrapper dependencies with native in-process device provisioning, Apple ID + 2FA login, FairPlay SPC v2 / CKC key acquisition, and hardware-accelerated AES-128-CBC decryption across all six platforms (`darwin/arm64`, `darwin/amd64`, `windows/amd64`, `windows/arm64`, `linux/amd64`, `linux/arm64`).
 - **Subscription status badges, authorized device manager & session recovery**: Account rows display live subscription badges, the `⋯` menu opens an **Authorized Devices** subpage to inspect and remove old device slots, Apple error `3058` navigates directly to device management, and expired sessions pre-fill Apple ID for one-click re-login.
+- **Dedicated AutoPlay section in Up Next**: Separated AutoPlay candidates into a dedicated Up Next section with immediate candidate fetch/clear, drag-to-promote into the manual queue, per-item removal/refill, and session persistence.
 - **Non-blocking native playback lease keepalive**: Wired single-flight playback lease renewal directly through `amcore.Manager` without stalling track starts.
 
 ### Changed
 
-- **Pure in-process `amhelper` streaming (zero `127.0.0.1` loopback port)**: Switched internal audio streaming to `amhelper.StartInProcess` (`http://amhelper.internal/...` over streaming `io.Pipe`), eliminating local TCP port binding and loopback proxy hops.
+- **Pure in-process `amhelper` streaming with ALAC click concealment**: Switched internal audio streaming to `amhelper.StartInProcess` (`http://amhelper.internal/...` over streaming `io.Pipe`, zero `127.0.0.1` loopback TCP port) with streaming ALAC damaged escape-frame concealment enabled by default.
 - **Unified AMP & Store pooling**: Ringo, `amcore.Manager`, and `playback.Resolver` now share a single `ampapi.Client`, pooled Store client, and `RequestGate`; native accounts no longer mirror `userTokenKey` into `storage.json`, and prefetch windows were tightened to avoid burst contention.
-- Removed obsolete `scripts/bundle-native*.sh` and `scripts/bundle-vz.sh` packaging scripts and updated documentation and third-party notices for the pure-Go architecture.
+- **Upgraded UI to MyGo `v1.0.0-beta.6` & cleaned up legacy wrapper remnants**: Removed obsolete `scripts/bundle-native*.sh` and `scripts/bundle-vz.sh` packaging scripts, stale wrapper status/edit-account UI, and unused legacy wrapper translations; preserved live Home content on transient refresh errors; updated documentation and third-party notices for the pure-Go architecture.
 
 ## [0.4.0]
 
