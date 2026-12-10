@@ -58,7 +58,7 @@ Get the package for your platform from [Releases](https://github.com/LYJW131/rin
     curl -fsSL https://github.com/LYJW131/ringo/releases/latest/download/install.sh | sh
     ```
   - **System packages (`.deb` / `.rpm`)**: install into `/opt/ringo` and update via your package manager; "Check for Updates" still checks for new releases and offers a direct link to GitHub Releases.
-- **macOS**: download the `.dmg` or use the same `install.sh` one-liner above (supports in-app auto-updates). The `.dmg` isn't notarized, so the first launch has to be allowed in System Settings › Privacy & Security.
+- **macOS**: download the `.dmg` or use the same `install.sh` one-liner above (supports in-app auto-updates). Packages are signed with an Apple Developer ID certificate and notarized, so they open directly.
 
 > [!NOTE]
 > `v0.3.0` and earlier builds didn't ship with an update feed embedded; install a newer release once manually to enable automatic updates going forward.
