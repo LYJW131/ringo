@@ -48,24 +48,24 @@ Screenshots of the real window on macOS (Simplified Chinese UI, personal account
 
 Get the package for your platform from [Releases](https://github.com/LYJW131/ringo/releases), or use the one-line install scripts (supports in-app Ed25519-verified delta auto-updates):
 
-- **Windows**: run `ringo-setup-*.exe` (installs per-user and supports in-app auto-updates), or run in PowerShell:
+- **Windows**: run `ringo-setup-*.exe` (installs per-user and supports in-app auto-updates; not yet code-signed — choose "More info › Run anyway" if SmartScreen prompts), or run in PowerShell:
   ```powershell
   irm https://github.com/LYJW131/ringo/releases/latest/download/install.ps1 | iex
   ```
-- **Linux**:
+- **Linux** (requires GTK 4.14+; animated covers use GStreamer when installed):
   - **Recommended (supports in-app auto-updates)**: install into `~/.local/ringo.app` (or extract the `.tar.gz` into a user-writable folder):
     ```sh
     curl -fsSL https://github.com/LYJW131/ringo/releases/latest/download/install.sh | sh
     ```
   - **System packages (`.deb` / `.rpm`)**: install into `/opt/ringo` and update via your package manager; "Check for Updates" still checks for new releases and offers a direct link to GitHub Releases.
-- **macOS**: download the `.dmg` or use the same `install.sh` one-liner above (supports in-app auto-updates). Packages are signed with an Apple Developer ID certificate and notarized, so they open directly.
+- **macOS**: download the `.dmg` and drag Ringo to Applications, or use the same `install.sh` one-liner above (supports in-app auto-updates). Packages are signed with an Apple Developer ID certificate and notarized, so they open directly.
 
 > [!NOTE]
 > `v0.3.0` and earlier builds didn't ship with an update feed embedded; install a newer release once manually to enable automatic updates going forward.
 
 ## Signing in
 
-Sign in directly inside the app with your Apple ID, password, and two-factor verification code from the first-launch sign-in page or Settings › Account › Add Account…. Built-in pure-Go engine [amcore-hiro-go](https://github.com/SyngUp/amcore-hiro-go) handles device provisioning, authentication, token refresh, and FairPlay decryption directly in-process with zero external wrappers, VMs, or native runtime binaries across macOS (arm64/amd64), Windows (x64/arm64), and Linux (x64/arm64), ready for lossless playback out of the box.
+Sign in directly inside the app with your Apple ID, password, and two-factor verification code from the first-launch sign-in page or Settings › Account › Add Account…. Built-in pure-Go engine [amcore-hiro-go](https://github.com/SyngUp/amcore-hiro-go) handles device provisioning, authentication, token refresh, and FairPlay decryption directly in-process with zero external wrappers, VMs, or native runtime binaries across macOS (arm64/amd64), Windows (amd64/arm64), and Linux (amd64/arm64), ready for lossless playback out of the box.
 
 You can sign in to multiple Apple ID accounts, each keeping its own state, and switch between them with a click from the account menu at the foot of the sidebar or in Settings › Account. The top card displays the active account; below it, all added accounts appear side by side with their profile picture and name, region, `Apple ID` and `Lossless` badges, subscription status, and uniform **Active / Switch** buttons. Each row's `...` menu lets you manage authorized devices (view and unbind unused device slots) or remove the account.
 
@@ -97,7 +97,7 @@ go tool mygo build -platform darwin/arm64,windows/amd64,linux/amd64
 go test ./...
 ```
 
-The apps land in `build/`: a `.app` and a `.dmg` for macOS, an `.exe` and an installer for Windows, an executable, a `.deb` and a `.tar.gz` for Linux.
+The apps land in `build/`: a `.app` and a `.dmg` for macOS, an `.exe` and an installer for Windows, an executable, a `.deb`, a `.rpm` and a `.tar.gz` for Linux.
 
 Every push to `main` and every pull request runs [Test](.github/workflows/test.yml): the format, `go vet`, the build for all six platforms, and every test on Linux and macOS. Pushing a tag that starts with `v` has [Release](.github/workflows/release.yml) build the apps of the three platforms into a draft release, which is published by hand. What a coding agent should know of the project is in [AGENTS.md](AGENTS.md).
 
@@ -107,7 +107,7 @@ Ringo's Apple Music code began as a MyGo Music plugin, [mygo-music-apple-music](
 
 ## Privacy
 
-- No analytics, no tracking. Ringo talks directly to Apple's servers and nothing else.
+- No analytics, no tracking. Aside from checking GitHub Releases for updates (which can be disabled in Settings) and any OpenTelemetry endpoint you explicitly configure, Ringo talks directly to Apple's servers and nothing else.
 - Your Apple ID password is kept in memory only during sign-in and two-factor verification and is never written to disk. Session credentials, device provisioning state, and cached media-user-token are stored locally in the app's data folder and sent only to Apple; removing an account deletes this local copy only.
 - With Use Listening History on, which it is by default, what plays is reported to Apple as its web player reports it: each song's start, pauses, resumes, seeking and end, and the album, playlist or station it plays from, for Recently Played, Replay and recommendations. Quitting waits up to 2 seconds to send the end of the song playing. Turn it off in Settings › General, and nothing is sent.
 - Audio is decrypted on this computer. Ringo plays it; it has no way to save a song as a file.

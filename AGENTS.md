@@ -5,16 +5,16 @@ Ringo is a desktop client for Apple Music: one Go program, its windows drawn by 
 ## Where things are
 
 - `internal/music`: what the views and the player know of music. `page.go` is how Apple Music's pages reach the views: sections with a `Style`, of `Item`s.
-- `internal/applemusic`: the one source. It asks what the web player at music.apple.com asks. `amhelper` decrypts audio and serves it on 127.0.0.1 for the player; `widevine` and `fairplay` get it its keys. Each account carries its sign-in method and wrapper endpoint; wrapper choice, account-token selection/refresh timing and Apple Account login are shared `amcore-go/wrapperhost`.
+- `internal/applemusic`: the one source. It asks what the web player at music.apple.com asks. Native Apple ID + 2FA sign-in, device provisioning, FairPlay key acquisition, multi-account selection, and subscription/device-slot management run in-process via `github.com/SyngUp/amcore-hiro-go`; `amhelper.StartInProcess` streams decrypted audio directly to the player over in-memory pipes with no local TCP port.
 - `internal/app`: the windows. `ui_sidebar.go`, `ui_shelf.go` and `ui_detail.go` are where Apple Music's layout lives.
-- `internal/player`: the queue, playlist order, session restore and UI glue. Playback orchestration—opening, cache, ahead, fades, seeking, starvation, spectrum, Sound Check and system output—is `github.com/AMDL-Web/amcore-go/player.Engine`'s; High Efficiency audio is its `player/heaac`. Play reporting is `github.com/AMDL-Web/amcore-go/activity`'s state machine, fed here with real positions and the playing container.
+- `internal/player`: the queue, playlist order, session restore and UI glue. Playback orchestration—opening, cache, ahead, fades, seeking, starvation, spectrum, Sound Check and system output—is `github.com/SyngUp/amcore-hiro-go/player.Engine`'s; High Efficiency audio is its `player/heaac`. Play reporting is `github.com/SyngUp/amcore-hiro-go/activity`'s state machine, fed here with real positions and the playing container.
 - `internal/video`: the covers that move. It has an `AGENTS.md` of its own: read it before changing that directory.
 - `icon/`, `brand/`: the icons and the mark, drawn by `go run ./icon` and `go run ./icon/tray` (`brand/README.md`). `brand` is a Go package too, which embeds the mark for the app to show.
 
 ## Rules
 
 - One source, in Go. No plugin host, no JavaScript runtime, no cgo.
-- `github.com/AMDL-Web/amcore-go` is the single source of truth for Apple Music protocol, FairPlay/Widevine DRM, HLS, TTML lyrics, AMP API, `wrapperhost`, `mp4`, `amhelper`, `playback`, `player`, and `activity`. Do not duplicate those state machines here; land cohesive APIs in `amcore-go` first, tag them, and consume released semver tags (use an untracked `GOWORK` for simultaneous local cross-repo work).
+- `github.com/SyngUp/amcore-hiro-go` (and its `player` submodule) is the single source of truth for Apple Music protocol, FairPlay DRM, HLS, TTML lyrics, AMP API, `mp4`, `amhelper`, `playback`, `player`, and `activity`. Do not duplicate those state machines here; land cohesive APIs in `amcore-hiro-go` first, tag them, and consume released semver tags (use an untracked `GOWORK` for simultaneous local cross-repo work).
 - The app plays; it doesn't save decrypted audio as files of the listener's.
 - Text a listener reads goes through `T`, `Tf`, `N` or `TC` with the English as a string literal, and its Simplified Chinese in `internal/i18n`. Where Apple Music has a word for a thing, use Apple Music's word in both languages. Section titles that Apple's API sends are shown as sent.
 - A media-user-token or a developer token is never logged, printed, committed or passed as an argument. Tests that sign in read the token from a file an environment variable names.
@@ -26,8 +26,9 @@ Ringo is a desktop client for Apple Music: one Go program, its windows drawn by 
 ## Checking a change
 
 ```bash
-gofmt -l internal icon brand
+gofmt -l internal icon brand main.go
 go vet ./...
+go tool mygo vet .
 go test ./...
 ```
 
@@ -37,9 +38,7 @@ What only Apple can answer is tested live, and skipped without its variable:
 | --- | --- |
 | `LIVE=1` | The catalog's pages, signed out, in two storefronts |
 | `APPLE_MUSIC_TOKEN_FILE` | Signed in, reading only: the account, a song decrypted, lyrics, Home, the library's pages |
-| `APPLE_MUSIC_WRAPPER` with it | A song played lossless through that wrapper |
 | `APPLE_MUSIC_WRITE_TOKEN_FILE` | Favorites, the library, pins and autoplay, and an album and a playlist reported as played, on an account kept for testing |
-| Both token files, and `APPLE_MUSIC_WRAPPER` | Two accounts added, switched between and removed, and one the wrapper holds switched to: reading only, the second file as a second account |
 
 To look at the app with what Apple really answers, build it and run it with `MM_SHOTS` set to a directory: it walks its pages, saves a picture of each there, plays a song without sound and quits (`internal/app/debug_shots.go`). The sidebar is transparent in those pictures, as the window's material shows through it: lay them over a dark color before judging them.
 

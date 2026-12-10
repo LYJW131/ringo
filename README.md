@@ -21,7 +21,7 @@
 
 - **主页、新发现、广播**：按 Apple Music 自己的版式呈现，顶部大图、横向货架、歌曲列、直播电台，每个区块都能「查看全部」。
 - **搜索**：未输入时是类别浏览；搜索结果一页列出最佳结果、艺人、专辑、歌曲、播放列表、电台和视频。
-- **资料库与置顶**：最近添加（按添加时间分组）、艺人、专辑、歌曲、专属推荐、所有播放列表，以及侧边栏**置顶项目**（支持置顶、取消置顶与拖动排序）。专辑和歌曲可以按标题或最近添加排序、只看喜爱、在其中查找；后面的内容提前取好，滚动时不用等。你上传到资料库的歌曲也能播放。
+- **资料库与置顶**：最近添加（按添加时间分组）、艺人、专辑、歌曲、专属推荐、所有播放列表，以及侧边栏**置顶内容**（支持置顶、取消置顶与拖动排序）。专辑和歌曲可以按标题或最近添加排序、只看喜爱、在其中查找；后面的内容提前取好，滚动时不用等。你上传到资料库的歌曲也能播放。
 - **专辑、艺人、播放列表页**：编辑介绍、封面取色的背景、音质标识、热门歌曲标记，以及「其他版本」「更多作品」「类似艺人」等后续内容；专辑页有唱片公司和它的页面，资料库里只收了一部分的专辑可以「显示完整的专辑」；艺人页的页头、简介和歌曲排行与 Mac 上的「音乐」一致。
 - **动态封面**：专辑和播放列表页的封面、艺人页顶部大图、主页竖版推荐卡片，Apple Music 有动态版本的就静音循环播放；可在设置里关闭，系统要求减少动态效果时只显示静态图。
 - **播放与音质**：底层基于纯 Go（`CGO_ENABLED=0`）原生引擎 [amcore-hiro-go](https://github.com/SyngUp/amcore-hiro-go)，无需任何外部 wrapper 进程或虚拟机，覆盖 macOS（arm64 / amd64）、Windows（amd64 / arm64）与 Linux（amd64 / arm64）全平台。在应用内用 **Apple ID** 登录后即可开箱直连播放 256 kbps AAC、64 kbps 高效（HE-AAC）、至高 24-bit/192 kHz 的 ALAC 无损，以及杜比全景声歌曲的耳机版（双耳渲染）或扬声器版（立体声下混），并支持应用内查看订阅状态与管理已授权设备槽位。播放栏实时显示当前音质，macOS 上默认支持匹配硬件采样率。
@@ -37,7 +37,7 @@
 
 | | |
 | --- | --- |
-| ![主页（3:4 竖版推荐、置顶项目与最近播放）](docs/screenshots/home.jpg) | ![歌单页（封面取色背景与曲目列表）](docs/screenshots/playlist.jpg) |
+| ![主页（3:4 竖版推荐、置顶内容与最近播放）](docs/screenshots/home.jpg) | ![歌单页（封面取色背景与曲目列表）](docs/screenshots/playlist.jpg) |
 | ![艺人页（全宽页头、最新发行与歌曲排行）](docs/screenshots/artist.jpg) | ![专辑页（取色背景、音质标识与更多作品）](docs/screenshots/album.jpg) |
 | ![资料库（排序、只看喜爱与页内查找）](docs/screenshots/library.jpg) | ![黑胶逐字歌词视图](docs/screenshots/lyrics.jpg) |
 | ![多账户与内置 Apple ID 无损登录](docs/screenshots/accounts.jpg) | ![聚合搜索](docs/screenshots/search.jpg) |
@@ -48,11 +48,11 @@
 
 在 [Releases](https://github.com/LYJW131/ringo/releases) 页面下载对应平台的包，或直接使用一键安装脚本（支持应用内 Ed25519 验签自动增量更新）：
 
-- **Windows**：下载 `ringo-setup-*.exe` 安装程序（默认安装到当前用户目录，支持应用内自动更新），或在 PowerShell 中运行：
+- **Windows**：下载 `ringo-setup-*.exe` 安装程序（默认安装到当前用户目录，支持应用内自动更新；暂未代码签名，若遇 SmartScreen 提示点「更多信息 › 仍要运行」即可），或在 PowerShell 中运行：
   ```powershell
   irm https://github.com/LYJW131/ringo/releases/latest/download/install.ps1 | iex
   ```
-- **Linux**：
+- **Linux**（需要 GTK 4.14 及以上；动态封面需系统装有 GStreamer）：
   - **推荐（支持应用内自动更新）**：一键安装到 `~/.local/ringo.app`（或手动解压 `.tar.gz` 到用户可写目录运行）：
     ```sh
     curl -fsSL https://github.com/LYJW131/ringo/releases/latest/download/install.sh | sh
@@ -65,7 +65,7 @@
 
 ## 登录
 
-在首次启动的登录引导页或「设置 › 账户 › 添加账户…」中，直接输入 Apple ID、密码和双重认证验证码即可在应用内完成登录。内置纯 Go 原生引擎 [amcore-hiro-go](https://github.com/SyngUp/amcore-hiro-go) 在进程内完成设备注册、认证、令牌刷新与 FairPlay 解密，开箱即播无损，无需虚拟机、外部 wrapper 或任何原生二进制依赖（覆盖 macOS arm64/amd64、Windows x64/arm64 与 Linux x64/arm64 全平台）。
+在首次启动的登录引导页或「设置 › 账户 › 添加账户…」中，直接输入 Apple ID、密码和双重认证验证码即可在应用内完成登录。内置纯 Go 原生引擎 [amcore-hiro-go](https://github.com/SyngUp/amcore-hiro-go) 在进程内完成设备注册、认证、令牌刷新与 FairPlay 解密，开箱即播无损，无需虚拟机、外部 wrapper 或任何原生二进制依赖（覆盖 macOS arm64/amd64、Windows amd64/arm64 与 Linux amd64/arm64 全平台）。
 
 支持登录多个 Apple ID 账户，每个账户各自保存独立状态，在侧栏底部的账户菜单或「设置 › 账户」里点一下即可切换。顶部卡片展示当前使用的账户；下方列表并排列出所有已添加账户，显示头像和名字、地区、`Apple ID` 与 `无损` 标识以及订阅状态，右侧提供统一的**当前使用 / 切换**按钮；行末 `...` 菜单可管理已授权设备（查看与解绑旧设备槽位）或移除账户。
 
@@ -97,7 +97,7 @@ go tool mygo build -platform darwin/arm64,windows/amd64,linux/amd64
 go test ./...
 ```
 
-产物在 `build/` 下：macOS 是 `.app` 和 `.dmg`，Windows 是 `.exe` 和安装程序，Linux 是可执行文件、`.deb` 和 `.tar.gz`。
+产物在 `build/` 下：macOS 是 `.app` 和 `.dmg`，Windows 是 `.exe` 和安装程序，Linux 是可执行文件、`.deb`、`.rpm` 和 `.tar.gz`。
 
 推送到 `main` 和每个拉取请求都会跑 [Test](.github/workflows/test.yml)：格式、`go vet`、六个平台的编译，以及 Linux 和 macOS 上的全部测试。推送 `v` 开头的标签会由 [Release](.github/workflows/release.yml) 打出三个平台的包，放进一个草稿发布，由人工确认后发布。给代码助手看的约定在 [AGENTS.md](AGENTS.md)。
 
@@ -107,7 +107,7 @@ Ringo 的 Apple Music 部分最初是 MyGo Music 的插件 [mygo-music-apple-mus
 
 ## 隐私
 
-- 没有统计和跟踪。Ringo 只直接连接 Apple 的服务器。
+- 没有统计和跟踪。除检查与下载更新时连接 GitHub Releases（可在设置中关闭），以及你自行配置的 OpenTelemetry 端点外，Ringo 只直接连接 Apple 的服务器。
 - Apple ID 密码仅在登录与双重认证期间保存在内存中，不落盘；登录后的会话凭证、设备注册状态与缓存的 media-user-token 保存在本机的应用数据目录里，只发给 Apple；移除账户只删除本机的这一份。
 - 「使用收听历史记录」开启时（默认开启），会像 Apple 网页版播放器一样把播放记录发给 Apple：每首歌的开始、暂停、继续、拖动、结束，以及它是从哪张专辑、哪个播放列表或哪个电台播的，用于「最近播放」、Replay 和推荐；退出应用时会等最多 2 秒，把正在播那首的结束发出去。可在「设置 › 通用」里关闭，关闭时什么都不发。
 - 解密在本机进行；Ringo 只播放，不提供把歌曲另存为文件的功能。

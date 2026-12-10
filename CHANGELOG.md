@@ -2,6 +2,34 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.1.0]
+
+[English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.0.1...v1.1.0)
+
+### English
+
+Ringo 1.1.0 introduces **Apple Developer ID code signing and Apple notarization for macOS**, alongside upgrading the built-in pure-Go Apple Music engine to `amcore-hiro-go v1.2.0` for stronger sign-in reliability, multi-account pool resilience, and faster 2FA credential cleanup.
+
+#### Highlights
+
+- **Signed & notarized macOS releases**: Both Apple Silicon (`arm64`) and Intel (`amd64`) macOS `.dmg` installers and Ed25519-verified in-app update bundles are now signed with an Apple Developer ID certificate, notarized by Apple, and stapled—open directly out of the box without clearing quarantine flags or visiting Privacy & Security.
+- **Engine upgrade (`amcore-hiro-go v1.2.0`)**: Incorporates first-login `AMD-Action::SP` challenge provisioning, `dt:66` Android identity with scoped Apple private Root CA trust (`gsa.apple.com` / `gsd.apple.com`), same-region multi-account pool load balancing and failover, priority-ordered `StoreGate` AIMD pacing, and QuickTime v1/v2 ALAC playback fixes.
+- **Hardened 2FA login flow & account status**: Canceling or closing a pending 2FA sign-in (Back, Escape, Not Now, or closing Settings) immediately cancels the session and wipes the in-memory password; fatal 2FA failures reset cleanly to the sign-in step; added the **Account Restricted** subscription badge and localized mappings for regional availability, subscription status, account limit, and busy sign-in errors.
+- **Docs & localization cleanup**: Updated README, privacy, Linux GTK 4.14+ dependency, and Simplified Chinese i18n strings.
+
+---
+
+### 简体中文
+
+Ringo 1.1.0 正式启用 **macOS Apple Developer ID 代码签名与 Apple 公证**，并将内置纯 Go Apple Music 引擎升级至 `amcore-hiro-go v1.2.0`，全面提升首次登录成功率、多账号并发韧性与双重认证凭据清理安全性。
+
+#### 重点更新
+
+- **macOS 安装包与自动更新正式签名公证**：Apple Silicon（`arm64`）与 Intel（`amd64`）的 macOS `.dmg` 安装包及 Ed25519 应用内自动更新包均已通过 Apple Developer ID 签名、Apple 公证并装订票据，下载拖入「应用程序」即可直接打开，无需再绕过 Gatekeeper 或手动清除隔离属性。
+- **内置引擎升级至 `amcore-hiro-go v1.2.0`**：接入首次登录 `AMD-Action::SP` 挑战置备、`dt:66` Android 设备身份与精准限定域名的 Apple 私有根证书信任（`gsa.apple.com` / `gsd.apple.com`）、同区多账号池负载均衡与故障转移、优先级 `StoreGate` AIMD 限流，以及 QuickTime v1/v2 ALAC 播放修复。
+- **双重认证安全加固与账户状态完善**：在登录/设置页取消或关闭进行中的双重认证（返回、按 Esc、先逛逛或关闭设置窗口）时会立即中止会话并擦除内存中的密码；不可重试的 2FA 失败会自动重置验证码步骤；新增**账户受限（Account Restricted）**订阅标识，并补全地区不可用、订阅失效、账号上限与登录忙碌等错误的中英文提示。
+- **文档与本地化整理**：同步更新中英文 README、隐私说明、Linux GTK 4.14+ 依赖说明及简体中文词条一致性。
+
 ## [1.0.1]
 
 [English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.0.0...v1.0.1)
