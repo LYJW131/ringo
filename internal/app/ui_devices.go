@@ -102,6 +102,9 @@ func subscriptionBadgeText(st *subState) string {
 	if *st.sub.Active {
 		return T("Subscribed")
 	}
+	if strings.EqualFold(st.sub.State, "restricted") {
+		return T("Account Restricted")
+	}
 	if strings.EqualFold(st.sub.State, "expired") {
 		return T("Subscription Expired")
 	}

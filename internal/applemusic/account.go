@@ -333,6 +333,22 @@ func (s *Source) addBuiltinAccountLocked(fields music.AccountFields) (*music.Acc
 	return s.account()
 }
 
+// cancelLogin aborts any pending two-factor login for appleID in the in-process
+// engine so its in-memory credentials are wiped immediately instead of waiting
+// for the pending-login TTL.
+func (s *Source) cancelLogin(appleID string) {
+	id := strings.TrimSpace(appleID)
+	if id == "" {
+		return
+	}
+	s.engineMu.Lock()
+	eng := s.engine
+	s.engineMu.Unlock()
+	if eng != nil {
+		eng.CancelLogin(id)
+	}
+}
+
 // useAccount switches to the account of id. Apple, or the wrapper, is asked
 // first, so that one that fails leaves whoever was current.
 func (s *Source) useAccount(id string) (*music.Account, error) {

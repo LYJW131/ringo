@@ -102,6 +102,7 @@ type fakeSource struct {
 	fieldsOfAccount func(id string) (music.AccountFields, error)
 	updateAccount   func(id string, fields music.AccountFields) error
 	removeAccount   func(id string) error
+	cancelLogin     func(appleID string)
 }
 
 func newFakeSource() *fakeSource { return &fakeSource{vals: map[string]string{}} }
@@ -341,10 +342,16 @@ func (s *fakeSource) RemoveAccount(id string) error {
 	}
 	return s.removeAccount(id)
 }
+func (s *fakeSource) CancelLogin(appleID string) {
+	if s.cancelLogin != nil {
+		s.cancelLogin(appleID)
+	}
+}
 
 var (
-	_ music.Switcher = (*fakeSource)(nil)
-	_ music.Source   = (*fakeSource)(nil)
+	_ music.Switcher      = (*fakeSource)(nil)
+	_ music.LoginCanceler = (*fakeSource)(nil)
+	_ music.Source        = (*fakeSource)(nil)
 )
 
 // newTestApp is an app whose source is a fakeSource (fake), started as if

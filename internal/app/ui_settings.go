@@ -49,6 +49,11 @@ func (a *app) openSettings() {
 	})
 	a.settingsWin.OnClosed(func() {
 		a.settingsWin = nil
+		if a.settingsPage.Peek() == "add-account" && (a.signIn.open == nil || !a.signIn.open.Peek()) {
+			a.cancelPendingLogin()
+			a.adding.reset("", "")
+			bump(a.addingRev)
+		}
 		// Its sign-in dialog goes with it; a sign-in on its way still counts.
 		if a.signIn.here {
 			a.signIn.open.Set(false)

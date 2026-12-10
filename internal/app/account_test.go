@@ -893,3 +893,95 @@ func TestAccountSettingsDoesNotRepeatRefresh(t *testing.T) {
 		t.Errorf("Accounts called %d times, want 1", calls)
 	}
 }
+
+// Leaving Add Account or dismissing Onboarding during two-factor verification
+// cancels the pending login on the source and clears the 2FA state.
+func TestCancelPendingTwoFactorLogin(t *testing.T) {
+	a := newTestApp()
+	var canceled []string
+	fake(a).cancelLogin = func(appleID string) { canceled = append(canceled, appleID) }
+
+	// Settings -> Add Account: Back cancels pending 2FA.
+	a.openAddAccount()
+	a.adding.appleID.Set("alice@example.com")
+	a.adding.password.Set("secret")
+	a.adding.needsCode = true
+	a.adding.code.Set("123")
+	st := ui.NewTester(a.settingsView, 780, 640)
+	settled(st)
+	if err := st.Click("Back"); err != nil {
+		t.Fatalf("click Back: %v", err)
+	}
+	settled(st)
+	if !slices.Equal(canceled, []string{"alice@example.com"}) || a.adding.needsCode {
+		t.Fatalf("after Back: canceled=%v needsCode=%v", canceled, a.adding.needsCode)
+	}
+
+	// Onboarding: Not Now cancels pending 2FA and clears code state.
+	a.openOnboarding()
+	a.adding.appleID.Set("bob@example.com")
+	a.adding.password.Set("secret")
+	a.adding.needsCode = true
+	a.adding.code.Set("456")
+	main := ui.NewTester(a.view, 900, 680)
+	settled(main)
+	if err := main.Click("Not Now"); err != nil {
+		t.Fatalf("click Not Now: %v", err)
+	}
+	settled(main)
+	if !slices.Equal(canceled, []string{"alice@example.com", "bob@example.com"}) || a.adding.needsCode || a.adding.code.Peek() != "" {
+		t.Fatalf("after Not Now: canceled=%v needsCode=%v code=%q", canceled, a.adding.needsCode, a.adding.code.Peek())
+	}
+}
+
+// Retryable two-factor errors keep the verification code input open, while
+// fatal authentication errors reset the form back to initial sign-in because
+// amcore wipes the pending session.
+func TestTwoFactorFailureResetsOrKeepsCodeStep(t *testing.T) {
+	a := newTestApp()
+	ch := posts(a)
+	var nextErr error
+	fake(a).addAccount = func(method string, fields music.AccountFields) (*music.Account, error) {
+		return nil, nextErr
+	}
+	a.adding.reset(music.SignInMethodBuiltin, "")
+	a.adding.appleID.Set("user@example.com")
+	a.adding.password.Set("secret")
+	a.adding.needsCode = true
+	a.adding.code.Set("000000")
+
+	nextErr = music.Fail(music.ErrSignIn, T("Invalid verification code. Try again."))
+	a.addAccount(music.SignInMethodBuiltin, a.adding.fields())
+	until(t, ch, func() bool { return !a.adding.busy && a.adding.err != "" })
+	if !a.adding.needsCode {
+		t.Fatal("invalid code error unexpectedly cleared needsCode")
+	}
+
+	nextErr = music.Fail(music.ErrSignIn, "amcore: authentication failed: invalid credentials")
+	a.addAccount(music.SignInMethodBuiltin, a.adding.fields())
+	until(t, ch, func() bool {
+		return !a.adding.busy && a.adding.err == "amcore: authentication failed: invalid credentials"
+	})
+	if a.adding.needsCode || a.adding.code.Peek() != "" {
+		t.Fatalf("fatal 2FA error left needsCode=%v code=%q", a.adding.needsCode, a.adding.code.Peek())
+	}
+}
+
+// subscriptionBadgeText distinguishes active, restricted, expired, and inactive states.
+func TestSubscriptionBadgeText(t *testing.T) {
+	yes, no := true, false
+	cases := []struct {
+		sub  *music.SubscriptionStatus
+		want string
+	}{
+		{&music.SubscriptionStatus{Active: &yes, State: "active"}, "Subscribed"},
+		{&music.SubscriptionStatus{Active: &no, State: "restricted"}, "Account Restricted"},
+		{&music.SubscriptionStatus{Active: &no, State: "expired"}, "Subscription Expired"},
+		{&music.SubscriptionStatus{Active: &no, State: "inactive"}, "No Subscription"},
+	}
+	for _, tc := range cases {
+		if got := subscriptionBadgeText(&subState{sub: tc.sub}); got != tc.want {
+			t.Errorf("subscriptionBadgeText(%+v) = %q, want %q", tc.sub, got, tc.want)
+		}
+	}
+}

@@ -283,6 +283,13 @@ type AccountManager interface {
 	RemoveDeviceSlot(id, guid string) error
 }
 
+// LoginCanceler is an optional capability for sources that hold an in-memory
+// pending two-factor authentication session and can wipe it immediately when
+// the listener cancels or leaves sign-in.
+type LoginCanceler interface {
+	CancelLogin(appleID string)
+}
+
 // SubscriptionStatus summarizes an account's Apple Music subscription state.
 type SubscriptionStatus struct {
 	Active    *bool      `json:"active"`

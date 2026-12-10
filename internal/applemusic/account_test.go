@@ -1,12 +1,14 @@
 package applemusic
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	amcore "github.com/SyngUp/amcore-hiro-go"
 	"ringo/internal/music"
 )
 
@@ -255,4 +257,43 @@ func TestNativeAccountNoStorageTokenMirrorAndSharedAMPClient(t *testing.T) {
 	if eng.AMPClient().RequestGate() != ts.gate {
 		t.Error("shared ampapi.Client does not reuse Ringo's RequestGate")
 	}
+}
+
+// nativeError maps amcore v1.2.0 sentinel errors into the music.Err* kinds the UI handles.
+func TestNativeErrorMappings(t *testing.T) {
+	cases := []struct {
+		in   error
+		want error
+	}{
+		{amcore.ErrRegionalUnavailable, music.ErrUnavailable},
+		{amcore.ErrSubscriptionInactive, music.ErrUnavailable},
+		{amcore.ErrAccountLimit, music.ErrSetup},
+		{amcore.ErrLoginSessionBusy, music.ErrSignIn},
+		{amcore.ErrInvalidTwoStepCode, music.ErrSignIn},
+		{amcore.ErrLoginSessionNotFound, music.ErrSignIn},
+	}
+	for _, tc := range cases {
+		got := nativeError(tc.in)
+		if !errors.Is(got, tc.want) {
+			t.Errorf("nativeError(%v) = %v, want %v", tc.in, got, tc.want)
+		}
+		if music.Reason(got) == "" {
+			t.Errorf("nativeError(%v) returned empty user-facing reason", tc.in)
+		}
+	}
+}
+
+// CancelLogin does not lazily initialize the native engine when none is open,
+// and forwards cleanly once the engine is running.
+func TestCancelLoginEngineLifecycle(t *testing.T) {
+	f := &fakeAccounts{}
+	ts := newTestSource(t, f.serve(t))
+	ts.CancelLogin("user@example.com")
+	if ts.engine != nil {
+		t.Fatal("CancelLogin lazily opened native engine")
+	}
+	if _, err := ts.nativeEngine(); err != nil {
+		t.Fatalf("nativeEngine: %v", err)
+	}
+	ts.CancelLogin("user@example.com")
 }

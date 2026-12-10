@@ -166,6 +166,14 @@ func nativeError(err error) error {
 		return fail("signIn", i18n.T("Invalid verification code. Try again."))
 	case errors.Is(err, amcore.ErrLoginSessionNotFound):
 		return fail("signIn", i18n.T("The verification session expired. Click Sign In to start again."))
+	case errors.Is(err, amcore.ErrLoginSessionBusy):
+		return fail("signIn", i18n.T("Sign-in is already in progress. Try again in a moment."))
+	case errors.Is(err, amcore.ErrAccountLimit):
+		return fail("setup", i18n.T("You've reached the maximum number of signed-in Apple IDs."))
+	case errors.Is(err, amcore.ErrSubscriptionInactive):
+		return fail("unavailable", i18n.T("This Apple ID doesn't have an active Apple Music subscription."))
+	case errors.Is(err, amcore.ErrRegionalUnavailable):
+		return fail("unavailable", i18n.T("This song isn't available in your country or region"))
 	case errors.Is(err, amcore.ErrCredentialsUnusable):
 		return fail("setup", i18n.T("Enter your Apple ID and password"))
 	case errors.Is(err, amcore.ErrAuthenticationFailed):

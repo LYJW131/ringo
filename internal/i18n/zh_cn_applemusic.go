@@ -33,6 +33,9 @@ var appleMusicChinese = map[string]string{
 	"Apple requires a fresh Apple ID sign-in before viewing or unbinding authorized devices. Normal playback is unaffected — sign in again to continue.": "Apple 要求刚刚完成 Apple ID 重新验证后才能查看或解绑已授权设备（不影响正常播放）。请点击下方「重新登录验证」后继续。",
 	"This Apple ID reached Apple's 10-device limit (3058). Open Manage Devices in Account settings to unbind an old device.":                             "该 Apple ID 已达苹果 10 台设备上限（3058），请在账户设置中打开「管理设备槽位」解绑旧设备。",
 	"The verification session expired. Click Sign In to start again.":                                                                                    "验证会话已过期，请点击登录重新开始。",
+	"Sign-in is already in progress. Try again in a moment.":                                                                                             "正在登录中，请稍后再试。",
+	"You've reached the maximum number of signed-in Apple IDs.":                                                                                          "已登录的 Apple ID 数量已达上限。",
+	"This Apple ID doesn't have an active Apple Music subscription.":                                                                                     "该 Apple ID 没有有效的 Apple Music 订阅。",
 }
 
 func init() {

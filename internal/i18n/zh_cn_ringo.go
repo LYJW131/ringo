@@ -211,6 +211,7 @@ var ringoChinese = map[string]string{
 	"Authorized Devices":      "已授权设备",
 	"Authorized Devices — %s": "已授权设备 — %s",
 	"Subscribed":              "已订阅",
+	"Account Restricted":      "账户受限",
 	"Subscription Expired":    "订阅已过期",
 	"No Subscription":         "未订阅",
 	"Refresh":                 "刷新",

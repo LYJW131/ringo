@@ -283,7 +283,7 @@ func (a *app) addAccount(method string, fields music.AccountFields) {
 					return
 				}
 				msg := errText(err)
-				if add.needsCode && (strings.Contains(msg, "no pending login") || msg == T("The verification session expired. Click Sign In to start again.")) {
+				if add.needsCode && msg != T("Invalid verification code. Try again.") && msg != T("Sign-in is already in progress. Try again in a moment.") {
 					add.needsCode = false
 					add.code.Set("")
 				}
@@ -419,6 +419,19 @@ func (a *addingAccount) fields() music.AccountFields {
 		AppleID:  a.appleID.Peek(),
 		Password: a.password.Peek(),
 		Code:     a.code.Peek(),
+	}
+}
+
+// cancelPendingLogin wipes any in-memory two-factor login session held by the
+// source when the listener cancels or leaves the sign-in form.
+func (a *app) cancelPendingLogin() {
+	if !a.adding.needsCode {
+		return
+	}
+	if lc, ok := a.library.src.(music.LoginCanceler); ok && a.adding.appleID != nil {
+		if id := strings.TrimSpace(a.adding.appleID.Peek()); id != "" {
+			lc.CancelLogin(id)
+		}
 	}
 }
 

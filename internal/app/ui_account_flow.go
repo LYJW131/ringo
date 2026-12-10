@@ -10,10 +10,25 @@ import (
 )
 
 func (a *app) openAddAccount() {
+	a.cancelPendingLogin()
 	a.adding.reset(music.SignInMethodBuiltin, "")
 	a.settingsPage.Set("add-account")
 	a.settingsQuery.Set("")
 	bump(a.addingRev)
+}
+
+func (a *app) dismissOnboarding() {
+	if a.adding.needsCode {
+		a.cancelPendingLogin()
+		a.adding.needsCode = false
+		if a.adding.code != nil {
+			a.adding.code.Set("")
+		}
+		a.adding.err = ""
+		bump(a.addingRev)
+	}
+	a.signIn.open.Set(false)
+	bump(a.signInRev)
 }
 
 // onboardingPage is the main window's full-page sign-in guide, shown on first
@@ -21,10 +36,7 @@ func (a *app) openAddAccount() {
 // It reuses the exact same native Apple ID sign-in form as Settings -> Add Account.
 func (a *app) onboardingPage(p palette) {
 	tb := ui.Current().TitleBar()
-	ui.Shortcut(0, ui.KeyEscape, func() {
-		a.signIn.open.Set(false)
-		bump(a.signInRev)
-	})
+	ui.Shortcut(0, ui.KeyEscape, a.dismissOnboarding)
 	ui.Box().Key("onboarding").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.bg)).DragWindow().Children(func() {
 		scroll := ui.ScrollView().Key("onboarding-scroll").Style(
 			s.Width(s.Fill), s.Height(s.Fill),
@@ -50,10 +62,7 @@ func (a *app) onboardingPage(p palette) {
 				skip.Children(func() {
 					ui.Text(T("Not Now")).Style(s.FontSize(13), s.TextColor(p.muted))
 				})
-				skip.OnClick(func() {
-					a.signIn.open.Set(false)
-					bump(a.signInRev)
-				})
+				skip.OnClick(a.dismissOnboarding)
 			})
 		})
 	})
@@ -70,6 +79,7 @@ func (a *app) accountFormGroups(p palette) []settingsGroup {
 			ui.Column().Key("account-form").Style(s.Padding(14, 16), s.Gap(14)).Children(func() {
 				ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 					ui.Button(T("Back")).Key("back").OnClick(func() {
+						a.cancelPendingLogin()
 						a.settingsPage.Set("account")
 						a.adding.reset("", "")
 						bump(a.addingRev)

@@ -167,6 +167,7 @@ var (
 	_ music.Flusher        = (*Source)(nil)
 	_ music.Switcher       = (*Source)(nil)
 	_ music.AccountManager = (*Source)(nil)
+	_ music.LoginCanceler  = (*Source)(nil)
 	_ music.Preloader      = (*Source)(nil)
 )
 
@@ -277,6 +278,10 @@ func (s *Source) AddAccount(method string, fields music.AccountFields) (*music.A
 	defer s.asked(true)()
 	s.stopWarming()
 	return s.addAccount(method, fields)
+}
+
+func (s *Source) CancelLogin(appleID string) {
+	s.cancelLogin(appleID)
 }
 
 func (s *Source) FieldsOfAccount(id string) (music.AccountFields, error) {
