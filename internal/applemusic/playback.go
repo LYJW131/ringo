@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	amplayback "github.com/SyngUp/amcore-hiro-go/playback"
+	amplayer "github.com/SyngUp/amcore-hiro-go/player"
 	"ringo/internal/i18n"
 	"ringo/internal/music"
 )
@@ -111,15 +112,19 @@ func playbackRequest(id, quality string, ahead bool) amplayback.Request {
 }
 
 func musicStream(st *amplayback.Stream) *music.Stream {
+	info := amplayer.StreamInfoFromPlayback(st)
+	if info == nil {
+		return nil
+	}
 	out := &music.Stream{
-		URL:        st.URL,
-		Type:       st.Type,
-		Quality:    st.Quality,
-		NoAtmos:    st.NoAtmos,
-		BitRate:    st.BitRate,
-		SampleRate: st.SampleRate,
-		BitDepth:   st.BitDepth,
-		Size:       st.Size,
+		URL:        info.URL,
+		Type:       info.Type,
+		Quality:    info.Quality,
+		NoAtmos:    info.NoAtmos,
+		BitRate:    info.BitRate,
+		SampleRate: info.SampleRate,
+		BitDepth:   info.BitDepth,
+		Size:       info.Size,
 	}
 	soundCheck(out, st.Loudness)
 	return out

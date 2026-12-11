@@ -3,6 +3,7 @@ package applemusic
 import (
 	"strings"
 
+	"github.com/SyngUp/amcore-hiro-go/ampapi"
 	amlyrics "github.com/SyngUp/amcore-hiro-go/lyrics"
 
 	"ringo/internal/i18n"
@@ -24,20 +25,19 @@ func (s *Source) lyrics(id string) (*music.Lyrics, error) {
 	if !isCatalogID(id) || !s.signedIn() {
 		return nil, nil
 	}
-	language := lyricsLanguage()
-	p := params{"l[lyrics]": language, "extend": "ttmlLocalizations", "l[script]": "en-Latn"}
-	for _, kind := range []string{"syllable-lyrics", "lyrics"} {
-		b, err := s.catalog("/songs/"+id+"/"+kind, p)
-		if err != nil || len(b.Data) == 0 || b.Data[0] == nil {
-			continue
-		}
-		a := b.Data[0].attrs()
-		ttml := orT(a.TTMLLocalizations, a.TTML)
-		if ttml != "" {
-			return parseTTML(ttml, strings.Split(language, "-")[0]), nil
-		}
+	sf, err := s.storefront()
+	if err != nil {
+		return nil, nil
 	}
-	return nil, nil
+	language := lyricsLanguage()
+	ttml, err := s.sharedAMPClient().SongLyrics(s.ctx, s.userToken(), sf, id, ampapi.LyricsOptions{
+		Language: language,
+		Script:   "en-Latn",
+	})
+	if err != nil || ttml == "" {
+		return nil, nil
+	}
+	return parseTTML(ttml, strings.Split(language, "-")[0]), nil
 }
 
 // parseTTML is TTML's lines, with the translation into language (zh, en)

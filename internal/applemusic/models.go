@@ -418,8 +418,12 @@ func colors(a *artwork) music.Colors {
 // traits are how it sounds at its best: the web player shows a badge for
 // each of these audioTraits, and Digital Master for either flag.
 func traits(a *attributes) music.Traits {
+	return traitsFrom(a.AudioTraits, a.IsAppleDigitalMaster || a.IsMasteredForItunes)
+}
+
+func traitsFrom(audioTraits []string, digitalMaster bool) music.Traits {
 	var t music.Traits
-	for _, x := range a.AudioTraits {
+	for _, x := range audioTraits {
 		switch x {
 		case "lossless":
 			t.Lossless = true
@@ -429,7 +433,7 @@ func traits(a *attributes) music.Traits {
 			t.Atmos = true
 		}
 	}
-	t.DigitalMaster = a.IsAppleDigitalMaster || a.IsMasteredForItunes
+	t.DigitalMaster = digitalMaster
 	return t
 }
 
