@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/SyngUp/amcore-hiro-go/ampapi"
+	ambrowse "github.com/SyngUp/amcore-hiro-go/ampapi/browse"
 
 	"ringo/internal/i18n"
 	"ringo/internal/music"
@@ -14,37 +15,21 @@ import (
 // The listener's own pages: Home's recommendations, and their library, a
 // page at a time, as the web player lists it.
 
-// listenNowParams are the web player's for Home, of a listener who isn't
-// on the plan with voice only, and the moving pictures of what's on it,
-// which its cards three to four play.
-func listenNowParams() params {
-	return params{
-		"name":                             "listen-now",
-		"extend[albums]":                   "editorialVideo",
-		"extend[playlists]":                "artistNames,editorialArtwork,editorialVideo",
-		"extend[stations]":                 "airTime,supportsAirTimeUpdates,editorialArtwork,editorialVideo",
-		"meta[stations]":                   "inflectionPoints",
-		"include[albums]":                  "artists",
-		"include[library-playlists]":       "catalog",
-		"include[stations]":                "radio-show",
-		"include[personal-recommendation]": "primary-content",
-		"fields[artists]":                  "name,artwork,url",
-		"displayFilter[kind]":              "MusicCircleCoverShelf,MusicConcertsEmptyShelf,MusicCoverShelf,MusicCoverGrid,MusicNotesHeroShelf,MusicSuperHeroShelf,MusicSocialCardShelf",
-		"types":                            "activities,albums,apple-curators,artists,curators,editorial-items,library-albums,library-playlists,music-movies,music-videos,playlists,stations,uploaded-audios,uploaded-videos",
-		"art[url]":                         "f",
-		"omit[resource]":                   "autos",
-	}
-}
-
 // listenNow is Home signed in: Apple's recommendations for the listener.
 func (s *Source) listenNow() (*music.Browse, error) {
-	p := listenNowParams()
-	p["timezone"] = s.timezone()
-	b, err := s.me("/recommendations", s.mapped(p), reqOpts{})
+	tz := s.timezone()
+	lang := s.language()
+	p, err := callWithUserToken(s, func(tok string) (*ambrowse.Page, error) {
+		return s.browseClient().ListenNow(s.ctx, tok, ambrowse.ListenNowOptions{
+			Timezone: tz,
+			Language: lang,
+		})
+	})
 	if err != nil {
 		return nil, err
 	}
-	out := &music.Browse{Title: i18n.T("Home"), Sections: s.recommendations(b)}
+	out := s.browsePage(p)
+	out.Title = i18n.T("Home")
 	// The app loads Home again by itself, every hour, songs playing or not:
 	// what's on it is noted, and worked out only as it plays, so that it
 	// doesn't wake the wrapper.
@@ -60,33 +45,21 @@ func (s *Source) timezone() string { return s.clk.Now().Local().Format("-07:00")
 
 // seeAll is all of one of Home's shelves.
 func (s *Source) seeAll(id string) (*music.Browse, error) {
-	p := params{
-		"action":                           "refresh",
-		"name":                             "listen-now",
-		"extend":                           "artistUrl",
-		"include[personal-recommendation]": "contents",
-		"include[library-playlists]":       "catalog",
-		"limit[contents]":                  "100",
-		"types":                            listenNowParams()["types"],
-		"timezone":                         s.timezone(),
-	}
-	b, err := s.me("/recommendations/"+id+"/view/see-all", s.mapped(p), reqOpts{})
+	tz := s.timezone()
+	lang := s.language()
+	p, err := callWithUserToken(s, func(tok string) (*ambrowse.Page, error) {
+		return s.browseClient().RecommendationSeeAll(s.ctx, tok, id, ambrowse.ListenNowOptions{
+			Timezone: tz,
+			Language: lang,
+		})
+	})
 	if err != nil {
 		return nil, err
 	}
-	out := &music.Browse{}
-	var refs []*resource
-	for _, r := range b.All(b.Data) {
-		if r.Type == "personal-recommendation" {
-			out.Title = string(r.Attrs().Title)
-			refs = append(refs, r.Related("contents").Data...)
-		} else {
-			refs = append(refs, r)
-		}
+	out := s.browsePage(p)
+	for _, sec := range out.Sections {
+		s.listed(songItems(sec.Items), nil)
 	}
-	items := s.items(b, refs)
-	out.Sections = []music.Section{{Style: gridStyle(items), Items: items}}
-	s.listed(songItems(items), nil)
 	return out, nil
 }
 

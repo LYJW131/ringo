@@ -663,17 +663,6 @@ func (s *Source) inLibraryOf(kind string, ids []string) (map[string]bool, error)
 	return out, nil
 }
 
-// askInLibrary has a page's songs say whether they're in the library, which
-// Apple adds to their attributes for an extend asked of songs, and reports
-// whether it did: signed out, there's no library to ask about.
-func (s *Source) askInLibrary(p params) bool {
-	if !s.signedIn() {
-		return false
-	}
-	p["extend[songs]"] = "extendedAssetUrls,inLibrary"
-	return true
-}
-
 // libraryKnown marks songs as having said whether they're in the library,
 // if they were asked.
 func libraryKnown(songs []music.Track, asked bool) {

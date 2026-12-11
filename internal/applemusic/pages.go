@@ -1,103 +1,83 @@
 package applemusic
 
 import (
-	"cmp"
 	"errors"
 	"strings"
-	"sync"
+
+	ambrowse "github.com/SyngUp/amcore-hiro-go/ampapi/browse"
 
 	"ringo/internal/i18n"
 	"ringo/internal/music"
 )
 
-// Albums, artists and playlists, from the catalog or the library. Library
-// IDs start with l. (albums) and p. (playlists); an artist the app only knows
-// by name has the ID name:<name>, and one known as the artist of a song or an
-// album, of:<songs|albums>:<id>:<name>. A catalog page is asked for as the web
-// player asks, with the shelves that follow it (views) in the language asked
-// for.
+// Albums, artists and playlists, from the catalog or the library. Catalog and
+// rich library album/artist/playlist views delegate to ampapi/browse while
+// keeping Ringo's local caches, background pacing, and read-your-writes
+// overlays intact.
 
-// withLibrary fetches a catalog resource and, at the same time, its library
-// version, if it's in the listener's library, and whether it's a favorite.
-func (s *Source) withLibrary(typ, id string, p params) (*body, *resource, bool, error) {
-	var (
-		wg       sync.WaitGroup
-		own      *resource
-		favorite bool
-	)
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		own, favorite, _ = s.personal(typ, id)
-	}()
-	b, err := s.catalog("/"+typ+"/"+id, p)
-	wg.Wait()
-	return b, own, favorite, err
-}
-
-// The shelves under an album, in the web player's order, and how each shows.
-var albumViews = []struct{ name, style string }{
-	{"more-by-artist", music.ShelfSquare},
-	{"other-versions", music.ShelfSquare},
-	{"appears-on", music.ShelfSquare},
-	{"related-videos", music.ShelfBrick},
-	{"you-might-also-like", music.ShelfSquare},
-	{"audio-extras", music.ShelfSquare},
-	{"video-extras", music.ShelfBrick},
-}
-
-func albumParams() params {
-	p := params{
-		"extend":                "editorialArtwork,editorialVideo,extendedAssetUrls",
-		"art[url]":              "f",
-		"include":               "tracks,artists,record-labels",
-		"meta[albums:tracks]":   "popularity",
-		"include[songs]":        "artists,composers",
-		"include[music-videos]": "artists",
-		"fields[artists]":       "name,url",
-		"fields[record-labels]": "name,url",
-		"views":                 "",
-		"platform":              "web",
-		"format[resources]":     "map",
-	}
-	var views []string
-	for _, v := range albumViews {
-		views = append(views, v.name)
-	}
-	p["views"] = strings.Join(views, ",")
-	return p
-}
-
-// A song is starred on its album's page when Apple says it's played much
-// more than the rest. Popularity is from 0 to 1, the album's most played at
-// 1: on 1989 (US, 2026-11) the hits are at 0.86 to 1, two more at 0.7, and
-// the rest at 0.15 to 0.42. The star goes to those at 0.7 or more and within
-// 0.85 of the most played, so the clear hits only, and not every song of an
-// album whose songs are all played alike.
-const (
-	popular      = 0.7
-	nearMostPlay = 0.85
-)
-
-func markPopular(refs []*resource, songs []music.Track) {
-	most := 0.0
-	pop := map[string]float64{}
-	for _, r := range refs {
-		if r != nil && r.Meta != nil {
-			pop[r.ID] = r.Meta.Popularity
-			most = max(most, r.Meta.Popularity)
+func (s *Source) albumFromRich(rp *ambrowse.RichAlbumPage, library bool) music.Album {
+	item := rp.Album
+	var artists []music.Artist
+	if item.Subtitle != "" || item.ArtistID != "" {
+		artists = []music.Artist{artistOf("albums", item.ID, item.Subtitle)}
+		if item.ArtistID != "" {
+			artists[0].ID = item.ArtistID
 		}
 	}
-	for i := range songs {
-		p := pop[songs[i].ID]
-		songs[i].Popular = p >= popular && p >= most*nearMostPlay
+	a := music.Album{
+		ID:         item.ID,
+		CatalogID:  item.CatalogID,
+		Name:       item.Title,
+		ImageURL:   s.keptArt(&artwork{URL: item.ImageURL}),
+		Artists:    artists,
+		Released:   rp.ReleaseDate,
+		Saved:      library || item.InLibrary,
+		Uploaded:   item.Uploaded,
+		Explicit:   item.Explicit,
+		Traits:     traitsFrom(rp.AudioTraits, false),
+		Colors:     musicColors(item.Colors),
+		Notes:      rp.Notes,
+		Tagline:    rp.Tagline,
+		Genre:      rp.Genre,
+		Label:      rp.RecordLabel,
+		Copyright:  rp.Copyright,
+		TrackCount: rp.TrackCount,
+		Single:     rp.IsSingle,
+		VideoURL:   item.VideoURL,
+		Favorite:   item.InFavorites,
+		URL:        item.URL,
 	}
+	if rp.RecordLabelID != "" {
+		a.LabelPage = "label:" + rp.RecordLabelID
+	}
+	return a
+}
+
+func (s *Source) browseSections(secs []ambrowse.Section) []music.Section {
+	if len(secs) == 0 {
+		return nil
+	}
+	out := make([]music.Section, 0, len(secs))
+	for _, sec := range secs {
+		out = append(out, s.browseSection(sec))
+	}
+	return out
 }
 
 func (s *Source) album(id string) (*music.AlbumPage, error) {
 	s.warm()
+	sf, err := s.storefront()
+	if err != nil {
+		return nil, err
+	}
+	lang := s.language()
 	if strings.HasPrefix(id, "l.") {
-		b, err := s.me("/library/albums/"+id, params{"include": "catalog,tracks"}, reqOpts{})
+		rp, err := callWithUserToken(s, func(tok string) (*ambrowse.RichAlbumPage, error) {
+			return s.browseClient().RichAlbum(s.ctx, sf, id, ambrowse.DetailOptions{
+				Language:       lang,
+				MediaUserToken: tok,
+			})
+		})
 		if err != nil {
 			if errors.Is(err, music.ErrUnavailable) {
 				if cat := s.catalogIDOf(music.ItemAlbum, id); cat != "" {
@@ -106,67 +86,15 @@ func (s *Source) album(id string) (*music.AlbumPage, error) {
 			}
 			return nil, err
 		}
-		item, err := first(b)
-		if err != nil {
-			return nil, err
+		songs := make([]music.Track, 0, len(rp.Tracks))
+		for _, tr := range rp.Tracks {
+			songs = append(songs, s.browseTrack(tr))
 		}
-		// Under a library album, Apple's app shows its catalog album's
-		// shelves, and Show Complete Album when the library has only some
-		// of its songs: that album is asked for while the songs are.
-		var (
-			wg         sync.WaitGroup
-			whole      *body
-			wholeAlbum *resource
-		)
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			whole, wholeAlbum = s.catalogAlbum(b, item)
-		}()
-		tracks, err := s.allPages("/v1/me/library/albums/"+id+"/tracks", params{"limit": "100"}, 1000, nil)
-		wg.Wait()
-		if err != nil {
-			return nil, err
-		}
-		songs := s.songsOf(tracks)
 		s.prefetch(songs, nil)
-		a := s.toAlbum(item)
+		a := s.albumFromRich(rp, true)
 		a.ID, a.Saved = id, true
-		for _, song := range songs {
-			a.Uploaded = a.Uploaded || song.Uploaded
-		}
-		if wholeAlbum != nil {
-			a.CatalogID = wholeAlbum.ID
-			s.noteLibraryID(music.ItemAlbum, wholeAlbum.ID, id)
-			// The library's album omits much of what Music's page shows:
-			// artwork colors, moving cover, editorial notes, label, copyright,
-			// release date, audio traits and catalog links. Fill them from the
-			// catalog album without overwriting the library album's own name,
-			// track count or uploaded artwork.
-			w := s.toAlbum(wholeAlbum)
-			a.ImageURL = cmp.Or(a.ImageURL, w.ImageURL)
-			if len(a.Artists) == 0 || (len(w.Artists) > 0 && !isCatalogID(a.Artists[0].ID) && a.Artists[0].Name == w.Artists[0].Name) {
-				a.Artists = w.Artists
-			}
-			a.Released = cmp.Or(a.Released, w.Released)
-			a.Explicit = a.Explicit || w.Explicit
-			if a.Traits == (music.Traits{}) {
-				a.Traits = w.Traits
-			}
-			if a.Colors.BG == "" {
-				a.Colors = w.Colors
-			}
-			a.Notes = cmp.Or(a.Notes, w.Notes)
-			a.Tagline = cmp.Or(a.Tagline, w.Tagline)
-			a.Genre = cmp.Or(a.Genre, w.Genre)
-			a.Label = cmp.Or(a.Label, w.Label)
-			a.Copyright = cmp.Or(a.Copyright, w.Copyright)
-			a.Single = a.Single || w.Single
-			a.VideoURL = cmp.Or(a.VideoURL, w.VideoURL)
-			a.URL = cmp.Or(a.URL, w.URL)
-			if labels := whole.All(wholeAlbum.Related("record-labels").Data); len(labels) > 0 {
-				a.Label, a.LabelPage = cmp.Or(labels[0].Attrs().Name, a.Label), "label:"+labels[0].ID
-			}
+		if a.CatalogID != "" {
+			s.noteLibraryID(music.ItemAlbum, a.CatalogID, id)
 		}
 		s.applyAlbumOverlay(&a)
 		s.applyTrackOverlays(songs)
@@ -175,268 +103,94 @@ func (s *Source) album(id string) (*music.AlbumPage, error) {
 		if a.CatalogID != "" {
 			s.noteAlbumTracks(a.CatalogID, songs)
 		}
-		page := &music.AlbumPage{Album: a, Tracks: songs}
-		if wholeAlbum != nil {
-			page.Sections = s.albumSections(whole, wholeAlbum)
-			if wholeAlbum.Attrs().TrackCount > len(tracks) {
-				page.Complete = wholeAlbum.ID
-			}
-		}
-		return page, nil
+		return &music.AlbumPage{
+			Album:    a,
+			Tracks:   songs,
+			Sections: s.browseSections(rp.Sections),
+			Complete: rp.CompleteAlbumID,
+		}, nil
 	}
-	p := albumParams()
-	asked := s.askInLibrary(p)
-	b, own, favorite, err := s.withLibrary("albums", id, p)
+	asked := s.signedIn()
+	rp, err := callBrowse(s, func(tok string) (*ambrowse.RichAlbumPage, error) {
+		return s.browseClient().RichAlbum(s.ctx, sf, id, ambrowse.DetailOptions{
+			Language:       lang,
+			MediaUserToken: tok,
+		})
+	})
 	if err != nil {
 		return nil, err
 	}
-	item, err := first(b)
-	if err != nil {
-		return nil, err
+	songs := make([]music.Track, 0, len(rp.Tracks))
+	for _, tr := range rp.Tracks {
+		songs = append(songs, s.browseTrack(tr))
 	}
-	if item = b.Resolve(item); item == nil {
-		return nil, fail("unavailable", i18n.T("Apple Music doesn't have this"))
-	}
-	refs := item.Related("tracks").Data
-	tracks := b.All(refs)
-	if item.Related("tracks").Next != "" {
-		// The pages after the first don't say: the app asks of their songs.
-		asked = false
-		path, err := s.catalogPath("/albums/" + id + "/tracks")
-		if err != nil {
-			return nil, err
-		}
-		if tracks, err = s.allPages(path, params{"limit": "300"}, 1000, nil); err != nil {
-			return nil, err
-		}
-	}
-	songs := s.songsOf(tracks)
 	libraryKnown(songs, asked)
 	s.applyTrackOverlays(songs)
-	markPopular(refs, songs)
 	s.prefetch(songs, nil)
-	a := s.toAlbum(item)
-	a.Saved, a.Favorite = own != nil, favorite
-	if own != nil {
-		s.noteLibraryID(music.ItemAlbum, id, own.ID)
-	}
+	a := s.albumFromRich(rp, false)
 	s.applyAlbumOverlay(&a)
 	s.noteAlbum(a)
 	s.noteAlbumTracks(id, songs)
-	// Music names the label as the label's page does, not as the album's
-	// line of who released it may: of Fantasy, in China, that line says
-	// JVR MUSIC INTERNATIONAL LTD., and Music the label's Chinese name.
-	if labels := b.All(item.Related("record-labels").Data); len(labels) > 0 {
-		a.Label, a.LabelPage = cmp.Or(labels[0].Attrs().Name, a.Label), "label:"+labels[0].ID
-	}
-	return &music.AlbumPage{Album: a, Tracks: songs, Sections: s.albumSections(b, item)}, nil
-}
-
-// albumSections are the shelves that follow a catalog album's songs.
-func (s *Source) albumSections(b *body, item *resource) []music.Section {
-	return s.pageSections(b, "albums", item, albumViews)
-}
-
-// pageSections are the shelves of a catalog page of typ that its views
-// give, in order, each with See All when Apple has more of it than it gave,
-// as Music's have.
-func (s *Source) pageSections(b *body, typ string, item *resource, views []struct{ name, style string }) []music.Section {
-	var out []music.Section
-	for _, v := range views {
-		view := item.Views[v.name]
-		if sec, ok := s.viewSection(b, view, v.style); ok {
-			if view.Next != "" {
-				sec.MorePage = "view:" + typ + ":" + item.ID + ":" + v.name
-			}
-			out = append(out, sec)
-		}
-	}
-	return out
+	return &music.AlbumPage{
+		Album:    a,
+		Tracks:   songs,
+		Sections: s.browseSections(rp.Sections),
+	}, nil
 }
 
 // viewPage is all of one of the shelves of a catalog page of typ: the page
 // asked for with that view alone, which has its title, then the view's
 // next parts.
 func (s *Source) viewPage(typ, id, view, next string) (*music.Browse, error) {
-	base := params{"art[url]": "f", "include[albums]": "artists", "include[songs]": "artists", "fields[artists]": "name,url"}
-	prefix := "view:" + typ + ":" + id + ":" + view
-	if next != "" {
-		return s.more(prefix, next, base)
-	}
-	p := s.mapped(withSongAssets(base))
-	p["views"], p["limit[view."+view+"]"] = view, "30"
-	b, err := s.catalog("/"+typ+"/"+id, p)
+	sf, err := s.storefront()
 	if err != nil {
 		return nil, err
 	}
-	item, err := first(b)
+	lang := s.language()
+	p, err := callBrowse(s, func(tok string) (*ambrowse.Page, error) {
+		return s.browseClient().ResourceView(s.ctx, sf, typ, id, view, next, ambrowse.DetailOptions{
+			Language:       lang,
+			MediaUserToken: tok,
+		})
+	})
 	if err != nil {
 		return nil, err
 	}
-	if item = b.Resolve(item); item == nil || item.Views[view] == nil {
-		return nil, fail("unavailable", i18n.T("Apple Music doesn't have this"))
+	out := s.browsePage(p)
+	if p.Next != "" {
+		out.Next = "view:" + typ + ":" + id + ":" + view + "|" + p.Next
 	}
-	v := item.Views[view]
-	items := s.items(b, v.Data)
-	out := &music.Browse{Title: v.Title(), Sections: []music.Section{{Style: gridStyle(items), Items: items}}}
-	if v.Next != "" {
-		out.Next = prefix + "|" + v.Next
+	for _, sec := range out.Sections {
+		s.listed(songItems(sec.Items), nil)
 	}
-	s.listed(songItems(items), nil)
 	return out, nil
-}
-
-// The shelves of a record label's page, in the order Music's has them.
-var labelViews = []struct{ name, style string }{
-	{"top-releases", music.ShelfSquare},
-	{"latest-releases", music.ShelfSquare},
 }
 
 // recordLabel is a record label's page: its banner, its name and what it
 // says of itself, and its releases.
 func (s *Source) recordLabel(id string) (*music.Browse, error) {
-	var views []string
-	for _, v := range labelViews {
-		views = append(views, v.name)
-	}
-	b, err := s.catalog("/record-labels/"+id, s.mapped(params{"views": strings.Join(views, ","), "extend": "editorialArtwork", "art[url]": "f"}))
+	sf, err := s.storefront()
 	if err != nil {
 		return nil, err
 	}
-	item, err := first(b)
+	lang := s.language()
+	p, err := callBrowse(s, func(tok string) (*ambrowse.Page, error) {
+		return s.browseClient().RecordLabel(s.ctx, sf, id, ambrowse.DetailOptions{
+			Language:       lang,
+			MediaUserToken: tok,
+		})
+	})
 	if err != nil {
 		return nil, err
 	}
-	if item = b.Resolve(item); item == nil {
-		return nil, fail("unavailable", i18n.T("Apple Music doesn't have this"))
-	}
-	a := item.Attrs()
-	out := &music.Browse{Title: a.Name, Description: plain(a.Description.Long())}
-	if u, w := wide(a, "bannerUber"); u != "" {
-		out.WideURL, out.Colors = u, colors(w)
-	} else {
-		out.ImageURL = art(a.Artwork)
-	}
-	out.Sections = s.pageSections(b, "record-labels", item, labelViews)
-	return out, nil
-}
-
-// catalogAlbum is the catalog album a library album is of, asked for with
-// its shelves, or nil when it can't be told. The library album says which
-// only sometimes (of Ao No Hako's second soundtrack, in 2026-11, it
-// doesn't); its songs always say theirs, and theirs is its.
-func (s *Source) catalogAlbum(b *body, lib *resource) (*body, *resource) {
-	id := ""
-	if d := lib.Related("catalog").Data; len(d) > 0 && d[0] != nil {
-		id = d[0].ID
-	}
-	if id == "" {
-		for _, song := range b.All(lib.Related("tracks").Data) {
-			if sid := songID(song); isCatalogID(sid) {
-				sb, err := s.catalog("/songs/"+sid, params{"include": "albums"})
-				if err != nil {
-					return nil, nil
-				}
-				if r, err := first(sb); err == nil {
-					id = albumIDOf(r)
-				}
-				break
-			}
-		}
-	}
-	if !isCatalogID(id) {
-		return nil, nil
-	}
-	cb, err := s.catalog("/albums/"+id, albumParams())
-	if err != nil {
-		return nil, nil
-	}
-	r, err := first(cb)
-	if err != nil {
-		return nil, nil
-	}
-	if r = cb.Resolve(r); r == nil {
-		return nil, nil
-	}
-	return cb, r
-}
-
-// viewSection is a view of a page as a shelf, titled as Apple titles it.
-func (s *Source) viewSection(b *body, v *relationship, style string) (music.Section, bool) {
-	if v == nil {
-		return music.Section{}, false
-	}
-	items := s.items(b, v.Data)
-	if len(items) == 0 {
-		return music.Section{}, false
-	}
-	if shelfStyle(items) == music.ShelfTracks {
-		style = music.ShelfTracks
-	}
-	return music.Section{Title: v.Title(), Style: style, Items: items}, true
-}
-
-func artistParams() params {
-	return params{
-		"views":                         "canvas,top-songs",
-		"extend":                        "artistBio,bornOrFormed,editorialArtwork,editorialVideo,extendedAssetUrls,hasBiographyContent,isGroup,keyColor,origin,plainEditorialNotes",
-		"art[url]":                      "c,f",
-		"include":                       "default-playable-content",
-		"include[canvas-shelves]":       "contents,children",
-		"include[songs]":                "albums",
-		"extend[canvas-shelves-header]": "badge",
-		"filter[canvas-shelves-collection:contents{type}]":        "albums,apple-curators,artists,music-movies,music-videos,playlists,songs,stations,uploaded-videos",
-		"limit[canvas-shelves-collection:contents]":               "12",
-		"limit[canvas-shelves-collection:contents{displayStyle}]": "artist-featured-track-lockup:24",
-		"relate[canvas-shelves-collection]":                       "see-all",
-		"omit[resource]":                                          "autos",
-		"platform":                                                "web",
-		"format[resources]":                                       "map",
-	}
-}
-
-// canvasStyle is how a shelf of an artist's page shows, by its
-// display.style; "" leaves it out, as concerts, which the app doesn't have.
-var canvasStyle = map[string]string{
-	"artist-featured-content":                  music.ShelfFeatured,
-	"artist-featured-track-lockup":             music.ShelfTracks,
-	"square-lockup":                            music.ShelfSquare,
-	"square-lockup-medium":                     music.ShelfSquare,
-	"square-lockup-large":                      music.ShelfSquare,
-	"adaptive-horizontal-square-lockup-medium": music.ShelfSquare,
-	"brick-lockup":                             music.ShelfBrick,
-	"brick-lockup-large":                       music.ShelfBrick,
-	"circle-lockup":                            music.ShelfCircle,
-	// More to hear: playlists and stations as small covers in rows; songs
-	// among them show as songs.
-	"horizontal-lockup":     music.ShelfSquare,
-	"calendar-event-lockup": "",
-	"artist-detail-header":  "",
+	return s.browsePage(p), nil
 }
 
 // named is the artist among found whose name is name, to the letter if one
 // is, else whatever the case, else the first: a search for LiSA finds LISA
 // too, and may list her first.
 func named(found []*resource, name string) *resource {
-	var folded, first *resource
-	for _, r := range found {
-		if r == nil {
-			continue
-		}
-		if first == nil {
-			first = r
-		}
-		switch got := r.Attrs().Name; {
-		case got == name:
-			return r
-		case folded == nil && strings.EqualFold(got, name):
-			folded = r
-		}
-	}
-	if folded != nil {
-		return folded
-	}
-	return first
+	return ambrowse.MatchArtistByName(found, name)
 }
 
 func (s *Source) artist(id string) (*music.ArtistPage, error) {
@@ -466,157 +220,81 @@ func (s *Source) artist(id string) (*music.ArtistPage, error) {
 		}
 		id = found.ID
 	}
-	b, _, favorite, err := s.withLibrary("artists", id, artistParams())
+	sf, err := s.storefront()
 	if err != nil {
 		return nil, err
 	}
-	item, err := first(b)
+	lang := s.language()
+	rp, err := callBrowse(s, func(tok string) (*ambrowse.RichArtistPage, error) {
+		return s.browseClient().RichArtist(s.ctx, sf, id, ambrowse.DetailOptions{
+			Language:       lang,
+			MediaUserToken: tok,
+		})
+	})
 	if err != nil {
 		return nil, err
 	}
-	if item = b.Resolve(item); item == nil {
-		return nil, fail("unavailable", i18n.T("Apple Music doesn't have this"))
+	ar := music.Artist{
+		ID:       rp.Artist.ID,
+		Name:     rp.Artist.Title,
+		ImageURL: art(&artwork{URL: rp.Artist.ImageURL}),
+		Genre:    rp.Artist.Genre,
+		Bio:      rp.Bio,
+		Born:     rp.BornOrFormed,
+		Origin:   rp.Origin,
+		Group:    rp.IsGroup,
+		WideURL:  rp.Artist.WideURL,
+		VideoURL: rp.Artist.VideoURL,
+		Colors:   musicColors(rp.Artist.Colors),
+		Favorite: rp.Artist.InFavorites,
+		URL:      rp.Artist.URL,
 	}
-	view := func(name string) []*resource {
-		if v := item.Views[name]; v != nil {
-			return b.All(v.Data)
-		}
-		return nil
+	s.applyArtistOverlay(&ar)
+	sections := s.browseSections(rp.Sections)
+	tracks := make([]music.Track, 0, len(rp.TopSongs))
+	for _, tr := range rp.TopSongs {
+		tracks = append(tracks, s.browseTrack(tr))
 	}
-	page := &music.ArtistPage{Artist: toArtist(item)}
-	page.Artist.Favorite = favorite
-	s.applyArtistOverlay(&page.Artist)
-	var canvasTop []*resource
-	if canvas := item.Views["canvas"]; canvas != nil {
-		page.Sections, canvasTop = s.canvas(b, id, canvas.Data)
-	}
-	top := view("top-songs")
-	if len(top) == 0 {
-		top = canvasTop
-	}
-	page.Tracks = s.songsOf(top)
-	s.prefetch(page.Tracks, nil)
-	for _, sec := range page.Sections {
+	s.prefetch(tracks, nil)
+	var albums []music.Album
+	for _, sec := range sections {
 		for _, it := range sec.Items {
 			if it.Album != nil && sec.Style != music.ShelfFeatured {
-				page.Albums = append(page.Albums, *it.Album)
+				albums = append(albums, *it.Album)
 			}
 		}
 	}
-	return page, nil
-}
-
-// canvas is an artist's page as Apple lays it out, from the shelves refs
-// point at, and the songs of its Top Songs.
-func (s *Source) canvas(b *body, artist string, refs []*resource) ([]music.Section, []*resource) {
-	var out []music.Section
-	var top []*resource
-	for _, shelf := range b.All(refs) {
-		a := shelf.Attrs()
-		if shelf.Type == "canvas-shelves-group" || len(shelf.Related("children").Data) > 0 {
-			secs, t := s.canvas(b, artist, shelf.Related("children").Data)
-			out = append(out, secs...)
-			if top == nil {
-				top = t
-			}
-			continue
-		}
-		style := ""
-		if a.Display != nil {
-			style = a.Display.Style
-		}
-		layout, known := canvasStyle[style]
-		if !known {
-			unknown("artist shelf", style)
-			continue
-		}
-		if layout == "" {
-			continue
-		}
-		contents := shelf.Related("contents")
-		if a.Kind == "TOP_SONGS" {
-			top = b.All(contents.Data)
-		}
-		items := s.items(b, contents.Data)
-		if len(items) == 0 {
-			continue
-		}
-		if layout == music.ShelfSquare && shelfStyle(items) == music.ShelfTracks {
-			layout = music.ShelfTracks
-		}
-		sec := music.Section{Title: string(a.Title), Style: layout, Items: items}
-		if v := seeAllView(shelf); v != "" {
-			sec.MorePage = "artist-view:" + artist + ":" + v
-		}
-		out = append(out, sec)
-	}
-	return out, top
-}
-
-// artistViews are the views that have all of an artist's shelf, by the
-// shelf's marker: the shelves' See All goes to the shelf itself, which the
-// catalog's views give in full and in parts (checked against the US
-// storefront: a radio show's shelf has none).
-var artistViews = map[string]string{
-	"TopSongs":          "top-songs",
-	"Albums":            "full-albums",
-	"ArtistSingles":     "singles",
-	"LiveAlbums":        "live-albums",
-	"CompilationAlbums": "compilation-albums",
-	"AppearsOn":         "appears-on-albums",
-	"Essentials":        "featured-albums",
-	"ArtistPlaylists":   "playlists",
-	"MusicVideos":       "top-music-videos",
-	"SimilarArtists":    "similar-artists",
-	"MoreToHear":        "more-to-hear",
-	"MoreToSee":         "more-to-see",
-}
-
-// seeAllView is the view with all of an artist's shelf, or "".
-func seeAllView(shelf *resource) string {
-	_, marker, ok := strings.Cut(shelf.ID, ".marker.")
-	if !ok {
-		return ""
-	}
-	return artistViews[marker]
+	return &music.ArtistPage{
+		Artist:   ar,
+		Tracks:   tracks,
+		Albums:   albums,
+		Sections: sections,
+	}, nil
 }
 
 // artistView is all of one of an artist's shelves, or, with next, its next part.
 func (s *Source) artistView(id, view, next string) (*music.Browse, error) {
-	p := params{
-		"include[songs]":        "artists,composers",
-		"include[albums]":       "artists,composers",
-		"include[music-videos]": "artists,composers",
-		"limit":                 "20",
-		"with":                  "attributes",
-		"art[url]":              "f",
-	}
-	prefix := "artist-view:" + id + ":" + view
-	if next != "" {
-		return s.more(prefix, next, p)
-	}
-	full, err := s.catalogPath("/artists/" + id + "/view/" + view)
+	sf, err := s.storefront()
 	if err != nil {
 		return nil, err
 	}
-	var b struct {
-		body
-		Attributes *struct {
-			Title string `json:"title"`
-		} `json:"attributes"`
-	}
-	if err := s.requestJSON(s.amp+full+query(s.mapped(withSongAssets(p))), reqOpts{}, &b); err != nil {
+	lang := s.language()
+	p, err := callBrowse(s, func(tok string) (*ambrowse.Page, error) {
+		return s.browseClient().ArtistView(s.ctx, sf, id, view, next, ambrowse.DetailOptions{
+			Language:       lang,
+			MediaUserToken: tok,
+		})
+	})
+	if err != nil {
 		return nil, err
 	}
-	items := s.items(&b.body, b.Data)
-	out := &music.Browse{Sections: []music.Section{{Style: gridStyle(items), Items: items}}}
-	if b.Attributes != nil {
-		out.Title = b.Attributes.Title
+	out := s.browsePage(p)
+	if p.Next != "" {
+		out.Next = "artist-view:" + id + ":" + view + "|" + p.Next
 	}
-	if b.Next != "" {
-		out.Next = prefix + "|" + b.Next
+	for _, sec := range out.Sections {
+		s.listed(songItems(sec.Items), nil)
 	}
-	s.listed(songItems(items), nil)
 	return out, nil
 }
 
@@ -644,26 +322,6 @@ func (s *Source) libraryPlaylist(id string, ahead bool) (*music.Playlist, error)
 		p.TrackCount, p.Tracks = len(songs), songs
 		return &p, nil
 	}, ahead)
-}
-
-func playlistParams() params {
-	return params{
-		"extend":                       "editorialArtwork,editorialVideo,trackCount",
-		"art[url]":                     "f",
-		"include":                      "tracks,curator",
-		"include[songs]":               "artists",
-		"include[music-videos]":        "artists",
-		"fields[artists]":              "name,artwork,url",
-		"fields[curators]":             "name,url",
-		"fields[apple-curators]":       "name,url",
-		"limit[tracks]":                "300",
-		"views":                        "featured-artists,more-by-curator",
-		"limit[view.more-by-curator]":  "15",
-		"limit[view.featured-artists]": "15",
-		"omit[resource]":               "autos",
-		"platform":                     "web",
-		"format[resources]":            "map",
-	}
 }
 
 func (s *Source) playlist(id string) (*music.Playlist, error) {
@@ -743,61 +401,61 @@ func (s *Source) playlistAt(id string, work bool) (*music.Playlist, error) {
 		}
 		return found, nil
 	}
-	q := playlistParams()
-	asked := s.askInLibrary(q)
-	b, own, favorite, err := s.withLibrary("playlists", id, q)
-	if err != nil {
-		return nil, err
-	}
 	// The listener's own playlist by its catalog ID, as Apple's Recently
 	// Played lists it, is opened as their library's: the app then offers to
 	// edit it, and not to unsave it, which would delete it.
-	if own != nil && strings.HasPrefix(id, "pl.u-") {
-		if theirs, err := s.me("/library/playlists/"+own.ID, nil, reqOpts{}); err == nil && len(theirs.Data) > 0 && theirs.Data[0] != nil && theirs.Data[0].Attrs().CanEdit {
-			return s.playlistAt(own.ID, work)
+	if strings.HasPrefix(id, "pl.u-") && s.signedIn() {
+		if own, _, _ := s.personal("playlists", id); own != nil {
+			s.noteLibraryID(music.ItemPlaylist, id, own.ID)
+			if theirs, err := s.me("/library/playlists/"+own.ID, nil, reqOpts{}); err == nil && len(theirs.Data) > 0 && theirs.Data[0] != nil && theirs.Data[0].Attrs().CanEdit {
+				return s.playlistAt(own.ID, work)
+			}
 		}
 	}
-	item, err := first(b)
+	sf, err := s.storefront()
 	if err != nil {
 		return nil, err
 	}
-	if item = b.Resolve(item); item == nil {
-		return nil, fail("unavailable", i18n.T("Apple Music doesn't have this"))
+	lang := s.language()
+	rp, err := callBrowse(s, func(tok string) (*ambrowse.RichPlaylistPage, error) {
+		return s.browseClient().RichPlaylist(s.ctx, sf, id, ambrowse.DetailOptions{
+			Language:       lang,
+			MediaUserToken: tok,
+		})
+	})
+	if err != nil {
+		return nil, err
 	}
-	tracks := b.All(item.Related("tracks").Data)
-	if item.Related("tracks").Next != "" {
-		// The pages after the first don't say: the app asks of their songs.
-		asked = false
-		path, err := s.catalogPath("/playlists/" + id + "/tracks")
-		if err != nil {
-			return nil, err
-		}
-		if tracks, err = s.allPages(path, params{"limit": "300"}, 5000, nil); err != nil {
-			return nil, err
-		}
+	songs := make([]music.Track, 0, len(rp.Tracks))
+	for _, tr := range rp.Tracks {
+		songs = append(songs, s.browseTrack(tr))
 	}
-	songs := s.songsOf(tracks)
-	libraryKnown(songs, asked)
+	libraryKnown(songs, s.signedIn() && len(songs) <= 300)
 	s.applyTrackOverlays(songs)
 	if work {
 		s.prefetch(songs, nil)
 	}
-	p := s.toPlaylist(item)
-	p.Saved, p.Favorite, p.TrackCount, p.Tracks = own != nil, favorite, len(songs), songs
-	if own != nil {
-		s.noteLibraryID(music.ItemPlaylist, id, own.ID)
+	p := music.Playlist{
+		ID:          rp.Playlist.ID,
+		CatalogID:   rp.Playlist.CatalogID,
+		Name:        rp.Playlist.Title,
+		ImageURL:    s.keptArt(&artwork{URL: rp.Playlist.ImageURL}),
+		Description: rp.Description,
+		Owner:       rp.CuratorName,
+		TrackCount:  len(songs),
+		Saved:       rp.Playlist.InLibrary,
+		Favorite:    rp.Playlist.InFavorites,
+		Version:     rp.VersionHash,
+		Colors:      musicColors(rp.Playlist.Colors),
+		Traits:      traitsFrom(rp.Playlist.AudioTraits, false),
+		VideoURL:    rp.Playlist.VideoURL,
+		URL:         rp.Playlist.URL,
+		Tracks:      songs,
+		Sections:    s.browseSections(rp.Sections),
+	}
+	if rp.CuratorID != "" {
+		p.OwnerPage = "curator:" + rp.CuratorID
 	}
 	s.applyPlaylistOverlay(&p)
-	if c := item.Related("curator").Data; len(c) > 0 && c[0] != nil {
-		p.OwnerPage = "curator:" + c[0].ID
-		if cur := b.Resolve(c[0]); cur != nil && p.Owner == "" {
-			p.Owner = cur.Attrs().Name
-		}
-	}
-	for _, v := range []struct{ name, style string }{{"featured-artists", music.ShelfCircle}, {"more-by-curator", music.ShelfSquare}} {
-		if sec, ok := s.viewSection(b, item.Views[v.name], v.style); ok {
-			p.Sections = append(p.Sections, sec)
-		}
-	}
 	return &p, nil
 }

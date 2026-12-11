@@ -161,13 +161,11 @@ func moving(a *attributes, names ...string) (video, still string) {
 // artist's page, the wide one first, which Music on the Mac plays there
 // (the fullscreen one is another film); and wide for a hero.
 var (
-	heroArt    = []string{"subscriptionHero", "superHeroWide", "storeFlowcase", "bannerUber", "epicStageWide", "centeredFullscreenBackground"}
 	tallArt    = []string{"superHeroTall", "staticDetailTall"}
 	brickArt   = []string{"subscriptionCover", "superHeroWide", "subscriptionHero", "storeFlowcase", "bannerUber"}
 	squareMove = []string{"motionDetailSquare", "motionSquareVideo1x1", "motionArtistSquare1x1"}
 	tallMove   = []string{"motionTallVideo3x4"}
 	artistMove = []string{"motionArtistWide16x9", "motionArtistFullscreen16x9"}
-	wideMove   = []string{"motionWideVideo21x9", "motionMediumVideo16x9", "motionArtistWide16x9", "motionArtistFullscreen16x9", "motionDetailTall"}
 )
 
 // plain is editors' HTML as text: tags off, entities read, paragraphs as
@@ -211,7 +209,7 @@ func (s *Source) toTrack(item *resource) music.Track {
 		Composer:    a.ComposerName,
 		Video:       strings.HasSuffix(item.Type, "music-videos"),
 		// What the library lists is in it; the catalog's songs say so only
-		// when asked (askInLibrary), and then only those that are.
+		// when asked with inLibrary extend, and then only those that are.
 		Saved:      strings.HasPrefix(item.Type, "library-") || a.InLibrary,
 		SavedKnown: strings.HasPrefix(item.Type, "library-"),
 	}
@@ -275,16 +273,6 @@ func (s *Source) toAlbum(item *resource) music.Album {
 	return al
 }
 
-func (s *Source) toAlbums(items []*resource) []music.Album {
-	out := []music.Album{}
-	for _, i := range items {
-		if i != nil {
-			out = append(out, s.toAlbum(i))
-		}
-	}
-	return out
-}
-
 func toArtist(item *resource) music.Artist {
 	a := item.Attrs()
 	out := music.Artist{ID: item.ID, Name: a.Name, ImageURL: art(a.Artwork), Genre: genre(a), URL: a.URL, Colors: colors(a.Artwork)}
@@ -344,16 +332,6 @@ func (s *Source) toPlaylist(item *resource) music.Playlist {
 	if library && out.CatalogID == "" {
 		if d := item.Related("catalog").Data; len(d) > 0 && d[0] != nil && strings.HasPrefix(d[0].ID, "pl.") {
 			out.CatalogID = d[0].ID
-		}
-	}
-	return out
-}
-
-func (s *Source) toPlaylists(items []*resource) []music.Playlist {
-	out := []music.Playlist{}
-	for _, i := range items {
-		if i != nil {
-			out = append(out, s.toPlaylist(i))
 		}
 	}
 	return out

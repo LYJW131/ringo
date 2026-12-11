@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/SyngUp/amcore-hiro-go/ampapi"
+	ambrowse "github.com/SyngUp/amcore-hiro-go/ampapi/browse"
 	amlibrary "github.com/SyngUp/amcore-hiro-go/ampapi/library"
 	"ringo/internal/i18n"
 )
@@ -133,6 +134,7 @@ func (s *Source) syncWebMeta() {
 }
 
 func (s *Source) libraryClient() *amlibrary.Client { return amlibrary.New(s.sharedAMPClient()) }
+func (s *Source) browseClient() *ambrowse.Client   { return ambrowse.New(s.sharedAMPClient()) }
 
 func callWithUserToken[T any](s *Source, fn func(tok string) (T, error)) (T, error) {
 	var zero T
@@ -151,6 +153,22 @@ func callWithUserToken[T any](s *Source, fn func(tok string) (T, error)) (T, err
 		if errors.Is(err, amlibrary.ErrMediaUserTokenRequired) {
 			return zero, s.signInAgain()
 		}
+		return zero, s.mapAMPError(err, tok != "", false)
+	}
+	return res, nil
+}
+
+func callBrowse[T any](s *Source, fn func(tok string) (T, error)) (T, error) {
+	var zero T
+	tok := s.userToken()
+	res, err := fn(tok)
+	if err != nil && tok != "" && ampapi.IsUserTokenRejected(err) && s.renewRefused(tok) {
+		if fresh := s.userToken(); fresh != "" && fresh != tok {
+			res, err = fn(fresh)
+		}
+	}
+	s.syncWebMeta()
+	if err != nil {
 		return zero, s.mapAMPError(err, tok != "", false)
 	}
 	return res, nil
@@ -295,15 +313,6 @@ func (s *Source) mapped(p params) params {
 	out["platform"] = "web"
 	out["format[resources]"] = "map"
 	return out
-}
-
-// editorial asks for the editors' pages: path is under /v1/editorial/{sf}.
-func (s *Source) editorial(path string, p params) (*body, error) {
-	sf, err := s.storefront()
-	if err != nil {
-		return nil, err
-	}
-	return s.api("/v1/editorial/"+sf+path, s.mapped(p), reqOpts{})
 }
 
 // continued is where next leads, asked as base was: Apple's next has its
