@@ -187,7 +187,7 @@ func (a *app) listenerWaits() bool {
 func (a *app) warmTick() {
 	time.AfterFunc(warmEvery, func() {
 		a.post(func() {
-			if a.win != nil && a.win.IsVisible() && !a.win.IsMinimized() {
+			if a.mainWindowVisible() {
 				a.warmPages()
 			}
 			a.warmTick()

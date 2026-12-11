@@ -213,6 +213,34 @@ func TestNotchActivityTucksAfterPause(t *testing.T) {
 	}
 }
 
+// The collapsed notch window uses a compact backing frame that fits the
+// activity wings and flares while staying much smaller than the expanded panel,
+// and expands to the full frame before opening.
+func TestNotchCompactSizeFitsWings(t *testing.T) {
+	a := newTestApp()
+	a.settings.Notch, a.settings.NotchActivity = true, true
+	n := &notch{a: a, real: true, w0: 185, h0: 37}
+	a.notch = n
+	a.pl.Cue([]music.Track{coveredSong(a)})
+	a.pl.Hold(10 * time.Second)
+	tw, th := n.target()
+	cw, ch := n.compactSize()
+	if int(cw)%2 != 0 {
+		t.Fatalf("compact width %v is not even", cw)
+	}
+	if cw < tw+20 || ch < th+6 {
+		t.Fatalf("compact frame %vx%v too small for wings %vx%v", cw, ch, tw, th)
+	}
+	if cw*ch >= notchFullW*notchFullH/4 {
+		t.Fatalf("compact frame %vx%v did not shrink meaningfully below %vx%v", cw, ch, notchFullW, notchFullH)
+	}
+	n.winW, n.winH = cw, ch
+	n.ensureFullFrame()
+	if n.winW != notchFullW || n.winH != notchFullH {
+		t.Fatalf("ensureFullFrame left %vx%v, want %vx%v", n.winW, n.winH, notchFullW, notchFullH)
+	}
+}
+
 // With MM_FRAMES set, saves the notch's activity wings playing, tucking in
 // after pause, opening on hover while tucked, and returning on resume.
 func TestNotchActivityFrames(t *testing.T) {

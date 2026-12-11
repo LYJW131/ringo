@@ -69,12 +69,12 @@ func stageMotion() motionSize { return motionStage }
 // frame is ready: a plain one-way fade, without scaling or blur.
 var motionFade = ui.Animation{Duration: 480 * time.Millisecond}
 
-// motionPlayers is how many system video players stay open at once on
-// Windows and Linux (covering a screen of Home's cards without spinning up a
-// dozen media pipelines at once); macOS AVFoundation handles more cheaply.
+// motionPlayers is how many system video players stay open at once: enough to
+// keep a hero cover and visible shelf cards moving without spawning a dozen
+// concurrent hardware decoders and Metal command queues.
 const (
-	motionPlayers    = 6
-	motionPlayersMac = 12
+	motionPlayers    = 4
+	motionPlayersMac = 4
 )
 
 // motionMost is how many covers decode at once on this machine.
@@ -264,6 +264,7 @@ func (a *app) motionOverDynamic(el ui.Element, mvFn func() moving, w, h float32,
 	c := ui.Current()
 	inView := el.InView(ui.InViewOptions{})
 	hidden := c.WindowHidden()
+	active := c.WindowActive()
 	playerSig := ui.NewSignal[*ui.VideoPlayer](nil)
 	recheck := ui.NewSignal(0)
 	var cancelRecheck func()
@@ -280,6 +281,7 @@ func (a *app) motionOverDynamic(el ui.Element, mvFn func() moving, w, h float32,
 		mv      moving
 		shows   bool
 		hidden  bool
+		active  bool
 		on      bool
 		rev     int
 		recheck int
@@ -290,6 +292,7 @@ func (a *app) motionOverDynamic(el ui.Element, mvFn func() moving, w, h float32,
 			mv:      mvFn(),
 			shows:   inView.Get(),
 			hidden:  hidden.Get(),
+			active:  active.Get(),
 			on:      a.motionOn(),
 			rev:     a.motionRev.Get(),
 			recheck: recheck.Get(),
@@ -302,8 +305,12 @@ func (a *app) motionOverDynamic(el ui.Element, mvFn func() moving, w, h float32,
 		now := c.Now()
 		var p *ui.VideoPlayer
 		nextKey := ""
-		shows := in.shows && !in.hidden
-		if in.on && !in.hidden {
+		// Pause animated covers when the window is hidden or unfocused (for
+		// example, shelved into macOS Stage Manager's live thumbnail strip or
+		// peeking behind another app): detaching VideoPlayer pauses AVPlayer
+		// immediately, and sweep releases the decoders after motionKeep.
+		shows := in.shows && !in.hidden && in.active
+		if in.on && !in.hidden && in.active {
 			if url := a.movingURL(in.mv); url != "" {
 				var again bool
 				// Sharp on a Retina display: twice the place, as far as size goes.

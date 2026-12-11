@@ -174,6 +174,54 @@ func TestMotionStaysAliveWhileVisible(t *testing.T) {
 	a.motion.close()
 }
 
+// Losing window focus while remaining unhidden (for example when macOS Stage
+// Manager shelves the window into its live thumbnail strip) must detach active
+// animated covers so decoders pause immediately and release after motionKeep,
+// then resume once the window becomes active again.
+func TestMotionPausesWhenWindowInactive(t *testing.T) {
+	if !video.Supported() {
+		t.Skip("no decoder on this machine")
+	}
+	a := newTestApp()
+	ch := posts(a)
+	tt, shown, loads := motionView(a)
+	shown.Set(true)
+	tt.Frame()
+	tt.Advance(time.Second / 60)
+	tt.Frame()
+	runPost(t, ch)
+	tt.Frame()
+
+	key := motionKey("https://example.test/hls/master.m3u8", motionHead)
+	cl := a.motion.clips[key]
+	if loads.Load() != 1 || cl == nil || cl.player == nil {
+		t.Fatalf("loaded %d, clip %+v", loads.Load(), cl)
+	}
+	if !a.motion.isVisible(key) {
+		t.Fatal("active window did not mark cover visible")
+	}
+	tt.SetWindowActive(false)
+	tt.Frame()
+	if a.motion.isVisible(key) {
+		t.Fatal("inactive window kept animated cover visible")
+	}
+	a.motion.sweep(cl.seen.Add(motionKeep))
+	if _, ok := a.motion.clips[key]; ok {
+		t.Fatal("sweep kept animated cover decoder while window was inactive")
+	}
+	// Regaining focus resumes loading and playing the cover.
+	tt.SetWindowActive(true)
+	tt.Frame()
+	tt.Advance(time.Second / 60)
+	tt.Frame()
+	runPost(t, ch)
+	tt.Frame()
+	if cl := a.motion.clips[key]; cl == nil || cl.player == nil {
+		t.Fatalf("cover did not resume after regaining focus: %v", a.motion.clips)
+	}
+	a.motion.close()
+}
+
 // No more covers than motionPlayers decode at once: one more that shows
 // waits with its still, until one of those stops showing and lets go of
 // its player.

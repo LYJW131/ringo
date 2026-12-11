@@ -2,6 +2,30 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.2.0-rc.3]
+
+[English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.2.0-rc.2...v1.2.0-rc.3)
+
+### English
+
+Second-phase performance optimizations targeting background animated artwork spikes and compact Notch Metal rendering overhead.
+
+#### Performance
+
+- **Pause and release animated covers when unfocused or minimized**: Detach active animated cover `VideoPlayer`s as soon as the main window loses focus (including when macOS Stage Manager keeps the window live in its thumbnail strip or when another app covers it), immediately stopping background `VideoToolbox`/`CoreMedia` decoders and Metal uploads and freeing decoders after `motionKeep`. Also stop animated covers on minimize, tighten max concurrent animated cover players on macOS from 12 to 4, gate track-row equalizer animations on window focus, and track `WindowHidden()` occlusion for spectrum capture and the 1-second playback clock.
+- **Compact Notch backing frame & 15 fps collapsed meter**: Shrink the collapsed Notch window from `528×240` to a tight even-width frame (`~296×49`, ~8.7× smaller Retina Metal backing store and `WindowServer` alpha-compositing area) after the close spring settles, expanding back to `528×240` before hover/greeting opens; pace collapsed compact equalizer bars at 15 fps (keeping 24 fps when expanded) and throttle closed-Notch pointer polling to 40 ms.
+
+---
+
+### 简体中文
+
+第二阶段性能优化，重点消除后台动态封面视频解码尖峰并大幅压缩刘海折叠态 Metal 渲染开销。
+
+#### 性能优化
+
+- **窗口失焦/被遮挡/最小化时停播并释放动态封面**：主窗失去焦点（含 macOS 台前调度将窗口收进侧边缩略图条或被其他应用遮挡）时立即卸载动态封面 `VideoPlayer` 暂停原生视频解码，超时后释放 `VideoToolbox`/`CoreMedia` 解码器与内存；同步在最小化时立即停播、将 macOS 并发动态封面数上限从 12 收紧至 4、失焦时暂停列表行频谱条重绘，并接入 `WindowHidden()` 遮挡态以同步关闭后台频谱 FFT 与 1 秒时钟滴答。
+- **刘海折叠态收窄画布并降帧至 15 fps**：刘海收起动画结束后自动将窗口从 `528×240` 收窄为紧凑偶数宽画布（约 `296×49`，Retina Metal 渲染面与 `WindowServer` 合成面积缩小约 8.7 倍），悬停展开或首次问候前瞬时恢复全尺寸且保持居中零偏移；折叠态迷你频谱柱降为 15 fps（展开态保持 24 fps），收起态全局指针轮询节流至 40 ms。
+
 ## [1.2.0-rc.2]
 
 [English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.2.0-rc.1...v1.2.0-rc.2)

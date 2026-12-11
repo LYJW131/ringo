@@ -57,7 +57,8 @@ type app struct {
 	// a.mine is what it lists.
 	*library
 
-	wasBehind bool // the window wasn't at the front as last built
+	wasBehind  bool // the window wasn't at the front as last built
+	mainHidden bool // the main window is occluded, minimized, or off-screen
 
 	// pagesDir is where what the pages showed is kept for the next start
 	// (pagecache.go), or empty to keep none.
@@ -229,8 +230,12 @@ func (a *app) post(fn func()) {
 	})
 }
 
+func (a *app) mainWindowVisible() bool {
+	return a.win != nil && a.win.IsVisible() && !a.win.IsMinimized() && !a.mainHidden
+}
+
 func (a *app) redraw() {
-	if a.win != nil && a.win.IsVisible() && !a.win.IsMinimized() {
+	if a.mainWindowVisible() {
 		a.win.Invalidate()
 	}
 	if a.notch != nil && a.notch.win != nil && a.notch.win.IsVisible() {
@@ -251,14 +256,14 @@ func (a *app) syncSpectrum() {
 		a.pl.SetSpectrumActive(true)
 		return
 	}
-	mainVisible := a.win.IsVisible() && !a.win.IsMinimized()
+	mainVisible := a.mainWindowVisible()
 	notchVisible := a.notch != nil && a.notch.win != nil && a.notch.win.IsVisible() &&
 		(a.notch.open || a.notch.hello || (a.notch.activity && (a.notch.real || a.settings.NotchVirtual)))
 	a.pl.SetSpectrumActive(mainVisible || notchVisible)
 }
 
 func (a *app) syncMainVisibility() {
-	vis := a.win == nil || (a.win.IsVisible() && !a.win.IsMinimized())
+	vis := a.win == nil || a.mainWindowVisible()
 	if a.winVisible != nil && a.winVisible.Peek() != vis {
 		a.winVisible.Set(vis)
 		if vis {
@@ -415,8 +420,16 @@ func Run() error {
 			a.bumpMotion()
 			go debug.FreeOSMemory()
 		})
-		a.win.OnMinimize(a.syncMainVisibility)
-		a.win.OnRestore(a.syncMainVisibility)
+		a.win.OnMinimize(func() {
+			a.syncMainVisibility()
+			a.motion.stop()
+			a.bumpMotion()
+			go debug.FreeOSMemory()
+		})
+		a.win.OnRestore(func() {
+			a.syncMainVisibility()
+			a.bumpMotion()
+		})
 		// Shown or switched to a while after, it shows what's new.
 		a.win.OnFocus(a.freshenHome)
 		a.applyTray()

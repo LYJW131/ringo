@@ -39,6 +39,15 @@ func (a *app) viewContent() {
 		a.wasBehind = !on
 	})
 
+	// Follow window occlusion/hidden state so spectrum capture and the 1s
+	// playback clock pause even when the window is covered by another app or
+	// on another Space rather than explicitly hidden.
+	hidden := c.WindowHidden()
+	ui.Watch(hidden.Get, func(isHidden, _ bool) {
+		a.mainHidden = isHidden
+		a.syncMainVisibility()
+	})
+
 	// Keep root transparent while vibrancy is active, reverting if turned off.
 	vib := c.Vibrancy()
 	c.Root().Style(s.Dynamic(func() s.Attr {

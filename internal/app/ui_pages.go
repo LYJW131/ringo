@@ -1282,8 +1282,14 @@ func (a *app) nowPlayingBars() { a.nowPlayingBarsIn(appPalette.accent) }
 
 // nowPlayingBarsIn are nowPlayingBars in color.
 func (a *app) nowPlayingBarsIn(color style.Color) {
+	c := ui.Current()
+	active := c.WindowActive()
+	hidden := c.WindowHidden()
 	box := ui.Box().Style(style.Width(16), style.Height(14)).Draw(func(p *ui.Painter, r ui.Rect) {
 		lv, live := a.pl.Levels()
+		if hidden.Peek() || !active.Peek() {
+			live = false
+		}
 		a.rowBars.step(p.Now(), lv, live)
 		drawBars(p, r, &a.rowBars, 4, color, 2.5)
 		if live || a.rowBars.group(0, player.Bands) > 0.01 {
@@ -1292,6 +1298,8 @@ func (a *app) nowPlayingBarsIn(color style.Color) {
 	})
 	ui.Effect(func() {
 		a.playRev.Get()
+		active.Get()
+		hidden.Get()
 		box.Repaint()
 	})
 }
