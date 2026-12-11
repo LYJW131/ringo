@@ -200,7 +200,7 @@ func TestLivePlaylistEdits(t *testing.T) {
 		if err != nil {
 			return said{}, false
 		}
-		out := said{name: pl.attrs().Name, description: pl.attrs().Description.long()}
+		out := said{name: pl.Attrs().Name, description: pl.Attrs().Description.Long()}
 		tracks, err := s.allPages("/v1/me/library/playlists/"+id+"/tracks", params{"limit": "100"}, 100, nil)
 		if err != nil && !errors.Is(err, music.ErrUnavailable) {
 			t.Logf("reading its songs back: %v", err)

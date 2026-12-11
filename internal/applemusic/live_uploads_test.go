@@ -57,7 +57,7 @@ func TestLiveUploads(t *testing.T) {
 		}
 		total += len(b.Data)
 		for _, a := range b.Data {
-			if a != nil && len(a.related("catalog").Data) == 0 {
+			if a != nil && len(a.Related("catalog").Data) == 0 {
 				orphans = append(orphans, a)
 			}
 		}
@@ -253,10 +253,10 @@ func imageOf(t *testing.T, s *Source, id string) string {
 		t.Fatal(clean(err))
 	}
 	item, err := first(b)
-	if err != nil || item.attrs().Artwork == nil {
+	if err != nil || item.Attrs().Artwork == nil {
 		t.Fatal("no cover")
 	}
-	return item.attrs().Artwork.URL
+	return item.Attrs().Artwork.URL
 }
 
 // clean is err without the signed query of any link in it.

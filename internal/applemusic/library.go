@@ -358,7 +358,7 @@ func (s *Source) libraryPlaylists(ahead bool) ([]*resource, error) {
 			if p == nil {
 				continue
 			}
-			a := p.attrs()
+			a := p.Attrs()
 			if a.LastModifiedDate != "" {
 				st.changed[p.ID] = a.LastModifiedDate
 			}
@@ -536,7 +536,7 @@ func (s *Source) likedParts(path string, offset, parts int) (*music.Page, error)
 			break
 		}
 		page.Tracks = append(page.Tracks, s.songsOf(b.Data)...)
-		if n := b.total(); n > 0 {
+		if n := b.Total(); n > 0 {
 			page.Total = n
 		}
 		page.More = b.Next != ""
@@ -576,7 +576,7 @@ func (s *Source) isLiked(ids []string) (map[string]bool, error) {
 			}
 			for _, r := range b.Data {
 				if r != nil {
-					out[r.ID] = r.attrs().Value == 1
+					out[r.ID] = r.Attrs().Value == 1
 				}
 			}
 		}
@@ -663,7 +663,7 @@ func (s *Source) inLibraryOf(kind string, ids []string) (map[string]bool, error)
 			return nil, err
 		}
 		for _, r := range b.Data {
-			if r != nil && r.attrs().InLibrary {
+			if r != nil && r.Attrs().InLibrary {
 				out[r.ID] = true
 			}
 		}
@@ -709,8 +709,8 @@ func (s *Source) personal(typ, id string) (own *resource, favorite bool, err err
 	if len(b.Data) == 0 || b.Data[0] == nil {
 		return nil, false, nil
 	}
-	favorite = b.Data[0].attrs().InFavorites
-	if d := b.Data[0].related("library").Data; len(d) > 0 {
+	favorite = b.Data[0].Attrs().InFavorites
+	if d := b.Data[0].Related("library").Data; len(d) > 0 {
 		return d[0], favorite, nil
 	}
 	return nil, favorite, nil
@@ -896,7 +896,7 @@ func (s *Source) savePlaylist(id string, on bool) error {
 	if err != nil {
 		return err
 	}
-	if item.attrs().CanEdit {
+	if item.Attrs().CanEdit {
 		return fail("unsupported", "")
 	}
 	if p := s.toPlaylist(item); p.CatalogID != "" && catID == "" {
@@ -1657,7 +1657,7 @@ func (s *Source) pins() ([]music.Item, error) {
 	}
 	out := []music.Item{}
 	pinned := map[string]string{}
-	for _, r := range b.all(b.Data) {
+	for _, r := range b.All(b.Data) {
 		it, ok := s.item(b, r)
 		if !ok {
 			continue

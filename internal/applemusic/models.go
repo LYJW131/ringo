@@ -1,384 +1,57 @@
 package applemusic
 
 import (
-	"bytes"
-	"encoding/json"
-	"html"
 	"regexp"
 	"strings"
+
+	"github.com/SyngUp/amcore-hiro-go/ampapi"
 
 	"ringo/internal/music"
 )
 
 // What Apple's API answers, as far as the source reads it, and what Apple
-// calls things, as the app calls them.
+// calls things, as the app calls them. JSON:API graph decoding and resource
+// models live in github.com/SyngUp/amcore-hiro-go/ampapi.
 
-// flexString is an ID Apple gives as a string in one place and a number in another.
-type flexString string
-
-func (f *flexString) UnmarshalJSON(b []byte) error {
-	b = bytes.TrimSpace(b)
-	if len(b) > 0 && b[0] == '"' {
-		var s string
-		if err := json.Unmarshal(b, &s); err != nil {
-			return err
-		}
-		*f = flexString(s)
-		return nil
-	}
-	if bytes.Equal(b, []byte("null")) {
-		*f = ""
-		return nil
-	}
-	*f = flexString(b)
-	return nil
-}
-
-// text is a title Apple gives as a string in one place (rooms, the
-// artist's shelves) and as {stringForDisplay} in another (recommendations).
-type text string
-
-func (t *text) UnmarshalJSON(b []byte) error {
-	b = bytes.TrimSpace(b)
-	if len(b) > 0 && b[0] == '{' {
-		var o struct {
-			StringForDisplay string `json:"stringForDisplay"`
-		}
-		if err := json.Unmarshal(b, &o); err != nil {
-			return err
-		}
-		*t = text(o.StringForDisplay)
-		return nil
-	}
-	var s string
-	json.Unmarshal(b, &s)
-	*t = text(s)
-	return nil
-}
-
-// notes are what editors wrote: an object of a short and a standard text
-// on albums and playlists, a plain string on a page's paragraph.
-type notes struct {
-	Short    string `json:"short"`
-	Standard string `json:"standard"`
-	Name     string `json:"name"`
-	Tagline  string `json:"tagline"`
-}
-
-func (n *notes) UnmarshalJSON(b []byte) error {
-	b = bytes.TrimSpace(b)
-	if len(b) > 0 && b[0] == '"' {
-		return json.Unmarshal(b, &n.Standard)
-	}
-	type plain notes
-	return json.Unmarshal(b, (*plain)(n))
-}
-
-// long is the fuller of the two texts.
-func (n *notes) long() string {
-	if n == nil {
-		return ""
-	}
-	return orT(n.Standard, n.Short)
-}
-
-func (n *notes) tag() string {
-	if n == nil {
-		return ""
-	}
-	return n.Tagline
-}
-
-func (n *notes) brief() string {
-	if n == nil {
-		return ""
-	}
-	return orT(n.Short, n.Standard)
-}
-
-type artwork struct {
-	URL        string `json:"url,omitempty"`
-	Width      int    `json:"width,omitempty"`
-	Height     int    `json:"height,omitempty"`
-	BgColor    string `json:"bgColor,omitempty"`
-	TextColor1 string `json:"textColor1,omitempty"`
-	TextColor2 string `json:"textColor2,omitempty"`
-	TextColor3 string `json:"textColor3,omitempty"`
-	TextColor4 string `json:"textColor4,omitempty"`
-}
-
-type playParams struct {
-	ID          string     `json:"id,omitempty"`
-	Kind        string     `json:"kind,omitempty"`
-	CatalogID   flexString `json:"catalogId,omitempty"`
-	ReportingID string     `json:"reportingId,omitempty"`
-	// GlobalID is a library playlist's catalog ID, as CatalogID is a library
-	// song's, and VersionHash a catalog playlist's version.
-	GlobalID    flexString `json:"globalId,omitempty"`
-	VersionHash string     `json:"versionHash,omitempty"`
-	// Reporting is false for a song the listener uploaded, whose plays Apple
-	// isn't told of.
-	Reporting *bool `json:"reporting,omitempty"`
-}
-
-type video struct {
-	Video        string   `json:"video"`
-	PreviewFrame *artwork `json:"previewFrame"`
-}
-
-type link struct {
-	Label string `json:"label"`
-	URL   string `json:"url"`
-}
-
-type attributes struct {
-	Name             string      `json:"name"`
-	ArtistName       string      `json:"artistName"`
-	AlbumName        string      `json:"albumName"`
-	AlbumArtistName  string      `json:"albumArtistName"`
-	Artwork          *artwork    `json:"artwork"`
-	DurationInMillis int64       `json:"durationInMillis"`
-	URL              string      `json:"url"`
-	PlayParams       *playParams `json:"playParams"`
-	ReleaseDate      string      `json:"releaseDate"`
-	// DateAdded is when a thing of the library came into it.
-	DateAdded string `json:"dateAdded"`
-	// Description is a playlist's, and a page's paragraph (a plain string).
-	Description         *notes `json:"description"`
-	EditorialNotes      *notes `json:"editorialNotes"`
-	PlainEditorialNotes *notes `json:"plainEditorialNotes"`
-	CuratorName         string `json:"curatorName"`
-	TrackCount          int    `json:"trackCount"`
-	CanEdit             bool   `json:"canEdit"`
-	CanDelete           *bool  `json:"canDelete"`
-	HasCatalog          bool   `json:"hasCatalog"`
-	LastModifiedDate    string `json:"lastModifiedDate"`
-	IsLive              bool   `json:"isLive"`
-	// Title is a recommendation's, a room's or a shelf's. A recommendation
-	// made from one thing the listener has (More Like …) also has its title
-	// without that thing's name.
-	Title             text     `json:"title"`
-	TitleWithoutName  text     `json:"titleWithoutName"`
-	ArtistNames       string   `json:"artistNames"` // of a playlist
-	Value             int      `json:"value"`
-	TTML              string   `json:"ttml"`
-	TTMLLocalizations string   `json:"ttmlLocalizations"`
-	AudioTraits       []string `json:"audioTraits"` // such as lossless, hi-res-lossless, atmos
-	AvatarArtwork     *artwork `json:"avatarArtwork"`
-	ExtendedAssetUrls *struct {
-		EnhancedHls string `json:"enhancedHls"`
-	} `json:"extendedAssetUrls"`
-
-	ContentRating        string              `json:"contentRating"`
-	IsAppleDigitalMaster bool                `json:"isAppleDigitalMaster"`
-	IsMasteredForItunes  bool                `json:"isMasteredForItunes"`
-	TrackNumber          int                 `json:"trackNumber"`
-	DiscNumber           int                 `json:"discNumber"`
-	ComposerName         string              `json:"composerName"`
-	GenreNames           []string            `json:"genreNames"`
-	Copyright            string              `json:"copyright"`
-	RecordLabel          string              `json:"recordLabel"`
-	IsSingle             bool                `json:"isSingle"`
-	EditorialArtwork     map[string]*artwork `json:"editorialArtwork"`
-	EditorialVideo       map[string]*video   `json:"editorialVideo"`
-
-	// An artist's.
-	ArtistBio    string `json:"artistBio"`
-	BornOrFormed string `json:"bornOrFormed"`
-	IsGroup      bool   `json:"isGroup"`
-	Origin       string `json:"origin"`
-
-	// An editorial element's: what it is, and the words over it.
-	EditorialElementKind string   `json:"editorialElementKind"`
-	DesignBadge          string   `json:"designBadge"`
-	DesignTag            string   `json:"designTag"`
-	ResourceTypes        []string `json:"resourceTypes"`
-	Links                []link   `json:"links"`
-	Link                 *link    `json:"link"`
-	// A multiroom's head.
-	Uber *struct {
-		MasterArt        *artwork `json:"masterArt"`
-		BackgroundColor  string   `json:"backgroundColor"`
-		PrimaryTextColor string   `json:"primaryTextColor"`
-		TitleTextColor   string   `json:"titleTextColor"`
-	} `json:"uber"`
-	// How a recommendation (kind) or an artist's shelf (style) shows.
-	Display *struct {
-		Kind  string `json:"kind"`
-		Style string `json:"style"`
-	} `json:"display"`
-	HasSeeAll bool `json:"hasSeeAll"`
-	// Kind is a station's (streaming, editorial, artistOnly) or a shelf's (TOP_SONGS).
-	Kind         string `json:"kind"`
-	ShowHostName string `json:"showHostName"`
-
-	// What the listener has of it, asked for by name (personal).
-	InFavorites bool `json:"inFavorites"`
-	InLibrary   bool `json:"inLibrary"`
-
-	// A storefront's.
-	DefaultLanguageTag    string   `json:"defaultLanguageTag"`
-	SupportedLanguageTags []string `json:"supportedLanguageTags"`
-}
-
-type relationship struct {
-	Data []*resource `json:"data"`
-	Next string      `json:"next"`
-	Href string      `json:"href"`
-	// Attributes are a view's: its title, in the language asked for.
-	Attributes *struct {
-		Title string `json:"title"`
-	} `json:"attributes"`
-}
-
-func (r *relationship) title() string {
-	if r == nil || r.Attributes == nil {
-		return ""
-	}
-	return r.Attributes.Title
-}
-
-type resource struct {
-	ID            string                   `json:"id"`
-	Type          string                   `json:"type"`
-	Href          string                   `json:"href"`
-	Attributes    *attributes              `json:"attributes"`
-	Relationships map[string]*relationship `json:"relationships"`
-	Views         map[string]*relationship `json:"views"`
-	// Meta is what a pointer says of what it points at in its place, such
-	// as how much an album's song is played, or why a recommendation has it.
-	Meta *struct {
-		Popularity float64 `json:"popularity"`
-		Reason     text    `json:"reason"`
-		// LibraryPin is where a pin is among the listener's pins.
-		LibraryPin *struct {
-			PositionUUID string `json:"positionUUID"`
-		} `json:"libraryPin"`
-	} `json:"meta"`
-}
-
-// attrs never answers nil.
-func (r *resource) attrs() *attributes {
-	if r.Attributes == nil {
-		return &attributes{}
-	}
-	return r.Attributes
-}
-
-func (r *resource) related(name string) *relationship {
-	if rel := r.Relationships[name]; rel != nil {
-		return rel
-	}
-	return &relationship{}
-}
-
-// body is most answers: a page of resources. Asked with
-// format[resources]=map, as the web player asks, data and relationships
-// only point into Resources, by type and ID.
-type body struct {
-	Data      []*resource                     `json:"data"`
-	Next      string                          `json:"next"`
-	Resources map[string]map[string]*resource `json:"resources"`
-	Meta      *struct {
-		Results struct {
-			Order []string `json:"order"`
-		} `json:"results"`
-		// Total is how many a list has in all, which the library's lists say.
-		Total int `json:"total"`
-		// Operation holds the library IDs Apple created for POST /v1/me/library?representation=ids.
-		Operation map[string]map[string][]*resource `json:"operation"`
-	} `json:"meta"`
-}
+type (
+	flexString   = ampapi.FlexString
+	text         = ampapi.DisplayText
+	notes        = ampapi.EditorialNotes
+	artwork      = ampapi.Artwork
+	playParams   = ampapi.PlayParams
+	video        = ampapi.EditorialVideoClip
+	link         = ampapi.Link
+	attributes   = ampapi.Attributes
+	relationship = ampapi.Relationship
+	resource     = ampapi.Resource
+	body         = ampapi.Document
+)
 
 // operationID is the library resource ID Apple returned for adding catalog id of typ.
-func operationID(b *body, typ, id string) string {
-	if b == nil {
-		return ""
-	}
-	if b.Meta != nil {
-		if list := b.Meta.Operation[typ][id]; len(list) > 0 && list[0] != nil && list[0].ID != "" {
-			return list[0].ID
-		}
-	}
-	if len(b.Data) == 1 && b.Data[0] != nil && b.Data[0].ID != "" {
-		return b.Data[0].ID
-	}
-	return ""
-}
-
-// total is how many the list has in all, or 0 where Apple didn't say.
-func (b *body) total() int {
-	if b == nil || b.Meta == nil {
-		return 0
-	}
-	return b.Meta.Total
-}
-
-// get is what ref points at: itself, when Apple put it in place (no map),
-// or nil when it points at nothing the answer has, as an answer cut short
-// does. Nothing reads a nil.
-func (b *body) get(ref *resource) *resource {
-	if ref == nil {
-		return nil
-	}
-	if b != nil {
-		if r := b.Resources[ref.Type][ref.ID]; r != nil {
-			return r
-		}
-	}
-	if ref.Attributes != nil {
-		return ref
-	}
-	return nil
-}
-
-// all is what refs point at, leaving out what they don't.
-func (b *body) all(refs []*resource) []*resource {
-	out := make([]*resource, 0, len(refs))
-	for _, ref := range refs {
-		if r := b.get(ref); r != nil {
-			out = append(out, r)
-		}
-	}
-	return out
-}
+func operationID(b *body, typ, id string) string { return b.OperationID(typ, id) }
 
 // songID is a song's catalog ID, which is what plays: library songs carry it in their playParams.
-func songID(item *resource) string {
-	if play := item.attrs().PlayParams; play != nil {
-		if play.CatalogID != "" {
-			return string(play.CatalogID)
-		}
-		if play.ReportingID != "" && isCatalogID(play.ReportingID) {
-			return play.ReportingID
-		}
-	}
-	return item.ID
-}
+func songID(item *resource) string { return ampapi.ResolveSongID(item) }
 
 // uploaded says item is a song the listener uploaded to their library,
 // which the catalog doesn't have: it plays by its library ID alone. A song
 // the catalog no longer has comes without playParams, and doesn't play.
-func uploaded(item *resource) bool {
-	play := item.attrs().PlayParams
-	return item.Type == "library-songs" && play != nil && play.Kind == "song" &&
-		isLibrarySong(play.ID) && play.CatalogID == "" && !isCatalogID(play.ReportingID)
-}
+func uploaded(item *resource) bool { return ampapi.IsUploadedLibrarySong(item) }
 
 var albumInURL = regexp.MustCompile(`/album/[^/]+/(\d+)`)
 
 func albumIDOf(item *resource) string {
-	if d := item.related("albums").Data; len(d) > 0 && d[0] != nil {
+	if d := item.Related("albums").Data; len(d) > 0 && d[0] != nil {
 		return d[0].ID
 	}
-	if m := albumInURL.FindStringSubmatch(item.attrs().URL); m != nil {
+	if m := albumInURL.FindStringSubmatch(item.Attrs().URL); m != nil {
 		return m[1]
 	}
 	return ""
 }
 
 func artistIDOf(item *resource) string {
-	if d := item.related("artists").Data; len(d) > 0 && d[0] != nil {
+	if d := item.Related("artists").Data; len(d) > 0 && d[0] != nil {
 		return d[0].ID
 	}
 	return ""
@@ -496,19 +169,12 @@ var (
 	wideMove   = []string{"motionWideVideo21x9", "motionMediumVideo16x9", "motionArtistWide16x9", "motionArtistFullscreen16x9", "motionDetailTall"}
 )
 
-var tags = regexp.MustCompile(`<[^>]*>`)
-
 // plain is editors' HTML as text: tags off, entities read, paragraphs as
 // they are.
-func plain(s string) string {
-	s = strings.ReplaceAll(s, "<br>", "\n")
-	s = strings.ReplaceAll(s, "<br/>", "\n")
-	s = strings.ReplaceAll(s, "<br />", "\n")
-	return strings.TrimSpace(html.UnescapeString(tags.ReplaceAllString(s, "")))
-}
+func plain(s string) string { return ampapi.StripHTML(s) }
 
 func (s *Source) toTrack(item *resource) music.Track {
-	a := item.attrs()
+	a := item.Attrs()
 	id := songID(item)
 	if item.Type == "songs" {
 		s.noteAudio(id, a)
@@ -564,14 +230,14 @@ func (s *Source) songsOf(items []*resource) []music.Track {
 }
 
 func (s *Source) toAlbum(item *resource) music.Album {
-	a := item.attrs()
+	a := item.Attrs()
 	id := item.ID
 	if a.PlayParams != nil && a.PlayParams.CatalogID != "" {
 		id = string(a.PlayParams.CatalogID)
 	}
 	catID := ""
 	if item.Type == "library-albums" {
-		if d := item.related("catalog").Data; len(d) > 0 && d[0] != nil && isCatalogID(d[0].ID) {
+		if d := item.Related("catalog").Data; len(d) > 0 && d[0] != nil && isCatalogID(d[0].ID) {
 			catID = d[0].ID
 		}
 	}
@@ -586,7 +252,7 @@ func (s *Source) toAlbum(item *resource) music.Album {
 	if written == nil {
 		written = a.PlainEditorialNotes
 	}
-	tagline := a.EditorialNotes.tag()
+	tagline := a.EditorialNotes.Tag()
 	al := music.Album{
 		ID: id, CatalogID: catID, Name: a.Name, ImageURL: s.keptArt(a.Artwork), Artists: artists, Released: a.ReleaseDate,
 		Saved:      item.Type == "library-albums" || a.InLibrary,
@@ -594,7 +260,7 @@ func (s *Source) toAlbum(item *resource) music.Album {
 		Explicit:   explicit(a),
 		Traits:     traits(a),
 		Colors:     colors(a.Artwork),
-		Notes:      plain(written.long()),
+		Notes:      plain(written.Long()),
 		Tagline:    tagline,
 		Genre:      genre(a),
 		Label:      a.RecordLabel,
@@ -619,11 +285,11 @@ func (s *Source) toAlbums(items []*resource) []music.Album {
 }
 
 func toArtist(item *resource) music.Artist {
-	a := item.attrs()
+	a := item.Attrs()
 	out := music.Artist{ID: item.ID, Name: a.Name, ImageURL: art(a.Artwork), Genre: genre(a), URL: a.URL, Colors: colors(a.Artwork)}
 	out.Bio = plain(a.ArtistBio)
 	if out.Bio == "" {
-		out.Bio = plain(a.PlainEditorialNotes.long())
+		out.Bio = plain(a.PlainEditorialNotes.Long())
 	}
 	out.Born, out.Origin, out.Group = a.BornOrFormed, a.Origin, a.IsGroup
 	// The head of their page, as Music on the Mac has it: their picture
@@ -642,12 +308,12 @@ func toArtist(item *resource) music.Artist {
 }
 
 func (s *Source) toPlaylist(item *resource) music.Playlist {
-	a := item.attrs()
+	a := item.Attrs()
 	library := item.Type == "library-playlists"
 	image := s.keptArt(a.Artwork)
-	description := a.Description.long()
+	description := a.Description.Long()
 	if description == "" {
-		description = a.EditorialNotes.brief()
+		description = a.EditorialNotes.Brief()
 	}
 	out := music.Playlist{
 		ID:          item.ID,
@@ -675,7 +341,7 @@ func (s *Source) toPlaylist(item *resource) music.Playlist {
 		}
 	}
 	if library && out.CatalogID == "" {
-		if d := item.related("catalog").Data; len(d) > 0 && d[0] != nil && strings.HasPrefix(d[0].ID, "pl.") {
+		if d := item.Related("catalog").Data; len(d) > 0 && d[0] != nil && strings.HasPrefix(d[0].ID, "pl.") {
 			out.CatalogID = d[0].ID
 		}
 	}
@@ -693,11 +359,11 @@ func (s *Source) toPlaylists(items []*resource) []music.Playlist {
 }
 
 func toStation(item *resource) music.Station {
-	a := item.attrs()
-	out := music.Station{ID: item.ID, Name: a.Name, ImageURL: art(a.Artwork), Description: plain(a.EditorialNotes.brief()), Colors: colors(a.Artwork)}
+	a := item.Attrs()
+	out := music.Station{ID: item.ID, Name: a.Name, ImageURL: art(a.Artwork), Description: plain(a.EditorialNotes.Brief()), Colors: colors(a.Artwork)}
 	// Live radio is a stream, as Apple Music 1 is, not songs picked one by one.
 	out.Live = a.IsLive || a.Kind == "streaming"
-	out.Subtitle = orT(a.EditorialNotes.tag(), a.ShowHostName)
+	out.Subtitle = orT(a.EditorialNotes.Tag(), a.ShowHostName)
 	if out.Subtitle == "" && out.Live {
 		out.Subtitle = out.Description
 	}

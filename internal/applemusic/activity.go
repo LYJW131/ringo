@@ -175,7 +175,7 @@ func (s *Source) lengthOf(id string) int64 {
 	if err != nil {
 		return 0
 	}
-	ms := r.attrs().DurationInMillis
+	ms := r.Attrs().DurationInMillis
 	s.noteDuration(id, ms)
 	return ms
 }

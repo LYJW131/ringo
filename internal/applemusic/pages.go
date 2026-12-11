@@ -164,8 +164,8 @@ func (s *Source) album(id string) (*music.AlbumPage, error) {
 			a.Single = a.Single || w.Single
 			a.VideoURL = cmp.Or(a.VideoURL, w.VideoURL)
 			a.URL = cmp.Or(a.URL, w.URL)
-			if labels := whole.all(wholeAlbum.related("record-labels").Data); len(labels) > 0 {
-				a.Label, a.LabelPage = cmp.Or(labels[0].attrs().Name, a.Label), "label:"+labels[0].ID
+			if labels := whole.All(wholeAlbum.Related("record-labels").Data); len(labels) > 0 {
+				a.Label, a.LabelPage = cmp.Or(labels[0].Attrs().Name, a.Label), "label:"+labels[0].ID
 			}
 		}
 		s.applyAlbumOverlay(&a)
@@ -178,7 +178,7 @@ func (s *Source) album(id string) (*music.AlbumPage, error) {
 		page := &music.AlbumPage{Album: a, Tracks: songs}
 		if wholeAlbum != nil {
 			page.Sections = s.albumSections(whole, wholeAlbum)
-			if wholeAlbum.attrs().TrackCount > len(tracks) {
+			if wholeAlbum.Attrs().TrackCount > len(tracks) {
 				page.Complete = wholeAlbum.ID
 			}
 		}
@@ -194,12 +194,12 @@ func (s *Source) album(id string) (*music.AlbumPage, error) {
 	if err != nil {
 		return nil, err
 	}
-	if item = b.get(item); item == nil {
+	if item = b.Resolve(item); item == nil {
 		return nil, fail("unavailable", i18n.T("Apple Music doesn't have this"))
 	}
-	refs := item.related("tracks").Data
-	tracks := b.all(refs)
-	if item.related("tracks").Next != "" {
+	refs := item.Related("tracks").Data
+	tracks := b.All(refs)
+	if item.Related("tracks").Next != "" {
 		// The pages after the first don't say: the app asks of their songs.
 		asked = false
 		path, err := s.catalogPath("/albums/" + id + "/tracks")
@@ -226,8 +226,8 @@ func (s *Source) album(id string) (*music.AlbumPage, error) {
 	// Music names the label as the label's page does, not as the album's
 	// line of who released it may: of Fantasy, in China, that line says
 	// JVR MUSIC INTERNATIONAL LTD., and Music the label's Chinese name.
-	if labels := b.all(item.related("record-labels").Data); len(labels) > 0 {
-		a.Label, a.LabelPage = cmp.Or(labels[0].attrs().Name, a.Label), "label:"+labels[0].ID
+	if labels := b.All(item.Related("record-labels").Data); len(labels) > 0 {
+		a.Label, a.LabelPage = cmp.Or(labels[0].Attrs().Name, a.Label), "label:"+labels[0].ID
 	}
 	return &music.AlbumPage{Album: a, Tracks: songs, Sections: s.albumSections(b, item)}, nil
 }
@@ -273,12 +273,12 @@ func (s *Source) viewPage(typ, id, view, next string) (*music.Browse, error) {
 	if err != nil {
 		return nil, err
 	}
-	if item = b.get(item); item == nil || item.Views[view] == nil {
+	if item = b.Resolve(item); item == nil || item.Views[view] == nil {
 		return nil, fail("unavailable", i18n.T("Apple Music doesn't have this"))
 	}
 	v := item.Views[view]
 	items := s.items(b, v.Data)
-	out := &music.Browse{Title: v.title(), Sections: []music.Section{{Style: gridStyle(items), Items: items}}}
+	out := &music.Browse{Title: v.Title(), Sections: []music.Section{{Style: gridStyle(items), Items: items}}}
 	if v.Next != "" {
 		out.Next = prefix + "|" + v.Next
 	}
@@ -307,11 +307,11 @@ func (s *Source) recordLabel(id string) (*music.Browse, error) {
 	if err != nil {
 		return nil, err
 	}
-	if item = b.get(item); item == nil {
+	if item = b.Resolve(item); item == nil {
 		return nil, fail("unavailable", i18n.T("Apple Music doesn't have this"))
 	}
-	a := item.attrs()
-	out := &music.Browse{Title: a.Name, Description: plain(a.Description.long())}
+	a := item.Attrs()
+	out := &music.Browse{Title: a.Name, Description: plain(a.Description.Long())}
 	if u, w := wide(a, "bannerUber"); u != "" {
 		out.WideURL, out.Colors = u, colors(w)
 	} else {
@@ -327,11 +327,11 @@ func (s *Source) recordLabel(id string) (*music.Browse, error) {
 // doesn't); its songs always say theirs, and theirs is its.
 func (s *Source) catalogAlbum(b *body, lib *resource) (*body, *resource) {
 	id := ""
-	if d := lib.related("catalog").Data; len(d) > 0 && d[0] != nil {
+	if d := lib.Related("catalog").Data; len(d) > 0 && d[0] != nil {
 		id = d[0].ID
 	}
 	if id == "" {
-		for _, song := range b.all(lib.related("tracks").Data) {
+		for _, song := range b.All(lib.Related("tracks").Data) {
 			if sid := songID(song); isCatalogID(sid) {
 				sb, err := s.catalog("/songs/"+sid, params{"include": "albums"})
 				if err != nil {
@@ -355,7 +355,7 @@ func (s *Source) catalogAlbum(b *body, lib *resource) (*body, *resource) {
 	if err != nil {
 		return nil, nil
 	}
-	if r = cb.get(r); r == nil {
+	if r = cb.Resolve(r); r == nil {
 		return nil, nil
 	}
 	return cb, r
@@ -373,7 +373,7 @@ func (s *Source) viewSection(b *body, v *relationship, style string) (music.Sect
 	if shelfStyle(items) == music.ShelfTracks {
 		style = music.ShelfTracks
 	}
-	return music.Section{Title: v.title(), Style: style, Items: items}, true
+	return music.Section{Title: v.Title(), Style: style, Items: items}, true
 }
 
 func artistParams() params {
@@ -426,7 +426,7 @@ func named(found []*resource, name string) *resource {
 		if first == nil {
 			first = r
 		}
-		switch got := r.attrs().Name; {
+		switch got := r.Attrs().Name; {
 		case got == name:
 			return r
 		case folded == nil && strings.EqualFold(got, name):
@@ -446,7 +446,7 @@ func (s *Source) artist(id string) (*music.ArtistPage, error) {
 		// catalog doesn't say.
 		id = "name:" + name
 		if b, err := s.catalog("/"+typ+"/"+of+"/artists", params{"limit": "10"}); err == nil {
-			if found := named(b.all(b.Data), name); found != nil {
+			if found := named(b.All(b.Data), name); found != nil {
 				id = found.ID
 			}
 		}
@@ -474,12 +474,12 @@ func (s *Source) artist(id string) (*music.ArtistPage, error) {
 	if err != nil {
 		return nil, err
 	}
-	if item = b.get(item); item == nil {
+	if item = b.Resolve(item); item == nil {
 		return nil, fail("unavailable", i18n.T("Apple Music doesn't have this"))
 	}
 	view := func(name string) []*resource {
 		if v := item.Views[name]; v != nil {
-			return b.all(v.Data)
+			return b.All(v.Data)
 		}
 		return nil
 	}
@@ -511,10 +511,10 @@ func (s *Source) artist(id string) (*music.ArtistPage, error) {
 func (s *Source) canvas(b *body, artist string, refs []*resource) ([]music.Section, []*resource) {
 	var out []music.Section
 	var top []*resource
-	for _, shelf := range b.all(refs) {
-		a := shelf.attrs()
-		if shelf.Type == "canvas-shelves-group" || len(shelf.related("children").Data) > 0 {
-			secs, t := s.canvas(b, artist, shelf.related("children").Data)
+	for _, shelf := range b.All(refs) {
+		a := shelf.Attrs()
+		if shelf.Type == "canvas-shelves-group" || len(shelf.Related("children").Data) > 0 {
+			secs, t := s.canvas(b, artist, shelf.Related("children").Data)
 			out = append(out, secs...)
 			if top == nil {
 				top = t
@@ -533,9 +533,9 @@ func (s *Source) canvas(b *body, artist string, refs []*resource) ([]music.Secti
 		if layout == "" {
 			continue
 		}
-		contents := shelf.related("contents")
+		contents := shelf.Related("contents")
 		if a.Kind == "TOP_SONGS" {
-			top = b.all(contents.Data)
+			top = b.All(contents.Data)
 		}
 		items := s.items(b, contents.Data)
 		if len(items) == 0 {
@@ -753,7 +753,7 @@ func (s *Source) playlistAt(id string, work bool) (*music.Playlist, error) {
 	// Played lists it, is opened as their library's: the app then offers to
 	// edit it, and not to unsave it, which would delete it.
 	if own != nil && strings.HasPrefix(id, "pl.u-") {
-		if theirs, err := s.me("/library/playlists/"+own.ID, nil, reqOpts{}); err == nil && len(theirs.Data) > 0 && theirs.Data[0] != nil && theirs.Data[0].attrs().CanEdit {
+		if theirs, err := s.me("/library/playlists/"+own.ID, nil, reqOpts{}); err == nil && len(theirs.Data) > 0 && theirs.Data[0] != nil && theirs.Data[0].Attrs().CanEdit {
 			return s.playlistAt(own.ID, work)
 		}
 	}
@@ -761,11 +761,11 @@ func (s *Source) playlistAt(id string, work bool) (*music.Playlist, error) {
 	if err != nil {
 		return nil, err
 	}
-	if item = b.get(item); item == nil {
+	if item = b.Resolve(item); item == nil {
 		return nil, fail("unavailable", i18n.T("Apple Music doesn't have this"))
 	}
-	tracks := b.all(item.related("tracks").Data)
-	if item.related("tracks").Next != "" {
+	tracks := b.All(item.Related("tracks").Data)
+	if item.Related("tracks").Next != "" {
 		// The pages after the first don't say: the app asks of their songs.
 		asked = false
 		path, err := s.catalogPath("/playlists/" + id + "/tracks")
@@ -788,10 +788,10 @@ func (s *Source) playlistAt(id string, work bool) (*music.Playlist, error) {
 		s.noteLibraryID(music.ItemPlaylist, id, own.ID)
 	}
 	s.applyPlaylistOverlay(&p)
-	if c := item.related("curator").Data; len(c) > 0 && c[0] != nil {
+	if c := item.Related("curator").Data; len(c) > 0 && c[0] != nil {
 		p.OwnerPage = "curator:" + c[0].ID
-		if cur := b.get(c[0]); cur != nil && p.Owner == "" {
-			p.Owner = cur.attrs().Name
+		if cur := b.Resolve(c[0]); cur != nil && p.Owner == "" {
+			p.Owner = cur.Attrs().Name
 		}
 	}
 	for _, v := range []struct{ name, style string }{{"featured-artists", music.ShelfCircle}, {"more-by-curator", music.ShelfSquare}} {

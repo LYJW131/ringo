@@ -35,7 +35,7 @@ const (
 // sections are the page's, of the elements refs point at, in order.
 func (s *Source) sections(b *body, refs []*resource) []music.Section {
 	var out []music.Section
-	for _, e := range b.all(refs) {
+	for _, e := range b.All(refs) {
 		out = append(out, s.elementSections(b, e)...)
 	}
 	return out
@@ -44,14 +44,14 @@ func (s *Source) sections(b *body, refs []*resource) []music.Section {
 // elementSections is what one element adds to its page: a section, none, or,
 // for a tab, all of its own.
 func (s *Source) elementSections(b *body, e *resource) []music.Section {
-	a := e.attrs()
+	a := e.Attrs()
 	title := orT(a.Name, string(a.Title))
 	switch k := a.EditorialElementKind; k {
 	case kindTabRoot:
-		return s.sections(b, e.related("children").Data)
+		return s.sections(b, e.Related("children").Data)
 	case kindHeroList:
 		var items []music.Item
-		for _, child := range b.all(e.related("children").Data) {
+		for _, child := range b.All(e.Related("children").Data) {
 			if it, ok := s.hero(b, child); ok {
 				items = append(items, it)
 			}
@@ -63,7 +63,7 @@ func (s *Source) elementSections(b *body, e *resource) []music.Section {
 		}
 		return nil
 	case kindSwoosh, kindRoomSwoosh, kindTrackSwoosh, kindBrickSwoosh, kindBrick, kindCustomBrick:
-		items := s.items(b, e.related("contents").Data)
+		items := s.items(b, e.Related("contents").Data)
 		style := shelfStyle(items)
 		switch k {
 		case kindTrackSwoosh:
@@ -72,7 +72,7 @@ func (s *Source) elementSections(b *body, e *resource) []music.Section {
 			style = music.ShelfBrick
 		}
 		sec := music.Section{Title: title, Style: style, Items: items}
-		if room := e.related("room").Data; len(room) > 0 && room[0] != nil {
+		if room := e.Related("room").Data; len(room) > 0 && room[0] != nil {
 			// The room is the element's own ID, not its collectionId.
 			sec.MorePage = "room:" + room[0].ID
 		}
@@ -84,13 +84,13 @@ func (s *Source) elementSections(b *body, e *resource) []music.Section {
 		}
 		return one(music.Section{Title: title, Style: music.ShelfLinks, Items: items})
 	case kindLiveShelf:
-		items := s.items(b, e.related("contents").Data)
-		for _, child := range b.all(e.related("children").Data) {
-			items = append(items, s.items(b, child.related("contents").Data)...)
+		items := s.items(b, e.Related("contents").Data)
+		for _, child := range b.All(e.Related("children").Data) {
+			items = append(items, s.items(b, child.Related("contents").Data)...)
 		}
 		return one(music.Section{Title: title, Style: music.ShelfLive, Items: items})
 	case kindParagraph:
-		return one(music.Section{Title: title, Style: music.ShelfText, Subtitle: plain(a.Description.long())})
+		return one(music.Section{Title: title, Style: music.ShelfText, Subtitle: plain(a.Description.Long())})
 	case kindRecentRadio:
 		return nil
 	default:
@@ -114,9 +114,9 @@ func one(sec music.Section) []music.Section {
 // else its notes) over the picture; a HeroCustom (320), of nothing to play,
 // has its designTag for a title, and no words over the picture.
 func (s *Source) hero(b *body, e *resource) (music.Item, bool) {
-	a := e.attrs()
+	a := e.Attrs()
 	var it music.Item
-	contents := b.all(e.related("contents").Data)
+	contents := b.All(e.Related("contents").Data)
 	ok := false
 	if len(contents) > 0 {
 		it, ok = s.item(b, contents[0])
@@ -143,14 +143,14 @@ func (s *Source) hero(b *body, e *resource) (music.Item, bool) {
 		w = a.Artwork
 	default:
 		if _, w = wide(a, heroArt...); w == nil && len(contents) > 0 {
-			_, w = wide(contents[0].attrs(), heroArt...)
+			_, w = wide(contents[0].Attrs(), heroArt...)
 		}
 	}
 	if w != nil {
 		it.WideURL, it.Colors = w.URL, colors(w)
 	}
 	if len(contents) > 0 {
-		if v := motion(contents[0].attrs(), wideMove...); v != "" {
+		if v := motion(contents[0].Attrs(), wideMove...); v != "" {
 			it.VideoURL = v
 		}
 	}
@@ -201,14 +201,14 @@ func (s *Source) groupingPage(name, id string) (*music.Browse, error) {
 	if err != nil {
 		return nil, err
 	}
-	if g = b.get(g); g == nil {
+	if g = b.Resolve(g); g == nil {
 		return nil, fail("unavailable", i18n.T("Apple Music doesn't have this"))
 	}
-	out := &music.Browse{Title: g.attrs().Name}
-	for _, tab := range b.all(g.related("tabs").Data) {
+	out := &music.Browse{Title: g.Attrs().Name}
+	for _, tab := range b.All(g.Related("tabs").Data) {
 		// A tab is a root; its children are the page.
-		if tab.attrs().EditorialElementKind == kindTabRoot || len(tab.related("children").Data) > 0 {
-			out.Sections = append(out.Sections, s.sections(b, tab.related("children").Data)...)
+		if tab.Attrs().EditorialElementKind == kindTabRoot || len(tab.Related("children").Data) > 0 {
+			out.Sections = append(out.Sections, s.sections(b, tab.Related("children").Data)...)
 		} else {
 			out.Sections = append(out.Sections, s.elementSections(b, tab)...)
 		}
@@ -238,12 +238,12 @@ func (s *Source) room(id string) (*music.Browse, error) {
 	if err != nil {
 		return nil, err
 	}
-	if r = b.get(r); r == nil {
+	if r = b.Resolve(r); r == nil {
 		return nil, fail("unavailable", i18n.T("Apple Music doesn't have this"))
 	}
-	contents := r.related("contents")
+	contents := r.Related("contents")
 	items := s.items(b, contents.Data)
-	out := &music.Browse{Title: string(r.attrs().Title), Sections: []music.Section{{Style: gridStyle(items), Items: items}}}
+	out := &music.Browse{Title: string(r.Attrs().Title), Sections: []music.Section{{Style: gridStyle(items), Items: items}}}
 	if contents.Next != "" {
 		out.Next = "room:" + id + "|" + contents.Next
 	}
@@ -280,11 +280,11 @@ func (s *Source) multiroom(id string) (*music.Browse, error) {
 	if err != nil {
 		return nil, err
 	}
-	if m = b.get(m); m == nil {
+	if m = b.Resolve(m); m == nil {
 		return nil, fail("unavailable", i18n.T("Apple Music doesn't have this"))
 	}
-	a := m.attrs()
-	out := &music.Browse{Title: string(a.Title), Sections: s.sections(b, m.related("children").Data)}
+	a := m.Attrs()
+	out := &music.Browse{Title: string(a.Title), Sections: s.sections(b, m.Related("children").Data)}
 	if u := a.Uber; u != nil && u.MasterArt != nil {
 		out.WideURL, out.Colors = u.MasterArt.URL, colors(u.MasterArt)
 		if out.Colors.Text1 == "" {
@@ -320,27 +320,27 @@ func (s *Source) curator(id string) (*music.Browse, error) {
 	if err != nil {
 		return nil, err
 	}
-	if c = b.get(c); c == nil {
+	if c = b.Resolve(c); c == nil {
 		return nil, fail("unavailable", i18n.T("Apple Music doesn't have this"))
 	}
-	a := c.attrs()
-	out := &music.Browse{Title: a.Name, Description: plain(a.PlainEditorialNotes.brief())}
+	a := c.Attrs()
+	out := &music.Browse{Title: a.Name, Description: plain(a.PlainEditorialNotes.Brief())}
 	if out.Description == "" {
-		out.Description = plain(a.EditorialNotes.brief())
+		out.Description = plain(a.EditorialNotes.Brief())
 	}
 	if u, w := wide(a, "bannerUber", "epicStageWide", "musicFullscreenStatic16x9", "subscriptionHero"); u != "" {
 		out.WideURL, out.Colors = u, colors(w)
 	} else {
 		out.ImageURL = art(a.Artwork)
 	}
-	if g := c.related("grouping").Data; len(g) > 0 && g[0] != nil {
+	if g := c.Related("grouping").Data; len(g) > 0 && g[0] != nil {
 		page, err := s.groupingPage("", g[0].ID)
 		if err == nil && len(page.Sections) > 0 {
 			out.Sections = page.Sections
 			return out, nil
 		}
 	}
-	items := s.items(b, c.related("playlists").Data)
+	items := s.items(b, c.Related("playlists").Data)
 	if len(items) > 0 {
 		out.Sections = []music.Section{{Title: i18n.T("Playlists"), Style: music.ShelfGrid, Items: items}}
 	}

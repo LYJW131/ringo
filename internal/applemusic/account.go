@@ -10,6 +10,7 @@ import (
 	"time"
 
 	amcore "github.com/SyngUp/amcore-hiro-go"
+	"github.com/SyngUp/amcore-hiro-go/ampapi"
 	"ringo/internal/i18n"
 	"ringo/internal/music"
 )
@@ -692,32 +693,28 @@ func (s *Source) noteSocial(social string) {
 // fetchProfile asks Apple for the profile, answering its ID too, and
 // whether Apple answered.
 func (s *Source) fetchProfile(o reqOpts) (found profile, social string, ok bool) {
-	var (
-		wg         sync.WaitGroup
-		mine, own  *body
-		errS, errO error
-	)
-	ask := func(path string, into **body, e *error) {
-		defer wg.Done()
-		*into, *e = s.api("/v1/me"+path, nil, o)
-	}
-	wg.Add(2)
-	go ask("/social-profile", &mine, &errS)
-	go ask("/account", &own, &errO)
-	wg.Wait()
 	found = profile{At: s.now()}
-	var picture *artwork
-	if mine != nil && len(mine.Data) > 0 && mine.Data[0] != nil {
-		a := mine.Data[0].attrs()
-		found.Name = a.Name
-		picture = a.Artwork
-		social = mine.Data[0].ID
+	tok := o.token
+	if tok == "" && !o.anonymous {
+		tok = s.userToken()
 	}
-	if picture == nil && own != nil && len(own.Data) > 0 && own.Data[0] != nil {
-		picture = own.Data[0].attrs().AvatarArtwork
+	if tok == "" {
+		return found, "", false
 	}
-	found.ImageURL = strings.Replace(art(picture), "{size}x{size}", "300x300", 1)
-	return found, social, errS == nil || errO == nil
+	prof, err := s.sharedAMPClient().UserProfile(s.ctx, tok)
+	if err != nil && o.token == "" && ampapi.IsUserTokenRejected(err) && s.renewRefused(tok) {
+		if refreshed := s.userToken(); refreshed != "" && refreshed != tok {
+			prof, err = s.sharedAMPClient().UserProfile(s.ctx, refreshed)
+		}
+	}
+	if err != nil {
+		return found, "", false
+	}
+	found.Name = prof.Name
+	if prof.AvatarURL != "" {
+		found.ImageURL = strings.Replace(art(&artwork{URL: prof.AvatarURL}), "{size}x{size}", "300x300", 1)
+	}
+	return found, prof.SocialID, true
 }
 
 func (s *Source) account() (*music.Account, error) {

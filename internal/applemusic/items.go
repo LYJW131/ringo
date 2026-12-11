@@ -21,7 +21,7 @@ func (s *Source) item(b *body, r *resource) (music.Item, bool) {
 	if r == nil {
 		return music.Item{}, false
 	}
-	a := r.attrs()
+	a := r.Attrs()
 	it := music.Item{
 		ID:       r.ID,
 		Title:    a.Name,
@@ -62,8 +62,8 @@ func (s *Source) item(b *body, r *resource) (music.Item, bool) {
 		artist := toArtist(r)
 		// What the library knows of them is their albums there.
 		it.Kind, it.Artist, it.Page = music.ItemArtist, &artist, "library-artist:"+r.ID
-		if cat := b.all(r.related("catalog").Data); len(cat) > 0 {
-			it.ImageURL = art(cat[0].attrs().Artwork)
+		if cat := b.All(r.Related("catalog").Data); len(cat) > 0 {
+			it.ImageURL = art(cat[0].Attrs().Artwork)
 		}
 	case "songs", "library-songs":
 		t := s.toTrack(r)
@@ -72,11 +72,11 @@ func (s *Source) item(b *body, r *resource) (music.Item, bool) {
 		t := s.toTrack(r)
 		t.Video = true
 		it.Kind, it.ID, it.Track, it.Subtitle, it.ImageURL = music.ItemVideo, t.ID, &t, a.ArtistName, t.Album.ImageURL
-		it.WideURL = a.Artwork.wideURL()
+		it.WideURL = wideURL(a.Artwork)
 	case "stations":
 		st := toStation(r)
-		if shows := b.all(r.related("radio-show").Data); len(shows) > 0 && st.Subtitle == "" {
-			st.Subtitle = shows[0].attrs().Name
+		if shows := b.All(r.Related("radio-show").Data); len(shows) > 0 && st.Subtitle == "" {
+			st.Subtitle = shows[0].Attrs().Name
 		}
 		it.Kind, it.Station, it.Subtitle, it.WideURL = music.ItemStation, &st, st.Subtitle, st.WideURL
 		it.TallURL, _ = wide(a, tallArt...)
@@ -87,7 +87,7 @@ func (s *Source) item(b *body, r *resource) (music.Item, bool) {
 		it.WideURL, _ = wide(a, brickArt...)
 	case "editorial-items":
 		it.Kind = music.ItemLink
-		it.Title = orT(a.Name, a.EditorialNotes.nameOf())
+		it.Title = orT(a.Name, a.EditorialNotes.NameOf())
 		if a.Link != nil {
 			it.URL = a.Link.URL
 			it.Page = linkPage(a.Link.URL)
@@ -111,7 +111,7 @@ func (s *Source) item(b *body, r *resource) (music.Item, bool) {
 		return music.Item{}, false
 	}
 	if it.Note == "" {
-		it.Note = plain(a.PlainEditorialNotes.brief())
+		it.Note = plain(a.PlainEditorialNotes.Brief())
 	}
 	return it, true
 }
@@ -131,7 +131,7 @@ func tallMotion(a *attributes, still string) (string, string) {
 // items are those of refs the app can show.
 func (s *Source) items(b *body, refs []*resource) []music.Item {
 	out := []music.Item{}
-	for _, r := range b.all(refs) {
+	for _, r := range b.All(refs) {
 		if it, ok := s.item(b, r); ok {
 			out = append(out, it)
 		}
@@ -139,15 +139,8 @@ func (s *Source) items(b *body, refs []*resource) []music.Item {
 	return out
 }
 
-func (n *notes) nameOf() string {
-	if n == nil {
-		return ""
-	}
-	return n.Name
-}
-
 // wideURL is a picture wider than tall as its template, for Wide.
-func (a *artwork) wideURL() string {
+func wideURL(a *artwork) string {
 	if a == nil {
 		return ""
 	}

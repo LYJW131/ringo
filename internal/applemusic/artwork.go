@@ -443,7 +443,7 @@ func (s *Source) ownCover(id string) string {
 		if l == nil {
 			continue
 		}
-		if a := l.attrs(); a.PlayParams != nil && string(a.PlayParams.GlobalID) == id {
+		if a := l.Attrs(); a.PlayParams != nil && string(a.PlayParams.GlobalID) == id {
 			return s.keptArt(a.Artwork)
 		}
 	}

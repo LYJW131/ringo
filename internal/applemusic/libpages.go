@@ -1,12 +1,11 @@
 package applemusic
 
 import (
-	"net/url"
-	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
+
+	"github.com/SyngUp/amcore-hiro-go/ampapi"
 
 	"ringo/internal/i18n"
 	"ringo/internal/music"
@@ -77,10 +76,10 @@ func (s *Source) seeAll(id string) (*music.Browse, error) {
 	}
 	out := &music.Browse{}
 	var refs []*resource
-	for _, r := range b.all(b.Data) {
+	for _, r := range b.All(b.Data) {
 		if r.Type == "personal-recommendation" {
-			out.Title = string(r.attrs().Title)
-			refs = append(refs, r.related("contents").Data...)
+			out.Title = string(r.Attrs().Title)
+			refs = append(refs, r.Related("contents").Data...)
 		} else {
 			refs = append(refs, r)
 		}
@@ -160,61 +159,22 @@ func splitTotal(next string) (string, int) {
 // asking past the end of the list. If a part after the first fails, what came
 // before it is answered and Next is the address of the failed one.
 func (s *Source) followParts(next string, base params, parts, total int) (*body, error) {
-	addrs := []string{next}
-	if u, err := url.Parse(next); err == nil && u.Query().Has("offset") {
-		at, _ := strconv.Atoi(u.Query().Get("offset"))
-		limit, _ := strconv.Atoi(base["limit"])
-		for i := 1; i < parts && limit > 0; i++ {
-			from := at + i*limit
-			if total > 0 && from >= total {
-				break
-			}
-			q := u.Query()
-			q.Set("offset", strconv.Itoa(from))
-			part := *u
-			part.RawQuery = q.Encode()
-			addrs = append(addrs, part.RequestURI())
+	if strings.HasPrefix(next, "/v1/me") {
+		if err := s.needAccount(); err != nil {
+			return nil, err
 		}
 	}
-	got := make([]*body, len(addrs))
-	errs := make([]error, len(addrs))
-	var wg sync.WaitGroup
-	for i, addr := range addrs {
-		wg.Go(func() { got[i], errs[i] = s.follow(addr, base) })
+	opts, hasUser, explicit := s.ampReqOpts(next, nil, reqOpts{})
+	stub := &ampapi.Document{Next: next}
+	if total > 0 {
+		stub.Meta = &ampapi.DocumentMeta{Total: total}
 	}
-	wg.Wait()
-	if errs[0] != nil {
-		return nil, errs[0]
+	doc, err := ampapi.FollowParts(s.ctx, s.sharedAMPClient(), stub, paramsToValues(base), opts, parts)
+	s.syncWebMeta()
+	if err != nil {
+		return nil, s.mapAMPError(err, hasUser, explicit)
 	}
-	out := got[0]
-	for i := 1; i < len(addrs) && out.Next != ""; i++ {
-		if errs[i] != nil {
-			joined := *out
-			joined.Next = addrs[i]
-			return &joined, nil
-		}
-		out = joinBodies(out, got[i])
-	}
-	return out, nil
-}
-
-// joinBodies is two parts of a list as one, the second's next the next.
-func joinBodies(first, more *body) *body {
-	joined := *first
-	joined.Data = slices.Concat(first.Data, more.Data)
-	joined.Next = more.Next
-	joined.Resources = map[string]map[string]*resource{}
-	for _, from := range []*body{first, more} {
-		for kind, byID := range from.Resources {
-			if joined.Resources[kind] == nil {
-				joined.Resources[kind] = map[string]*resource{}
-			}
-			for id, r := range byID {
-				joined.Resources[kind][id] = r
-			}
-		}
-	}
-	return &joined
+	return doc, nil
 }
 
 // libraryPage is the first part of a library page, or, with next, the part
@@ -254,7 +214,7 @@ func (s *Source) libraryPage(page, next string) (*music.Browse, error) {
 	if err != nil {
 		return nil, err
 	}
-	if n := b.total(); n > 0 {
+	if n := b.Total(); n > 0 {
 		total = n
 	}
 	rawItems := s.items(b, b.Data)
@@ -298,14 +258,14 @@ func (s *Source) libraryArtist(id, next string) (*music.Browse, error) {
 	if err != nil {
 		return nil, err
 	}
-	if a = b.get(a); a == nil {
+	if a = b.Resolve(a); a == nil {
 		return nil, fail("unavailable", i18n.T("Apple Music doesn't have this"))
 	}
-	albums := a.related("albums")
+	albums := a.Related("albums")
 	items := s.editedItems(s.items(b, albums.Data))
-	out := &music.Browse{Title: a.attrs().Name, Sections: []music.Section{{Style: music.ShelfGrid, Items: items}}}
-	if cat := b.all(a.related("catalog").Data); len(cat) > 0 {
-		out.ImageURL, out.Artist = art(cat[0].attrs().Artwork), cat[0].ID
+	out := &music.Browse{Title: a.Attrs().Name, Sections: []music.Section{{Style: music.ShelfGrid, Items: items}}}
+	if cat := b.All(a.Related("catalog").Data); len(cat) > 0 {
+		out.ImageURL, out.Artist = art(cat[0].Attrs().Artwork), cat[0].ID
 	}
 	if albums.Next != "" {
 		out.Next = "library-artist:" + id + "|" + albums.Next

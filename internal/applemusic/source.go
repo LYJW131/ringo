@@ -151,8 +151,8 @@ type Source struct {
 	pumping   bool
 	startedAt []time.Time
 
-	sfMu   sync.Mutex
-	sfInfo map[string]*storefrontInfo
+	sfMu      sync.Mutex
+	sfMissing map[string]bool
 
 	subMu      sync.Mutex
 	subscribed *bool
@@ -179,7 +179,7 @@ func New(o Options) *Source {
 		openURL:       o.OpenURL,
 		onCoversReady: o.OnCoversReady,
 		region:        o.Region,
-		sfInfo:        map[string]*storefrontInfo{},
+		sfMissing:     map[string]bool{},
 		gate:          ampapi.NewRequestGate(8, 20, 40),
 		retryDelay:    ampapi.DefaultRetryDelay,
 		web:           webBase,
@@ -202,8 +202,7 @@ func New(o Options) *Source {
 		stationAt:     newOmap[time.Time](),
 	}
 	s.client = &http.Client{
-		Transport:     s.newHelperTransport(nil),
-		CheckRedirect: s.checkRedirect,
+		Transport: s.newHelperTransport(nil),
 	}
 	s.reporter = s.newReporter()
 	return s

@@ -300,8 +300,8 @@ var recommendationStyle = map[string]string{
 // Search's, in order.
 func (s *Source) recommendations(b *body) []music.Section {
 	var out []music.Section
-	for _, rec := range b.all(b.Data) {
-		a := rec.attrs()
+	for _, rec := range b.All(b.Data) {
+		a := rec.Attrs()
 		kind := ""
 		if a.Display != nil {
 			kind = a.Display.Kind
@@ -313,7 +313,7 @@ func (s *Source) recommendations(b *body) []music.Section {
 		if known && style == "" {
 			continue
 		}
-		items := s.recommended(b, rec.related("contents").Data)
+		items := s.recommended(b, rec.Related("contents").Data)
 		if len(items) == 0 {
 			continue
 		}
@@ -324,7 +324,7 @@ func (s *Source) recommendations(b *body) []music.Section {
 		// "More like" a thing has it as its own: it shows its cover and
 		// name, with what Apple says before the name over them.
 		if a.TitleWithoutName != "" {
-			if seeds := s.items(b, rec.related("primary-content").Data); len(seeds) > 0 {
+			if seeds := s.items(b, rec.Related("primary-content").Data); len(seeds) > 0 {
 				sec.Seed, sec.Kicker = &seeds[0], string(a.TitleWithoutName)
 			}
 		}
@@ -341,7 +341,7 @@ func (s *Source) recommendations(b *body) []music.Section {
 func (s *Source) recommended(b *body, refs []*resource) []music.Item {
 	out := []music.Item{}
 	for _, ref := range refs {
-		it, ok := s.item(b, b.get(ref))
+		it, ok := s.item(b, b.Resolve(ref))
 		if !ok {
 			continue
 		}

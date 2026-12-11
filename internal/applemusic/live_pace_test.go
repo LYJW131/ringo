@@ -113,7 +113,7 @@ func TestLiveLibraryPace(t *testing.T) {
 			b, err := s.me(list.path, p, reqOpts{})
 			for err == nil {
 				items += len(b.Data)
-				total = max(total, b.total())
+				total = max(total, b.Total())
 				if b.Next == "" {
 					break
 				}
