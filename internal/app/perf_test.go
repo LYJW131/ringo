@@ -158,3 +158,27 @@ func TestBackdropFadeEnds(t *testing.T) {
 		t.Error("the last song's backdrop still fades after the fade")
 	}
 }
+
+// On a display without a notch and with NotchVirtual off, playing music must
+// not mount the compact activity wings or ask for frames while the notch stays
+// hidden: syncActivity used to set activity=true even when target() was 0x0,
+// driving full-refresh redraws of an invisible 0x0 box.
+func TestNotchNonNotchDisplayIdleWhilePlaying(t *testing.T) {
+	a := newTestApp()
+	a.settings.Notch, a.settings.NotchActivity, a.settings.NotchVirtual = true, true, false
+	n := &notch{a: a, real: false, w0: 200, h0: 32, winW: notchOpenW + 60, winH: 240}
+	a.notch = n
+	a.pl.Cue([]music.Track{song("7", "宝船", "DOUDOU")})
+	a.pl.Hold(10 * time.Second)
+	n.syncActivity()
+	if n.activity {
+		t.Fatal("activity enabled on a non-notch display without NotchVirtual")
+	}
+	tt := ui.NewTester(n.view, n.winW, n.winH)
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
+	if tt.FrameRequested() {
+		t.Error("hidden non-notch display asks for frames while playing")
+	}
+}

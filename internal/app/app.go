@@ -230,15 +230,42 @@ func (a *app) post(fn func()) {
 }
 
 func (a *app) redraw() {
-	if a.win != nil {
+	if a.win != nil && a.win.IsVisible() && !a.win.IsMinimized() {
 		a.win.Invalidate()
 	}
-	if a.notch != nil && a.notch.win != nil {
+	if a.notch != nil && a.notch.win != nil && a.notch.win.IsVisible() {
 		a.notch.win.Invalidate()
 	}
-	if a.settingsWin != nil {
+	if a.settingsWin != nil && a.settingsWin.IsVisible() && !a.settingsWin.IsMinimized() {
 		a.settingsWin.Invalidate()
 	}
+}
+
+// syncSpectrum enables audio spectrum capture only when a visible window or
+// notch widget can actually render level bars or audio-reactive effects.
+func (a *app) syncSpectrum() {
+	if a.pl == nil {
+		return
+	}
+	if a.win == nil {
+		a.pl.SetSpectrumActive(true)
+		return
+	}
+	mainVisible := a.win.IsVisible() && !a.win.IsMinimized()
+	notchVisible := a.notch != nil && a.notch.win != nil && a.notch.win.IsVisible() &&
+		(a.notch.open || a.notch.hello || (a.notch.activity && (a.notch.real || a.settings.NotchVirtual)))
+	a.pl.SetSpectrumActive(mainVisible || notchVisible)
+}
+
+func (a *app) syncMainVisibility() {
+	vis := a.win == nil || (a.win.IsVisible() && !a.win.IsMinimized())
+	if a.winVisible != nil && a.winVisible.Peek() != vis {
+		a.winVisible.Set(vis)
+		if vis {
+			a.bumpPlayPos()
+		}
+	}
+	a.syncSpectrum()
 }
 
 // The audio output sets the Mac's output device to each song's sample
@@ -371,19 +398,25 @@ func Run() error {
 		// From the menu bar alone, the Dock icon shows while the window
 		// does.
 		a.syncDock()
+		a.syncMainVisibility()
 		a.win.OnShow(func() {
 			a.syncDock()
+			a.syncMainVisibility()
 			a.bumpMotion()
 		})
 		a.win.OnHide(a.syncDock)
 		// Hidden, it draws nothing for a while: stop active animated covers so
-		// native video players do not stay resident, and give unused heap pages
-		// back to the system, which Go would keep for minutes.
+		// native video players do not stay resident, pause spectrum capture if
+		// the notch does not need it, and give unused heap pages back to the
+		// system, which Go would keep for minutes.
 		a.win.OnHide(func() {
+			a.syncMainVisibility()
 			a.motion.stop()
 			a.bumpMotion()
 			go debug.FreeOSMemory()
 		})
+		a.win.OnMinimize(a.syncMainVisibility)
+		a.win.OnRestore(a.syncMainVisibility)
 		// Shown or switched to a while after, it shows what's new.
 		a.win.OnFocus(a.freshenHome)
 		a.applyTray()

@@ -27,18 +27,19 @@ type notch struct {
 	screenX    float32 // the window's left on the screen
 	screenY    float32
 
-	open       bool // the pointer is over it: it shows the player
-	hello      bool // it shows itself, turned off, with a way to keep it
-	activity   bool // the cover and levels beside the housing are shown
-	pausedAt   time.Time
-	pauseTimer *time.Timer
-	enteredAt  time.Time
-	lastInside time.Time
-	passing    bool   // clicks pass through to what is under the window
-	watched    bool   // the pointer's moves poll
-	unwatch    func() // stops them polling, nil while they don't
-	active     bool   // the app is active, when they go unseen over the menu bar
-	polling    bool   // a poll is due
+	open         bool // the pointer is over it: it shows the player
+	hello        bool // it shows itself, turned off, with a way to keep it
+	activity     bool // the cover and levels beside the housing are shown
+	pausedAt     time.Time
+	pauseTimer   *time.Timer
+	enteredAt    time.Time
+	lastInside   time.Time
+	lastMovePoll time.Time
+	passing      bool   // clicks pass through to what is under the window
+	watched      bool   // the pointer's moves poll
+	unwatch      func() // stops them polling, nil while they don't
+	active       bool   // the app is active, when they go unseen over the menu bar
+	polling      bool   // a poll is due
 
 	rev   *ui.Signal[int]
 	bars  barState
@@ -122,11 +123,25 @@ func (n *notch) watch() {
 	on := n.a.settings.Notch || n.hello
 	switch {
 	case on && n.unwatch == nil:
-		n.unwatch, n.watched = watchPointer(n.poll)
+		n.unwatch, n.watched = watchPointer(n.onPointerMove)
 	case !on && n.unwatch != nil:
 		n.unwatch()
 		n.unwatch, n.watched = nil, false
 	}
+}
+
+// onPointerMove throttles background global mouse-move callbacks while the
+// notch is closed and passing clicks through, so high-polling mice do not wake
+// the main thread hundreds of times per second.
+func (n *notch) onPointerMove() {
+	if !n.open && n.passing && !n.hello {
+		now := time.Now()
+		if now.Sub(n.lastMovePoll) < 25*time.Millisecond {
+			return
+		}
+		n.lastMovePoll = now
+	}
+	n.poll()
 }
 
 // measure finds the housing of the display with the menu bar.
@@ -139,6 +154,7 @@ func (n *notch) measure() {
 		n.h0 = float32(h)
 	}
 	n.bump()
+	n.a.syncSpectrum()
 }
 
 // place centers the window at the top of the display with the menu bar,
@@ -166,6 +182,7 @@ func (n *notch) setEnabled(on bool) {
 		n.watch()
 		n.poll()
 		n.bump()
+		n.a.syncSpectrum()
 		return
 	}
 	n.open, n.hello, n.activity = false, false, false
@@ -174,6 +191,7 @@ func (n *notch) setEnabled(on bool) {
 	n.win.Hide()
 	n.watch()
 	n.bump()
+	n.a.syncSpectrum()
 }
 
 // greet shows the notch once, as the first song plays, to a listener who
@@ -231,6 +249,7 @@ func (n *notch) bye() {
 			if !n.hello && !n.a.settings.Notch && n.win != nil {
 				n.win.Hide()
 				n.watch()
+				n.a.syncSpectrum()
 			}
 		})
 	})
@@ -251,7 +270,7 @@ func (n *notch) keep() {
 func (n *notch) syncActivity() {
 	s := n.a.settings
 	tr := n.a.pl.Current()
-	if tr == nil || !s.Notch || !s.NotchActivity {
+	if tr == nil || !s.Notch || !s.NotchActivity || (!n.real && !s.NotchVirtual) {
 		n.activity = false
 		n.pausedAt = time.Time{}
 		n.stopPauseTimer()
@@ -390,6 +409,7 @@ func (n *notch) poll() {
 	}
 	if changed {
 		n.bump()
+		n.a.syncSpectrum()
 	}
 	n.pollAgain(inside)
 }
@@ -568,8 +588,8 @@ func (n *notch) levels(tr *music.Track, w, h float32, count int) {
 		lv, live := a.pl.Levels()
 		n.bars.step(p.Now(), lv, live)
 		drawBars(p, r, &n.bars, count, color, 2.5)
-		if live || n.bars.group(0, player.Bands) > 0.01 {
-			p.AnimationFrame()
+		if (live || n.bars.group(0, player.Bands) > 0.01) && (n.win == nil || n.win.IsVisible()) {
+			p.AnimationFrameRate(24)
 		}
 	})
 	artSig := a.art.signal(sized(tr.Album.ImageURL, 96))
@@ -718,6 +738,7 @@ func (a *app) syncWindows() {
 			a.notch.greet()
 		}
 	}
+	a.syncSpectrum()
 }
 
 type playerSig struct {

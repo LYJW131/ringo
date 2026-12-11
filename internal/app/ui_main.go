@@ -73,8 +73,9 @@ func (a *app) viewContent() {
 		a.pumpWarm()
 	})
 
-	// Keep a 1-second ticker running only while audio is actively playing so
-	// elapsed/remaining time labels update without idle frames.
+	// Keep a 1-second ticker running only while audio is actively playing and a
+	// clock is visible, so elapsed/remaining time labels update without idle or
+	// background wakeups.
 	var cancelTick func()
 	var scheduleTick func()
 	scheduleTick = func() {
@@ -82,7 +83,8 @@ func (a *app) viewContent() {
 			cancelTick()
 			cancelTick = nil
 		}
-		if a.pl != nil && a.pl.Playing() && a.pl.Ready() {
+		clockVisible := a.winVisible.Peek() || (a.notch != nil && a.notch.open)
+		if a.pl != nil && a.pl.Playing() && a.pl.Ready() && clockVisible {
 			pos := a.pl.Position()
 			wait := time.Second - pos%time.Second + 10*time.Millisecond
 			cancelTick = c.After(wait, func() {
@@ -92,10 +94,16 @@ func (a *app) viewContent() {
 			})
 		}
 	}
-	ui.Watch(func() [2]bool {
+	ui.Watch(func() [3]bool {
 		a.playRev.Get()
-		return [2]bool{a.pl != nil && a.pl.Playing(), a.pl != nil && a.pl.Ready()}
-	}, func(_, _ [2]bool) {
+		notchOpen := false
+		if a.notch != nil {
+			a.notch.ensure()
+			a.notch.rev.Get()
+			notchOpen = a.notch.open
+		}
+		return [3]bool{a.pl != nil && a.pl.Playing(), a.pl.Ready(), a.winVisible.Get() || notchOpen}
+	}, func(_, _ [3]bool) {
 		scheduleTick()
 	})
 	ui.OnCleanup(func() {

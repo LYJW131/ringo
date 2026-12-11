@@ -40,6 +40,7 @@ type appSignals struct {
 	deletingRev *ui.Signal[int]
 	langSig     *ui.Signal[string]
 	textFocused *ui.Signal[int]
+	winVisible  *ui.Signal[bool]
 	askQueued   bool
 }
 
@@ -174,6 +175,9 @@ func (a *app) initSignals() {
 	}
 	if a.textFocused == nil {
 		a.textFocused = ui.NewSignal(0)
+	}
+	if a.winVisible == nil {
+		a.winVisible = ui.NewSignal(true)
 	}
 	if a.lyricGPU == nil {
 		a.lyricGPU = ui.NewSignal(false)

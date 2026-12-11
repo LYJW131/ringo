@@ -1044,6 +1044,9 @@ func (p *Player) Duration() time.Duration {
 // Levels returns the spectrum of what plays now.
 func (p *Player) Levels() ([Bands]float32, bool) { return p.engine().Levels() }
 
+// SetSpectrumActive toggles whether the engine captures spectrum data for visualizers.
+func (p *Player) SetSpectrumActive(active bool) { p.engine().SetSpectrumActive(active) }
+
 func (p *Player) stop() {
 	p.engine().Stop()
 	p.out, p.info, p.activation = nil, nil, 0
