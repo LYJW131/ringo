@@ -27,9 +27,6 @@ type (
 	body         = ampapi.Document
 )
 
-// operationID is the library resource ID Apple returned for adding catalog id of typ.
-func operationID(b *body, typ, id string) string { return b.OperationID(typ, id) }
-
 // songID is a song's catalog ID, which is what plays: library songs carry it in their playParams.
 func songID(item *resource) string { return ampapi.ResolveSongID(item) }
 
@@ -85,7 +82,11 @@ func colors(a *artwork) music.Colors {
 	if a == nil {
 		return music.Colors{}
 	}
-	return music.Colors{BG: a.BgColor, Text1: a.TextColor1, Text2: a.TextColor2, Text3: a.TextColor3, Text4: a.TextColor4}
+	return musicColors(a.Colors())
+}
+
+func musicColors(c ampapi.ArtworkColors) music.Colors {
+	return music.Colors{BG: c.BgColor, Text1: c.TextColor1, Text2: c.TextColor2, Text3: c.TextColor3, Text4: c.TextColor4}
 }
 
 // traits are how it sounds at its best: the web player shows a badge for

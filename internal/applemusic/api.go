@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/SyngUp/amcore-hiro-go/ampapi"
+	amlibrary "github.com/SyngUp/amcore-hiro-go/ampapi/library"
 	"ringo/internal/i18n"
 )
 
@@ -129,6 +130,30 @@ func (s *Source) syncWebMeta() {
 	if b := amp.WebBuild(); b != "" && s.storage.getString(buildKey) != b {
 		s.storage.set(buildKey, b)
 	}
+}
+
+func (s *Source) libraryClient() *amlibrary.Client { return amlibrary.New(s.sharedAMPClient()) }
+
+func callWithUserToken[T any](s *Source, fn func(tok string) (T, error)) (T, error) {
+	var zero T
+	if err := s.needAccount(); err != nil {
+		return zero, err
+	}
+	tok := s.userToken()
+	res, err := fn(tok)
+	if err != nil && tok != "" && ampapi.IsUserTokenRejected(err) && s.renewRefused(tok) {
+		if fresh := s.userToken(); fresh != "" && fresh != tok {
+			res, err = fn(fresh)
+		}
+	}
+	s.syncWebMeta()
+	if err != nil {
+		if errors.Is(err, amlibrary.ErrMediaUserTokenRequired) {
+			return zero, s.signInAgain()
+		}
+		return zero, s.mapAMPError(err, tok != "", false)
+	}
+	return res, nil
 }
 
 // request answers Apple's JSON, or nil for an empty answer.

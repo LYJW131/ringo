@@ -2,7 +2,6 @@ package applemusic
 
 import (
 	"errors"
-	"net/url"
 	"regexp"
 	"slices"
 	"sort"
@@ -10,6 +9,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/SyngUp/amcore-hiro-go/ampapi"
+	amlibrary "github.com/SyngUp/amcore-hiro-go/ampapi/library"
 
 	"ringo/internal/i18n"
 	"ringo/internal/music"
@@ -404,16 +406,15 @@ func (s *Source) recentlyChanged() []string {
 }
 
 func (s *Source) recentTracks() ([]music.Track, error) {
-	out := []music.Track{}
-	for offset := 0; offset < 50; offset += 10 {
-		b, err := s.me("/recent/played/tracks", params{"limit": "10", "offset": strconv.Itoa(offset), "types": "songs,library-songs"}, reqOpts{})
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, s.songsOf(b.Data)...)
-		if b.Next == "" {
-			break
-		}
+	raw, err := callWithUserToken(s, func(tok string) ([]ampapi.Song, error) {
+		return s.libraryClient().RecentPlayedTracks(s.ctx, tok, 50)
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]music.Track, 0, len(raw))
+	for _, song := range raw {
+		out = append(out, s.trackFromAMPSong(song))
 	}
 	return out, nil
 }
@@ -547,39 +548,22 @@ func (s *Source) likedParts(path string, offset, parts int) (*music.Page, error)
 	return page, nil
 }
 
-// ratingsOf is where a song's rating is: an upload, known by its library ID,
-// is rated as a library song.
-func ratingsOf(id string) string {
-	if isLibrarySong(id) {
-		return "/ratings/library-songs"
-	}
-	return "/ratings/songs"
-}
-
 func (s *Source) isLiked(ids []string) (map[string]bool, error) {
-	out := map[string]bool{}
-	byKind := map[string][]string{}
+	out := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		out[id] = false
-		if isCatalogID(id) || isLibrarySong(id) {
-			byKind[ratingsOf(id)] = append(byKind[ratingsOf(id)], id)
-		}
 	}
 	if !s.signedIn() {
 		return out, nil
 	}
-	for path, some := range byKind {
-		for i := 0; i < len(some); i += 100 {
-			b, err := s.me(path, params{"ids": strings.Join(some[i:min(i+100, len(some))], ",")}, reqOpts{})
-			if err != nil {
-				return nil, err
-			}
-			for _, r := range b.Data {
-				if r != nil {
-					out[r.ID] = r.Attrs().Value == 1
-				}
-			}
-		}
+	ratings, err := callWithUserToken(s, func(tok string) (map[string]int, error) {
+		return s.libraryClient().SongRatingsBatch(s.ctx, tok, ids)
+	})
+	if err != nil {
+		return nil, err
+	}
+	for id, v := range ratings {
+		out[id] = v == 1
 	}
 	for _, id := range ids {
 		if c := s.libChangeOf(music.ItemSong, id); c != nil && c.fav != nil {
@@ -594,20 +578,24 @@ func (s *Source) like(id string, on bool) error {
 		return fail("unsupported", "")
 	}
 	if on {
-		if _, err := s.me(ratingsOf(id)+"/"+id, nil, reqOpts{method: "PUT", body: map[string]any{"type": "rating", "attributes": map[string]any{"value": 1}}}); err != nil {
+		own, err := callWithUserToken(s, func(tok string) (string, error) {
+			return s.libraryClient().SetSongRating(s.ctx, tok, id, 1, true)
+		})
+		if err != nil {
 			return err
 		}
 		if isCatalogID(id) {
-			if b, err := s.me("/library", params{"ids[songs]": id, "representation": "ids"}, reqOpts{method: "POST"}); err == nil {
-				if own := operationID(b, "songs", id); own != "" {
-					s.noteLibraryID(music.ItemSong, id, own)
-				}
+			if own != "" {
+				s.noteLibraryID(music.ItemSong, id, own)
 			}
 			s.forget("recentlyAdded")
 		}
 		s.noteLibChange(music.ItemSong, id, boolPtr(true), boolPtr(true))
 	} else {
-		if _, err := s.me(ratingsOf(id)+"/"+id, nil, reqOpts{method: "DELETE"}); err != nil {
+		_, err := callWithUserToken(s, func(tok string) (struct{}, error) {
+			return struct{}{}, s.libraryClient().RemoveSongRating(s.ctx, tok, id)
+		})
+		if err != nil {
 			return err
 		}
 		s.noteLibChange(music.ItemSong, id, nil, boolPtr(false))
@@ -627,45 +615,44 @@ func (s *Source) like(id string, on bool) error {
 
 var catalogOrPlaylistID = regexp.MustCompile(`^(\d+|pl\.[\w.-]+)$`)
 
-// inLibrary is the library's own resource for what of the catalog is in the library.
-func (s *Source) inLibrary(typ, id string) *resource {
+// inLibrary is the library's own resource ID for what of the catalog is in the library.
+func (s *Source) inLibrary(typ, id string) string {
 	own, _, _ := s.personal(typ, id)
-	return own
+	if own == nil {
+		return ""
+	}
+	return own.ID
 }
 
 // inLibraryOf says which songs, music videos or albums of ids are in the
 // library, a hundred to a request, as the web player asks for its rows' "in
-// library" state: the catalog's resources by ID, with nothing but
-// inLibrary. Those that aren't come with it false, or without it, and those
-// the storefront doesn't have don't come at all. The library's own IDs are
-// in it.
+// library" state. The library's own IDs are in it.
 func (s *Source) inLibraryOf(kind string, ids []string) (map[string]bool, error) {
 	if kind != music.ItemSong && kind != music.ItemVideo && kind != music.ItemAlbum {
 		return nil, fail("unsupported", "")
 	}
-	typ := catalogTypes[kind]
 	out := make(map[string]bool, len(ids))
-	var ask []string
 	for _, id := range ids {
-		switch {
-		case isCatalogID(id):
-			ask = append(ask, id)
-		case isLibrarySong(id), kind == music.ItemAlbum && strings.HasPrefix(id, "l."):
+		if isLibrarySong(id) || (kind == music.ItemAlbum && strings.HasPrefix(id, "l.")) {
 			out[id] = true
 		}
 	}
 	if !s.signedIn() {
 		return out, nil
 	}
-	for i := 0; i < len(ask); i += 100 {
-		b, err := s.catalog("", params{"ids[" + typ + "]": strings.Join(ask[i:min(i+100, len(ask))], ","), "fields[" + typ + "]": "inLibrary", "omit[resource]": "autos"})
-		if err != nil {
-			return nil, err
-		}
-		for _, r := range b.Data {
-			if r != nil && r.Attrs().InLibrary {
-				out[r.ID] = true
-			}
+	sf, err := s.storefront()
+	if err != nil {
+		return nil, err
+	}
+	batch, err := callWithUserToken(s, func(tok string) (map[string]bool, error) {
+		return s.libraryClient().InLibraryBatch(s.ctx, sf, tok, kind, ids)
+	})
+	if err != nil {
+		return nil, err
+	}
+	for id, in := range batch {
+		if in {
+			out[id] = true
 		}
 	}
 	for _, id := range ids {
@@ -702,18 +689,20 @@ func (s *Source) personal(typ, id string) (own *resource, favorite bool, err err
 	if !s.signedIn() || !catalogOrPlaylistID.MatchString(id) {
 		return nil, false, nil
 	}
-	b, err := s.catalog("/"+typ+"/"+id, params{"relate": "library", "fields[" + typ + "]": "inFavorites,inLibrary"})
+	sf, err := s.storefront()
 	if err != nil {
 		return nil, false, err
 	}
-	if len(b.Data) == 0 || b.Data[0] == nil {
-		return nil, false, nil
+	st, err := callWithUserToken(s, func(tok string) (amlibrary.PersonalState, error) {
+		return s.libraryClient().ResourcePersonalState(s.ctx, sf, tok, typ, id)
+	})
+	if err != nil {
+		return nil, false, err
 	}
-	favorite = b.Data[0].Attrs().InFavorites
-	if d := b.Data[0].Related("library").Data; len(d) > 0 {
-		return d[0], favorite, nil
+	if st.LibraryID != "" {
+		own = &resource{ID: st.LibraryID, Type: st.LibraryType}
 	}
-	return nil, favorite, nil
+	return own, st.InFavorites, nil
 }
 
 func (s *Source) saveAlbum(id string, on bool) error {
@@ -726,11 +715,13 @@ func (s *Source) saveAlbum(id string, on bool) error {
 				postID = cat
 			}
 		}
-		b, err := s.me("/library", params{"ids[albums]": postID, "representation": "ids"}, reqOpts{method: "POST"})
+		own, err := callWithUserToken(s, func(tok string) (string, error) {
+			return s.libraryClient().AddToLibrary(s.ctx, tok, "albums", postID)
+		})
 		if err != nil {
 			return err
 		}
-		if own := operationID(b, "albums", postID); own != "" {
+		if own != "" {
 			s.noteLibraryID(music.ItemAlbum, postID, own)
 		}
 		s.noteLibChange(music.ItemAlbum, postID, boolPtr(true), nil)
@@ -748,8 +739,8 @@ func (s *Source) saveAlbum(id string, on bool) error {
 		catID = id
 		own = s.libraryIDOf(music.ItemAlbum, id)
 		if own == "" {
-			if r := s.inLibrary("albums", id); r != nil {
-				own = r.ID
+			if libID := s.inLibrary("albums", id); libID != "" {
+				own = libID
 				s.noteLibraryID(music.ItemAlbum, id, own)
 			}
 		}
@@ -760,46 +751,22 @@ func (s *Source) saveAlbum(id string, on bool) error {
 		s.noteLibChange(music.ItemAlbum, id, boolPtr(false), nil)
 		return nil
 	}
-	// Its songs first: Apple answers 204 for an album taken out with its
-	// songs still in the library, and goes on listing it, as it lists an
-	// album for the songs of it the library holds. An album just added may
-	// briefly answer 404 for /tracks before Apple finishes indexing it.
-	songs, err := s.allPages("/v1/me/library/albums/"+own+"/tracks", nil, 1000, nil)
-	if errors.Is(err, music.ErrUnavailable) {
-		songs, err = nil, nil
-	}
+	_, err := callWithUserToken(s, func(tok string) (struct{}, error) {
+		return struct{}{}, s.libraryClient().RemoveLibraryAlbum(s.ctx, tok, own)
+	})
 	if err != nil {
-		return err
-	}
-	// An album with songs the listener uploaded stays: those deleted
-	// couldn't be added back. Its menu on a card, which doesn't know, still
-	// offers it.
-	for _, song := range songs {
-		if uploaded(song) {
+		if errors.Is(err, amlibrary.ErrContainsUploadedTracks) {
 			return fail("unsupported", uploadsStay())
 		}
+		return err
 	}
-	for _, song := range songs {
-		if song.Type != "library-songs" {
+	for _, aid := range []string{own, catID} {
+		if aid == "" {
 			continue
 		}
-		if _, err := s.me("/library/songs/"+song.ID, nil, reqOpts{method: "DELETE"}); err != nil && !errors.Is(err, music.ErrUnavailable) {
-			return err
-		}
-		s.noteLibChange(music.ItemSong, songID(song), boolPtr(false), nil)
-	}
-	if len(songs) == 0 && catID != "" {
-		// If /tracks wasn't indexed yet, still delete any song whose library ID
-		// we already know and mark all known tracks of the album removed.
-		for _, sid := range s.knownAlbumTracks(catID) {
-			if libSong := s.libraryIDOf(music.ItemSong, sid); libSong != "" {
-				_, _ = s.me("/library/songs/"+libSong, nil, reqOpts{method: "DELETE"})
-			}
+		for _, sid := range s.knownAlbumTracks(aid) {
 			s.noteLibChange(music.ItemSong, sid, boolPtr(false), nil)
 		}
-	}
-	if _, err := s.me("/library/albums/"+own, nil, reqOpts{method: "DELETE"}); err != nil && !errors.Is(err, music.ErrUnavailable) {
-		return err
 	}
 	s.noteLibChange(music.ItemAlbum, own, boolPtr(false), nil)
 	if catID != "" {
@@ -823,11 +790,12 @@ func (s *Source) savePlaylist(id string, on bool) error {
 				postID = cat
 			}
 		}
-		b, err := s.me("/library", params{"ids[playlists]": postID, "representation": "ids"}, reqOpts{method: "POST"})
+		own, err := callWithUserToken(s, func(tok string) (string, error) {
+			return s.libraryClient().AddToLibrary(s.ctx, tok, "playlists", postID)
+		})
 		if err != nil {
 			return err
 		}
-		own := operationID(b, "playlists", postID)
 		if own != "" {
 			s.noteLibraryID(music.ItemPlaylist, postID, own)
 			var savedPl *music.Playlist
@@ -861,8 +829,8 @@ func (s *Source) savePlaylist(id string, on bool) error {
 		catID = id
 		own = s.libraryIDOf(music.ItemPlaylist, id)
 		if own == "" {
-			if r := s.inLibrary("playlists", id); r != nil {
-				own = r.ID
+			if libID := s.inLibrary("playlists", id); libID != "" {
+				own = libID
 				s.noteLibraryID(music.ItemPlaylist, id, own)
 			}
 		}
@@ -873,37 +841,13 @@ func (s *Source) savePlaylist(id string, on bool) error {
 		s.noteLibChange(music.ItemPlaylist, id, boolPtr(false), nil)
 		return nil
 	}
-	// Unsaving takes a playlist out of the library, which for one the
-	// listener made deletes it: only one saved from someone else goes.
-	b, err := s.me("/library/playlists/"+own, nil, reqOpts{})
-	if errors.Is(err, music.ErrUnavailable) {
-		// Already gone or not yet indexed; mark unsaved and attempt delete.
-		_, _ = s.me("/library/playlists/"+own, nil, reqOpts{method: "DELETE"})
-		s.noteEdit(own, func(e *playlistEdit) {
-			e.deleted = true
-			e.created = nil
-		})
-		s.noteLibChange(music.ItemPlaylist, own, boolPtr(false), nil)
-		if catID != "" {
-			s.noteLibChange(music.ItemPlaylist, catID, boolPtr(false), nil)
+	_, err := callWithUserToken(s, func(tok string) (struct{}, error) {
+		return struct{}{}, s.libraryClient().RemoveLibraryPlaylist(s.ctx, tok, own)
+	})
+	if err != nil {
+		if errors.Is(err, amlibrary.ErrCannotUnfavoriteEditablePlaylist) {
+			return fail("unsupported", "")
 		}
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	item, err := first(b)
-	if err != nil {
-		return err
-	}
-	if item.Attrs().CanEdit {
-		return fail("unsupported", "")
-	}
-	if p := s.toPlaylist(item); p.CatalogID != "" && catID == "" {
-		catID = p.CatalogID
-		s.noteLibraryID(music.ItemPlaylist, catID, own)
-	}
-	if _, err := s.me("/library/playlists/"+own, nil, reqOpts{method: "DELETE"}); err != nil {
 		return err
 	}
 	s.noteEdit(own, func(e *playlistEdit) {
@@ -1010,16 +954,26 @@ func (s *Source) pendingCreatedPlaylists(seen map[string]bool) []music.Playlist 
 }
 
 func (s *Source) createPlaylist(name string) (*music.Playlist, error) {
-	b, err := s.me("/library/playlists", nil, reqOpts{method: "POST", body: map[string]any{"attributes": map[string]any{"name": name}}})
+	item, err := callWithUserToken(s, func(tok string) (amlibrary.Item, error) {
+		return s.libraryClient().CreatePlaylist(s.ctx, tok, name, "")
+	})
 	if err != nil {
 		return nil, err
 	}
-	if len(b.Data) == 0 || b.Data[0] == nil {
-		return nil, errors.New("Apple Music didn't make the playlist")
+	p := music.Playlist{
+		ID:          item.ID,
+		CatalogID:   item.CatalogID,
+		Name:        item.Name,
+		ImageURL:    s.keptArt(&artwork{URL: item.ArtworkURL}),
+		Description: item.Description,
+		Owner:       item.ArtistName,
+		TrackCount:  item.TrackCount,
+		Mine:        true,
+		Modified:    item.LastModified,
+		Version:     item.VersionHash,
+		Colors:      musicColors(item.ArtworkColors),
+		Tracks:      []music.Track{},
 	}
-	p := s.toPlaylist(b.Data[0])
-	p.Mine = true
-	p.Tracks = []music.Track{}
 	cp := p
 	s.noteEdit(p.ID, func(e *playlistEdit) {
 		e.created = &cp
@@ -1073,23 +1027,19 @@ func absorbAddedTracks(tracks, fresh []*resource, wanted []string) (next []*reso
 }
 
 func (s *Source) addToPlaylist(id string, trackIDs []string) error {
-	var data []map[string]string
 	var addedIDs []string
 	for _, song := range trackIDs {
-		switch {
-		case isCatalogID(song):
-			data = append(data, map[string]string{"id": song, "type": "songs"})
-			addedIDs = append(addedIDs, song)
-		case isLibrarySong(song):
-			// An upload, which goes by its library ID, as Apple's API takes.
-			data = append(data, map[string]string{"id": song, "type": "library-songs"})
+		if isCatalogID(song) || isLibrarySong(song) {
 			addedIDs = append(addedIDs, song)
 		}
 	}
-	if len(data) == 0 {
+	if len(addedIDs) == 0 {
 		return nil
 	}
-	if _, err := s.me("/library/playlists/"+id+"/tracks", nil, reqOpts{method: "POST", body: map[string]any{"data": data}}); err != nil {
+	_, err := callWithUserToken(s, func(tok string) (struct{}, error) {
+		return struct{}{}, s.libraryClient().AddPlaylistTracks(s.ctx, tok, id, addedIDs)
+	})
+	if err != nil {
 		return err
 	}
 	s.forget("playlist:" + id)
@@ -1530,7 +1480,10 @@ func (s *Source) playlistTracks(id string) ([]*resource, error) {
 }
 
 func (s *Source) renamePlaylist(id, name string) error {
-	if _, err := s.me("/library/playlists/"+id, nil, reqOpts{method: "PATCH", body: map[string]any{"attributes": map[string]any{"name": name}}}); err != nil {
+	_, err := callWithUserToken(s, func(tok string) (struct{}, error) {
+		return struct{}{}, s.libraryClient().RenamePlaylist(s.ctx, tok, id, name)
+	})
+	if err != nil {
 		return err
 	}
 	s.noteEdit(id, func(e *playlistEdit) {
@@ -1548,7 +1501,10 @@ func (s *Source) renamePlaylist(id, name string) error {
 }
 
 func (s *Source) deletePlaylist(id string) error {
-	if _, err := s.me("/library/playlists/"+id, nil, reqOpts{method: "DELETE"}); err != nil {
+	_, err := callWithUserToken(s, func(tok string) (struct{}, error) {
+		return struct{}{}, s.libraryClient().DeletePlaylist(s.ctx, tok, id)
+	})
+	if err != nil {
 		return err
 	}
 	s.noteEdit(id, func(e *playlistEdit) {
@@ -1677,9 +1633,7 @@ func (s *Source) pins() ([]music.Item, error) {
 
 // pin pins what kind and id name, or unpins it, by the library's own ID:
 // id itself if it's one, else the one it was last listed pinned by, else
-// the library's for what of the catalog it is. Apple puts a new pin after
-// the others, and answers as if it did for one already pinned, or unpinned
-// for one that wasn't. It refuses one past the most it keeps.
+// the library's for what of the catalog it is.
 func (s *Source) pin(kind, id string, on bool) error {
 	own := id
 	if typeOf(kind, id) == catalogTypes[kind] {
@@ -1690,8 +1644,8 @@ func (s *Source) pin(kind, id string, on bool) error {
 			own = s.libraryIDOf(kind, id)
 		}
 		if own == "" {
-			if r := s.inLibrary(catalogTypes[kind], id); r != nil {
-				own = r.ID
+			if libID := s.inLibrary(catalogTypes[kind], id); libID != "" {
+				own = libID
 				s.noteLibraryID(kind, id, own)
 			}
 		}
@@ -1702,12 +1656,13 @@ func (s *Source) pin(kind, id string, on bool) error {
 		}
 		return fail("unsupported", i18n.T("Add it to your library to pin it."))
 	}
-	method := "DELETE"
-	if on {
-		method = "POST"
-	}
-	_, err := s.me("/library/pins/"+url.PathEscape(own), nil, reqOpts{method: method})
-	if on && err != nil && strings.Contains(err.Error(), "HTTP 400") {
+	_, err := callWithUserToken(s, func(tok string) (struct{}, error) {
+		if on {
+			return struct{}{}, s.libraryClient().AddPin(s.ctx, tok, own)
+		}
+		return struct{}{}, s.libraryClient().RemovePin(s.ctx, tok, own)
+	})
+	if on && errors.Is(err, amlibrary.ErrPinLimitReached) {
 		return fail("unsupported", i18n.T("You've pinned as many items as you can. Unpin one to pin another."))
 	}
 	return err
@@ -1715,9 +1670,8 @@ func (s *Source) pin(kind, id string, on bool) error {
 
 // movePin moves the pin of id after the one at after, or to the top.
 func (s *Source) movePin(id, after string) error {
-	if after == "" {
-		after = "top"
-	}
-	_, err := s.me("/library/pins/"+url.PathEscape(id), params{"after": after}, reqOpts{method: "POST"})
+	_, err := callWithUserToken(s, func(tok string) (struct{}, error) {
+		return struct{}{}, s.libraryClient().ReorderPin(s.ctx, tok, id, after)
+	})
 	return err
 }

@@ -12,14 +12,10 @@ import (
 // tracks: it plays as it's on the air.
 
 func (s *Source) stationNext(id string) ([]music.Track, error) {
-	if err := s.needAccount(); err != nil {
-		return nil, err
-	}
-	raw, err := s.sharedAMPClient().StationNextTracks(s.ctx, id, s.userToken(), 10)
+	raw, err := callWithUserToken(s, func(tok string) ([]ampapi.Song, error) {
+		return s.sharedAMPClient().StationNextTracks(s.ctx, id, tok, 10)
+	})
 	if err != nil {
-		if ampapi.IsUserTokenRejected(err) {
-			return nil, fail("signIn", "")
-		}
 		return nil, err
 	}
 	songs := make([]music.Track, 0, len(raw))
