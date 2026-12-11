@@ -2,79 +2,35 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
-## [1.2.0-rc.3]
+## [1.2.0]
 
-[English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.2.0-rc.2...v1.2.0-rc.3)
+[English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.1.0...v1.2.0)
 
 ### English
 
-Second-phase performance optimizations targeting background animated artwork spikes and compact Notch Metal rendering overhead.
+Ringo 1.2.0 focuses on **dramatically reducing background playback CPU, WindowServer compositing, context-switch, and GC overhead** across macOS, Windows, and Linux—cutting real-world macOS lossless background playback CPU by ~60% while keeping 100% pure-Go audio decoding.
 
 #### Performance
 
-- **Pause and release animated covers when unfocused or minimized**: Detach active animated cover `VideoPlayer`s as soon as the main window loses focus (including when macOS Stage Manager keeps the window live in its thumbnail strip or when another app covers it), immediately stopping background `VideoToolbox`/`CoreMedia` decoders and Metal uploads and freeing decoders after `motionKeep`. Also stop animated covers on minimize, tighten max concurrent animated cover players on macOS from 12 to 4, gate track-row equalizer animations on window focus, and track `WindowHidden()` occlusion for spectrum capture and the 1-second playback clock.
-- **Compact Notch backing frame & 15 fps collapsed meter**: Shrink the collapsed Notch window from `528×240` to a tight even-width frame (`~296×49`, ~8.7× smaller Retina Metal backing store and `WindowServer` alpha-compositing area) after the close spring settles, expanding back to `528×240` before hover/greeting opens; pace collapsed compact equalizer bars at 15 fps (keeping 24 fps when expanded) and throttle closed-Notch pointer polling to 40 ms.
+- **Pause background animated artwork & track window occlusion**: Detach active animated cover `VideoPlayer`s as soon as the main window loses focus (including when macOS Stage Manager keeps the window live in its thumbnail strip or another app covers it), immediately pausing `VideoToolbox`/`CoreMedia` decoders and releasing them after `motionKeep`. Stop animated covers on minimize, tighten max concurrent animated cover players to 4, gate track-row equalizer animations on focus, and follow `WindowHidden()` occlusion for spectrum capture and the 1-second playback clock.
+- **Compact Notch backing surface & throttled meters**: Shrink the collapsed macOS Notch window from `528×240` to a tight centered frame (`~334×50`, ~87% smaller Retina Metal backing store and `WindowServer` alpha-compositing area) after the close spring settles while expanding to full size before hover or greeting opens; pace collapsed compact equalizer bars at 15 fps and expanded/track-row bars at 24 fps, fix hidden `0×0` Notch activity wings animating on non-notch displays when `NotchVirtual` is off, and throttle closed-Notch pointer polling to 40 ms.
+- **CoreAudio `AudioQueue` pacing & 1:1 stereo mixer fast path (`amcore-hiro-go/player v1.1.1`)**: Scale `LatencyPlayback` AudioQueue buffers to ~62.5 ms (~16 callbacks/sec across 44.1/48/96/192 kHz, eliminating `purego` callback signal-stack churn), reuse the write timeout timer, add smooth inter-write `Position()` interpolation, add a bit-exact 1:1 stereo mixer fast path, reduce spurious stream condvar wakeups, and stop starvation polling once downloads finish.
+- **On-demand lazy spectrum FFT**: Replace eager per-chunk `complex128` FFT in the audio decode path with zero-allocation mono capture and lazy `At()` analysis using precomputed `float32` twiddles, gated off completely via `SetSpectrumActive(false)` when no visualizer is visible.
+- **Zero-allocation pure-Go ALAC decoder (`amcore-hiro-go v1.2.3`)**: Replace the default ALAC decoder with `amcore-hiro-go/mp4`'s unrolled, zero-allocation pure-Go ALAC decoder (inlined Golomb-Rice, fast 24-bit extra-bit path, unrolled LPC orders 4/6/8) with safe escape-sample handling near packet boundaries.
 
 ---
 
 ### 简体中文
 
-第二阶段性能优化，重点消除后台动态封面视频解码尖峰并大幅压缩刘海折叠态 Metal 渲染开销。
+Ringo 1.2.0 聚焦**大幅降低后台播放无损音乐时的 CPU、WindowServer 合成、上下文切换与 GC 占用**：在保持 100% 纯 Go 解码的前提下，将 macOS 后台无损稳态 CPU 降低约 **60%**（实测从 16–24% 降至 ~7.8%），同时彻底消除台前调度与后台动态封面引发的 30%+ 尖峰。
 
 #### 性能优化
 
-- **窗口失焦/被遮挡/最小化时停播并释放动态封面**：主窗失去焦点（含 macOS 台前调度将窗口收进侧边缩略图条或被其他应用遮挡）时立即卸载动态封面 `VideoPlayer` 暂停原生视频解码，超时后释放 `VideoToolbox`/`CoreMedia` 解码器与内存；同步在最小化时立即停播、将 macOS 并发动态封面数上限从 12 收紧至 4、失焦时暂停列表行频谱条重绘，并接入 `WindowHidden()` 遮挡态以同步关闭后台频谱 FFT 与 1 秒时钟滴答。
-- **刘海折叠态收窄画布并降帧至 15 fps**：刘海收起动画结束后自动将窗口从 `528×240` 收窄为紧凑偶数宽画布（约 `296×49`，Retina Metal 渲染面与 `WindowServer` 合成面积缩小约 8.7 倍），悬停展开或首次问候前瞬时恢复全尺寸且保持居中零偏移；折叠态迷你频谱柱降为 15 fps（展开态保持 24 fps），收起态全局指针轮询节流至 40 ms。
-
-## [1.2.0-rc.2]
-
-[English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.2.0-rc.1...v1.2.0-rc.2)
-
-### English
-
-Hotfix for `v1.2.0-rc.1` fixing a crash during ALAC lossless playback.
-
-#### Fixes
-
-- **Fix ALAC escape-sample crash near packet boundaries (`amcore-hiro-go v1.2.3`, `player/v1.1.1`)**: Fixed an out-of-bounds `Uint64` read in `mp4.decodeALACRiceInto` when an ALAC escape code landed in the final 9 bytes of a packet, which panicked and triggered a fatal unlock in `audio.(*stream).decode`. Also guarded `stream.decode`'s deferred unlock and resliced the 1:1 mixer buffer explicitly.
-
----
-
-### 简体中文
-
-修复 `v1.2.0-rc.1` 播放 ALAC 无损音轨时偶发闪退的紧急修复版。
-
-#### 问题修复
-
-- **修复 ALAC 包尾 escape 样本越界闪退（`amcore-hiro-go v1.2.3`、`player/v1.1.1`）**：修复 `mp4.decodeALACRiceInto` 在 packet 末尾遇到 escape 编码时二次读取 8 字节越界触发 panic（进而导致 `audio.(*stream).decode` 栈展开误解锁致命退出）的缺陷，并同步加固 `stream.decode` 解锁守卫与 1:1 混音缓冲切片。
-
-## [1.2.0-rc.1]
-
-[English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.1.0...v1.2.0-rc.1)
-
-### English
-
-Ringo 1.2.0-rc.1 focuses on **dramatically reducing background playback CPU, context-switch, and GC overhead** across macOS, Windows, and Linux.
-
-#### Performance
-
-- **Throttled level bars & visibility-gated UI redraws**: Paced Notch and track-row equalizer bars at 24 fps (`AnimationFrameRate(24)`) instead of uncapped display refresh (120/240 Hz), fixed hidden `0×0` Notch activity wings animating on non-notch displays when `NotchVirtual` is off, throttled closed-Notch global pointer polling, and gated window invalidation and the 1-second playback clock ticker on actual window/Notch visibility.
-- **On-demand lazy spectrum FFT (`amcore-hiro-go/player v1.1.0`)**: Replaced eager per-chunk `complex128` FFT in the audio decode path with zero-allocation mono capture and lazy `At()` analysis using precomputed `float32` twiddles, gated off completely via `SetSpectrumActive(false)` when no visualizer is visible.
-- **CoreAudio `AudioQueue` pacing & 1:1 stereo mixer fast path**: Scaled `LatencyPlayback` AudioQueue buffers to ~62.5 ms (~16 callbacks/sec across 44.1/48/96/192 kHz, 6×–24× fewer `purego` callbacks and context switches), reused the write timeout timer, added smooth inter-write `Position()` interpolation, added a bit-exact 1:1 stereo mixer fast path, reduced spurious stream condvar wakeups, and stopped starvation polling once downloads finish.
-- **Zero-allocation pure-Go ALAC decoder (`amcore-hiro-go v1.2.2`)**: Replaced MyGo's default ALAC decoder with `amcore-hiro-go/mp4`'s unrolled, zero-allocation ALAC decoder (inlined Golomb-Rice, fast 24-bit extra-bit path, unrolled LPC orders 4/6/8).
-
----
-
-### 简体中文
-
-Ringo 1.2.0-rc.1 聚焦**大幅降低后台播放无损音乐时的 CPU、上下文切换与 GC 占用**。
-
-#### 性能优化
-
-- **频谱柱降帧与按可见性门控重绘**：刘海条与曲目列表的 4 根小频谱柱改用 `AnimationFrameRate(24)` 限帧（高刷屏减少 5×–10× 重绘），修复外接非刘海显示器未开虚拟刘海时 `0×0` 不可见频谱柱仍满刷新率空转的问题，收起态全局鼠标监听增加节流，并按主窗/刘海真实可见性门控 `Invalidate()` 与 1 秒时钟刷新。
-- **按需懒算频谱 FFT（`amcore-hiro-go/player v1.1.0`）**：将解码路径中的全量 `complex128` FFT 改为仅零分配采集单声道样本、在 UI 读取时才用预计算 `float32` twiddle 表懒算并缓存；主窗与刘海均不可见时通过 `SetSpectrumActive(false)` 彻底跳过采集。
-- **macOS `AudioQueue` 回调降频与 1:1 混音快路径**：`LatencyPlayback` 下按采样率动态放大至 ~62.5 ms 缓冲（44.1/48/96/192 kHz 统一约 16 次/秒回调，减少 6×–24× `purego` 回调与上下文切换），复用写超时 Timer、补齐写间平滑进度时钟，新增逐 bit 一致的 1:1 立体声混音快路径，减少解码唤醒空转，下载完成后自动退出饥饿轮询。
-- **零分配纯 Go ALAC 解码器（`amcore-hiro-go v1.2.2`）**：以 `amcore-hiro-go/mp4` 的内联 Golomb-Rice、24-bit 字节快路径与展开 LPC（4/6/8 阶）零分配解码器接管默认 ALAC 解码。
+- **后台/失焦/最小化停播动态封面并接入遮挡感知**：主窗失去焦点（含 macOS 台前调度将其收进左侧缩略图条或被其他应用遮挡）时立即卸载动态封面 `VideoPlayer` 暂停原生视频解码，超时自动释放 `VideoToolbox`/`CoreMedia` 管线与内存；同步在最小化时立即停播、将并发动态封面数上限收紧至 4、失焦时暂停列表行频谱条重绘，并接入 `WindowHidden()` 遮挡态以同步关闭后台频谱 FFT 与 1 秒时钟滴答。
+- **刘海折叠态画布收窄与频谱降帧**：刘海收起动画结束后自动将窗口从 `528×240` 收窄为居中紧凑画布（约 `334×50`，Retina Metal 渲染面与 `WindowServer` 合成面积缩小约 87%，实测 `WindowServer` 占用同步下降约 43%），悬停展开或首次问候前瞬时恢复全尺寸且零偏移；折叠态迷你频谱降为 15 fps，展开态与曲目列表频谱限为 24 fps，修复外接非刘海显示器未开虚拟刘海时 `0×0` 不可见频谱柱空转的问题，收起态全局指针轮询节流至 40 ms。
+- **macOS `AudioQueue` 回调降频与 1:1 混音快路径（`amcore-hiro-go/player v1.1.1`）**：`LatencyPlayback` 下按采样率动态放大至 ~62.5 ms 缓冲（44.1/48/96/192 kHz 统一约 16 次/秒回调，彻底消除高频 `purego` 回调信号栈开销），复用写超时 Timer、补齐写间平滑进度时钟，新增逐 bit 一致的 1:1 立体声混音快路径，减少解码唤醒空转，下载完成后自动退出饥饿轮询。
+- **按需懒算频谱 FFT**：将解码路径中的全量 `complex128` FFT 改为零分配采集单声道样本、在 UI 读取时才用预计算 `float32` twiddle 表懒算并缓存；主窗与刘海均不可见时通过 `SetSpectrumActive(false)` 彻底跳过采集。
+- **零分配纯 Go ALAC 解码器（`amcore-hiro-go v1.2.3`）**：以 `amcore-hiro-go/mp4` 的内联 Golomb-Rice、24-bit 字节快路径与展开 LPC（4/6/8 阶）零分配纯 Go 解码器接管默认 ALAC 解码，并完整处理包尾 escape 边界样本。
 
 ## [1.1.0]
 
