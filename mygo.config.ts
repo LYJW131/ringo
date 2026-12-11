@@ -9,7 +9,7 @@ export default () => {
     name: "Ringo",
     identifier: "io.github.lyjw131.ringo",
     slug: "ringo",
-    version: "1.1.0",
+    version: "1.2.0-rc.1",
     out: "build",
     updates: {
       publicKey: "M8wZ5hMXEhU7I2fkgaMrEFDoV8TF+xHphCzV4HfH7Q0=",

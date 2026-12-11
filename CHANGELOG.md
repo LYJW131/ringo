@@ -2,6 +2,34 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.2.0-rc.1]
+
+[English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.1.0...v1.2.0-rc.1)
+
+### English
+
+Ringo 1.2.0-rc.1 focuses on **dramatically reducing background playback CPU, context-switch, and GC overhead** across macOS, Windows, and Linux.
+
+#### Performance
+
+- **Throttled level bars & visibility-gated UI redraws**: Paced Notch and track-row equalizer bars at 24 fps (`AnimationFrameRate(24)`) instead of uncapped display refresh (120/240 Hz), fixed hidden `0×0` Notch activity wings animating on non-notch displays when `NotchVirtual` is off, throttled closed-Notch global pointer polling, and gated window invalidation and the 1-second playback clock ticker on actual window/Notch visibility.
+- **On-demand lazy spectrum FFT (`amcore-hiro-go/player v1.1.0`)**: Replaced eager per-chunk `complex128` FFT in the audio decode path with zero-allocation mono capture and lazy `At()` analysis using precomputed `float32` twiddles, gated off completely via `SetSpectrumActive(false)` when no visualizer is visible.
+- **CoreAudio `AudioQueue` pacing & 1:1 stereo mixer fast path**: Scaled `LatencyPlayback` AudioQueue buffers to ~62.5 ms (~16 callbacks/sec across 44.1/48/96/192 kHz, 6×–24× fewer `purego` callbacks and context switches), reused the write timeout timer, added smooth inter-write `Position()` interpolation, added a bit-exact 1:1 stereo mixer fast path, reduced spurious stream condvar wakeups, and stopped starvation polling once downloads finish.
+- **Zero-allocation pure-Go ALAC decoder (`amcore-hiro-go v1.2.2`)**: Replaced MyGo's default ALAC decoder with `amcore-hiro-go/mp4`'s unrolled, zero-allocation ALAC decoder (inlined Golomb-Rice, fast 24-bit extra-bit path, unrolled LPC orders 4/6/8).
+
+---
+
+### 简体中文
+
+Ringo 1.2.0-rc.1 聚焦**大幅降低后台播放无损音乐时的 CPU、上下文切换与 GC 占用**。
+
+#### 性能优化
+
+- **频谱柱降帧与按可见性门控重绘**：刘海条与曲目列表的 4 根小频谱柱改用 `AnimationFrameRate(24)` 限帧（高刷屏减少 5×–10× 重绘），修复外接非刘海显示器未开虚拟刘海时 `0×0` 不可见频谱柱仍满刷新率空转的问题，收起态全局鼠标监听增加节流，并按主窗/刘海真实可见性门控 `Invalidate()` 与 1 秒时钟刷新。
+- **按需懒算频谱 FFT（`amcore-hiro-go/player v1.1.0`）**：将解码路径中的全量 `complex128` FFT 改为仅零分配采集单声道样本、在 UI 读取时才用预计算 `float32` twiddle 表懒算并缓存；主窗与刘海均不可见时通过 `SetSpectrumActive(false)` 彻底跳过采集。
+- **macOS `AudioQueue` 回调降频与 1:1 混音快路径**：`LatencyPlayback` 下按采样率动态放大至 ~62.5 ms 缓冲（44.1/48/96/192 kHz 统一约 16 次/秒回调，减少 6×–24× `purego` 回调与上下文切换），复用写超时 Timer、补齐写间平滑进度时钟，新增逐 bit 一致的 1:1 立体声混音快路径，减少解码唤醒空转，下载完成后自动退出饥饿轮询。
+- **零分配纯 Go ALAC 解码器（`amcore-hiro-go v1.2.2`）**：以 `amcore-hiro-go/mp4` 的内联 Golomb-Rice、24-bit 字节快路径与展开 LPC（4/6/8 阶）零分配解码器接管默认 ALAC 解码。
+
 ## [1.1.0]
 
 [English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.0.1...v1.1.0)
