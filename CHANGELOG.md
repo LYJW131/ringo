@@ -2,6 +2,28 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.2.0-rc.2]
+
+[English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.2.0-rc.1...v1.2.0-rc.2)
+
+### English
+
+Hotfix for `v1.2.0-rc.1` fixing a crash during ALAC lossless playback.
+
+#### Fixes
+
+- **Fix ALAC escape-sample crash near packet boundaries (`amcore-hiro-go v1.2.3`, `player/v1.1.1`)**: Fixed an out-of-bounds `Uint64` read in `mp4.decodeALACRiceInto` when an ALAC escape code landed in the final 9 bytes of a packet, which panicked and triggered a fatal unlock in `audio.(*stream).decode`. Also guarded `stream.decode`'s deferred unlock and resliced the 1:1 mixer buffer explicitly.
+
+---
+
+### 简体中文
+
+修复 `v1.2.0-rc.1` 播放 ALAC 无损音轨时偶发闪退的紧急修复版。
+
+#### 问题修复
+
+- **修复 ALAC 包尾 escape 样本越界闪退（`amcore-hiro-go v1.2.3`、`player/v1.1.1`）**：修复 `mp4.decodeALACRiceInto` 在 packet 末尾遇到 escape 编码时二次读取 8 字节越界触发 panic（进而导致 `audio.(*stream).decode` 栈展开误解锁致命退出）的缺陷，并同步加固 `stream.decode` 解锁守卫与 1:1 混音缓冲切片。
+
 ## [1.2.0-rc.1]
 
 [English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.1.0...v1.2.0-rc.1)
