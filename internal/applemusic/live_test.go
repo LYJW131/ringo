@@ -2,16 +2,18 @@ package applemusic
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Eyevinn/mp4ff/mp4"
+	"github.com/SyngUp/amcore-hiro-go/playback"
 	mygomp4 "github.com/egoist/mygo/audio/mp4"
 
 	_ "github.com/SyngUp/amcore-hiro-go/player/heaac"
@@ -21,7 +23,7 @@ import (
 // Against the real Apple Music, so not run by default: LIVE=1 signed out
 // (search, albums, artists, playlists and charts), and with
 // APPLE_MUSIC_TOKEN_FILE, a file holding a media-user-token, signed in
-// (account, library, lyrics, and one song played whole through amhelper).
+// (library and lyrics). Playback uses an isolated native session.
 // The token is never printed.
 
 func sections(b *music.Browse) string {
@@ -110,18 +112,52 @@ func TestLiveSignedOut(t *testing.T) {
 	}
 }
 
-func TestLiveSignedIn(t *testing.T) {
-	file := os.Getenv("APPLE_MUSIC_TOKEN_FILE")
-	if file == "" {
-		t.Skip("APPLE_MUSIC_TOKEN_FILE names a file holding a media-user-token")
+// livePlaybackSource reads only a copy of the two files of an existing
+// single-account sign-in. Never start provisioning or write to its source.
+func livePlaybackSource(t *testing.T) *Source {
+	t.Helper()
+	dir := os.Getenv("APPLE_MUSIC_NATIVE_DIR")
+	if dir == "" {
+		t.Skip("APPLE_MUSIC_NATIVE_DIR names an existing single-account native session")
 	}
-	raw, err := os.ReadFile(file)
-	if err != nil {
+	dataDir := t.TempDir()
+	dst := filepath.Join(dataDir, "native")
+	if err := os.Mkdir(dst, 0700); err != nil {
 		t.Fatal(err)
 	}
-	s := New(Options{DataDir: t.TempDir()})
-	defer s.Close()
-	s.storage.set(userTokenKey, strings.TrimSpace(string(raw)))
+	for _, name := range []string{"device.json", "session.json"} {
+		b, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || len(b) == 0 {
+			t.Fatalf("couldn't read %s", name)
+		}
+		if err := os.WriteFile(filepath.Join(dst, name), b, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := New(Options{DataDir: dataDir})
+	t.Cleanup(s.Close)
+	if err := s.SetSetting("listeningHistory", "off"); err != nil {
+		t.Fatal(err)
+	}
+	eng, err := s.nativeEngine()
+	if err != nil || len(eng.Accounts()) != 1 {
+		t.Fatal("expected one existing native account")
+	}
+	s.migrate()
+	a := s.upsertAccount(accountEntry{Method: SignInMethodBuiltin, Selector: eng.Accounts()[0].ID})
+	got, w, err := s.prepareNativeAccount(a)
+	if err != nil {
+		t.Fatalf("native session: %s", failed(err))
+	}
+	if err := s.usePreparedNativeAccount(a, got, w); err != nil {
+		t.Fatalf("activate account: %s", failed(err))
+	}
+	return s
+}
+
+// An existing native session can read account pages and open the same audio twice.
+func TestLiveSignedIn(t *testing.T) {
+	s := livePlaybackSource(t)
 	id := os.Getenv("APPLE_MUSIC_SONG")
 	if id == "" {
 		id = "1783644604"
@@ -148,7 +184,7 @@ func TestLiveSignedIn(t *testing.T) {
 		if err != nil {
 			return "", err
 		}
-		res, err := http.Get(st.URL)
+		res, err := s.StreamHTTPClient().Get(st.URL)
 		if err != nil {
 			return "", err
 		}
@@ -166,7 +202,7 @@ func TestLiveSignedIn(t *testing.T) {
 	step("stream again (key kept)", play)
 	step("lyrics", func() (string, error) {
 		l, err := s.Lyrics(id)
-		if err != nil || l == nil {
+		if err != nil || l == nil || len(l.Lines) == 0 {
 			return "none", err
 		}
 		translated := 0
@@ -293,26 +329,13 @@ func sectionsOr(b *music.Browse) string {
 	return shape(b)
 }
 
-// With APPLE_MUSIC_WRAPPER too, the address of a wrapper that holds an
-// account, a song asked for at Lossless and at Hi-Res Lossless comes as ALAC
-// through it, rather than falling back to AAC: Lossless within 48 kHz, and
-// Hi-Res Lossless at no lower a rate than that.
+// Lossless is capped at 48 kHz and a Hi-Res request can use the better master.
 func TestLiveLossless(t *testing.T) {
-	file, wrapper := os.Getenv("APPLE_MUSIC_TOKEN_FILE"), os.Getenv("APPLE_MUSIC_WRAPPER")
-	if file == "" || wrapper == "" {
-		t.Skip("APPLE_MUSIC_TOKEN_FILE names a file holding a media-user-token, and APPLE_MUSIC_WRAPPER a wrapper")
-	}
-	raw, err := os.ReadFile(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := New(Options{DataDir: t.TempDir()})
-	defer s.Close()
-	s.storage.set(userTokenKey, strings.TrimSpace(string(raw)))
-	s.settings.set("wrapper", wrapper)
-	id := os.Getenv("APPLE_MUSIC_SONG")
+	s := livePlaybackSource(t)
+	s.SetQualityPolicy(playback.QualityPolicy{Mode: playback.Strict})
+	id := os.Getenv("APPLE_MUSIC_HIRES_SONG")
 	if id == "" {
-		id = "1783644604"
+		id = "6844156421"
 	}
 	streams := map[string]*music.Stream{}
 	for _, level := range []string{"lossless", "hires"} {
@@ -325,7 +348,7 @@ func TestLiveLossless(t *testing.T) {
 			t.Fatalf("the song asked for at %s came as %q", level, st.Quality)
 		}
 		streams[level] = st
-		res, err := http.Get(st.URL)
+		res, err := s.StreamHTTPClient().Get(st.URL)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -344,29 +367,36 @@ func TestLiveLossless(t *testing.T) {
 	if r := streams["lossless"].SampleRate; r <= 0 || r > 48000 {
 		t.Errorf("Lossless came at %d Hz, want up to 48000", r)
 	}
-	if hi, lo := streams["hires"].SampleRate, streams["lossless"].SampleRate; hi < lo {
-		t.Errorf("Hi-Res Lossless came at %d Hz, below Lossless's %d", hi, lo)
+	if hi := streams["hires"].SampleRate; hi <= 48000 {
+		t.Errorf("strict Hi-Res came at %d Hz", hi)
 	}
 }
 
-// With APPLE_MUSIC_WRAPPER too, High Efficiency and a song's Dolby Atmos
-// version, as each of its stereo versions, come through the wrapper as what
-// they are, and the player's decoder plays three seconds of each, not
-// silent. A song without a Dolby Atmos version, asked for with it on, plays
-// at the level and says so.
-func TestLiveQualities(t *testing.T) {
-	file, wrapper := os.Getenv("APPLE_MUSIC_TOKEN_FILE"), os.Getenv("APPLE_MUSIC_WRAPPER")
-	if file == "" || wrapper == "" {
-		t.Skip("APPLE_MUSIC_TOKEN_FILE names a file holding a media-user-token, and APPLE_MUSIC_WRAPPER a wrapper")
+// The preferred tier may fall back on a 48 kHz master. The same song under
+// a strict policy must still fail even when its lower tier is already cached.
+func TestLiveQualityFallback(t *testing.T) {
+	s := livePlaybackSource(t)
+	id := os.Getenv("APPLE_MUSIC_48K_SONG")
+	if id == "" {
+		id = "6806323784"
 	}
-	raw, err := os.ReadFile(file)
+	st, err := s.Stream(id, "hires")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatal(failed(err))
 	}
-	s := New(Options{DataDir: t.TempDir()})
-	defer s.Close()
-	s.storage.set(userTokenKey, strings.TrimSpace(string(raw)))
-	s.settings.set("wrapper", wrapper)
+	if st.Quality != "lossless" || st.SampleRate != 48000 || st.RequestedQuality != "hires" || st.FallbackReason == "" {
+		t.Fatalf("got %q at %d Hz because %q", st.Quality, st.SampleRate, st.FallbackReason)
+	}
+	s.SetQualityPolicy(playback.QualityPolicy{Mode: playback.Strict})
+	if _, err := s.Stream(id, "hires"); !errors.Is(err, music.ErrUnavailable) {
+		t.Fatalf("strict result: %s", failed(err))
+	}
+}
+
+// High Efficiency and each stereo rendering of Dolby Atmos must decode
+// non-silent audio. A plain track falls back to the requested stereo tier.
+func TestLiveQualities(t *testing.T) {
+	s := livePlaybackSource(t)
 	atmos, plain := os.Getenv("APPLE_MUSIC_ATMOS_SONG"), os.Getenv("APPLE_MUSIC_SONG")
 	if atmos == "" {
 		atmos = "1472563571"
@@ -390,7 +420,7 @@ func TestLiveQualities(t *testing.T) {
 		if st.Quality != c.want || st.NoAtmos {
 			t.Fatalf("%s as %s came as %q (no Dolby Atmos %v)", c.id, c.ask, st.Quality, st.NoAtmos)
 		}
-		res, err := http.Get(st.URL)
+		res, err := s.StreamHTTPClient().Get(st.URL)
 		if err != nil {
 			t.Fatal(err)
 		}

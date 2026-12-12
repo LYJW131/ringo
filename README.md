@@ -105,6 +105,16 @@ go test ./...
 
 推送到 `main` 和每个拉取请求都会跑 [Test](.github/workflows/test.yml)：格式、`go vet`、六个平台的编译，以及 Linux 和 macOS 上的全部测试。推送 `v` 开头的标签会由 [Release](.github/workflows/release.yml) 打出三个平台的包，放进一个草稿发布，由人工确认后发布。给代码助手看的约定在 [AGENTS.md](AGENTS.md)。
 
+### 原生播放实测
+
+将环境变量 `APPLE_MUSIC_NATIVE_DIR` 指向一个已有的单账户会话目录，里面应包含 `device.json` 和 `session.json`。以下用例只读取这两份文件的临时副本，关闭收听历史，不登录或置备设备。测试会访问 Apple Music 并读取音频。
+
+```bash
+go test -count=1 ./internal/applemusic -run '^TestLive(SignedIn|Lossless|QualityFallback|Qualities|SoundCheck|AlbumLoudness)$'
+```
+
+曲库因地区而异，可以用 `APPLE_MUSIC_HIRES_SONG`、`APPLE_MUSIC_48K_SONG`、`APPLE_MUSIC_ATMOS_SONG` 和 `APPLE_MUSIC_SONG` 分别指定高解析度、48 kHz、杜比全景声和常规测试曲。目录和凭据请留在仓库外。
+
 ## 和插件的关系
 
 Ringo 的 Apple Music 部分最初是 MyGo Music 的插件 [mygo-music-apple-music](https://github.com/LYJW131/mygo-music-apple-music)。如今 Ringo 已全面切换至纯 Go 进程内原生引擎 [amcore-hiro-go](https://github.com/SyngUp/amcore-hiro-go)，在全平台直接完成无损播放、音频解密、音量平衡与收听历史，同时通过直接控制应用本身实现 Apple Music 版式、动态封面、侧边栏置顶、资料库排序筛选、多账户一键切换、播放栏音质标识与自动连播。两者的逐项对照与界面对比图，见[插件的 README](https://github.com/LYJW131/mygo-music-apple-music#ringo)。

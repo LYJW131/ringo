@@ -105,6 +105,16 @@ The apps land in `build/`: a `.app` and a `.dmg` for macOS, an `.exe` and an ins
 
 Every push to `main` and every pull request runs [Test](.github/workflows/test.yml): the format, `go vet`, the build for all six platforms, and every test on Linux and macOS. Pushing a tag that starts with `v` has [Release](.github/workflows/release.yml) build the apps of the three platforms into a draft release, which is published by hand. What a coding agent should know of the project is in [AGENTS.md](AGENTS.md).
 
+### Checking native playback
+
+Point `APPLE_MUSIC_NATIVE_DIR` at an existing single-account session directory containing `device.json` and `session.json`. These tests use temporary copies with listening history off. They read audio from Apple Music without initiating login or provisioning.
+
+```bash
+go test -count=1 ./internal/applemusic -run '^TestLive(SignedIn|Lossless|QualityFallback|Qualities|SoundCheck|AlbumLoudness)$'
+```
+
+Availability varies by storefront. Use `APPLE_MUSIC_HIRES_SONG`, `APPLE_MUSIC_48K_SONG`, `APPLE_MUSIC_ATMOS_SONG` and `APPLE_MUSIC_SONG` to select a Hi-Res, 48 kHz, Atmos or general test track respectively. Keep credentials outside the repository.
+
 ## Ringo and the plugin
 
 Ringo's Apple Music code began as a MyGo Music plugin, [mygo-music-apple-music](https://github.com/LYJW131/mygo-music-apple-music). Today Ringo runs on the pure-Go native in-process engine [amcore-hiro-go](https://github.com/SyngUp/amcore-hiro-go) across all six platforms, while owning the app itself—bringing Apple Music layouts, animated covers, sidebar Pinned items, library sorting and filtering, one-click multi-account switching, quality badges in the player bar, and AutoPlay. See [the plugin's README](https://github.com/LYJW131/mygo-music-apple-music/blob/main/README.en.md#ringo) for the feature table and visual side-by-side comparison.
