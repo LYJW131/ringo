@@ -2,6 +2,30 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.2.1-rc.1]
+
+[English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.2.0...v1.2.1-rc.1)
+
+### English
+
+Ringo 1.2.1-rc.1 upgrades the embedded Apple Music core to `amcore-hiro-go v1.3.0` and `amcore-hiro-go/player v1.2.0`, consolidating Apple Music protocol, library, browse, animated cover HLS, and transport logic onto the shared pure-Go engine (~1,240 lines deduplicated with zero behavior regressions).
+
+#### Architecture & Core Engine (`amcore-hiro-go v1.3.0` / `player v1.2.0`)
+
+- **Shared AMP API, Library & Browse stack**: Migrated Ringo's AMP JSON:API transport (`DoJSON`/`DoRaw`), storefront language resolution, user profile loading, batch motion artwork, library CRUD/ratings/pins/autoplay/removal safety guards (`ampapi/library`), and search/charts/Listen Now/editorial/rich detail pages (`ampapi/browse`) onto `amcore-hiro-go v1.3.0`.
+- **Unified media, cover & playback glue**: Delegated in-process `amhelper` transport routing (`WrapTransport`), animated cover HLS master/byte-range downloading (`hls.FetchVideoMaster` / `DownloadVideoVariant`), animated WebP still-frame extraction (`amhelper.StillCover`), private blobstore cover parsing, catalog lyrics/station next-tracks, quality helpers (`playback.*`), and `player.StreamInfoFromPlayback` to `amcore-hiro-go`.
+
+---
+
+### 简体中文
+
+Ringo 1.2.1-rc.1 将内置 Apple Music 纯 Go 核心引擎升级至 `amcore-hiro-go v1.3.0` 与 `amcore-hiro-go/player v1.2.0`，把 AMP API 协议底座、资料库操作、浏览与编辑页、动态封面 HLS 下载及传输胶水统一收口到共享核心（净减约 1,240 行重复代码，功能与体验保持一致）。
+
+#### 核心引擎与架构收口（`amcore-hiro-go v1.3.0` / `player v1.2.0`）
+
+- **共享 AMP API、资料库与浏览协议栈**：将 AMP 认证请求与 JSON:API 图谱解码、地区语言协商、账户资料、批量动态封面查询、资料库读写/评分/置顶/连续播放/删库防误删保护（`ampapi/library`）以及搜索/榜单/现在就听/Editorial 编排页与富详情页（`ampapi/browse`）统一切换至 `amcore-hiro-go v1.3.0`。
+- **统一媒体、封面与播放桥接**：将进程内 `amhelper` 路由包装（`WrapTransport`）、动态封面 HLS 清单与 Byte-Range 分段下载（`hls.FetchVideoMaster` / `DownloadVideoVariant`）、动图 WebP 首帧提取（`amhelper.StillCover`）、私有 blobstore 封面名解析、目录歌词与电台下一曲、音质辅助常量及 `player.StreamInfoFromPlayback` 全部委派至共享核心。
+
 ## [1.2.0]
 
 [English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.1.0...v1.2.0)
