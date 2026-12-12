@@ -79,11 +79,13 @@ Lossless, Hi-Res Lossless, High Efficiency, and Dolby Atmos are decrypted and st
 2. Set Streaming to High Efficiency (HE-AAC, 64 kbps), Lossless (up to 24-bit/48 kHz) or Hi-Res Lossless (up to 24-bit/192 kHz) in Settings › Playback.
 3. Set Dolby Atmos to Headphones or Speakers: songs with a Dolby Atmos version then play as Apple's rendering of it for headphones (heard in space only through headphones, without head tracking), or as Dolby's mix of it down to stereo. Both are 256 kbps AAC, so those songs no longer play lossless. Ringo plays stereo only, and doesn't decode the 5.1 bed.
 
-Quality Preference defaults to trying the selected tier first, with fallback when needed. Prefer Stability tries AAC first. Exact Quality skips songs missing the selected tier. These preferences update the next song without interrupting the current one.
+Quality Preference tries the selected tier first and falls back when needed. The default policy can also reuse a higher-quality cached copy. Prefer Stability tries AAC and then HE-AAC before lossless or Atmos, regardless of network speed. Exact Quality skips songs missing the selected tier. These preferences update the next song without interrupting the current one.
 
 Under Settings › Playback › Audio Output, select a device for this session, refresh the list, choose an equalizer preset and inspect the source, decoder and output formats. Signal Path labels the mixer rate when the device rate is unknown. Prepared songs play back to back by default. You can choose a 3, 6 or 9 second crossfade. Late buffering can shorten the overlap.
 
-Ringo tries to resume an interrupted stream at the same position. Switching accounts stops playback and keeps the queue. Resume to request audio under the new account.
+The decoder removes AAC padding only when reliable timing or edit information is available. Silence in the recording is preserved. Ringo uses shared output. Matching the hardware rate alone does not establish bit-perfect playback.
+
+Ringo automatically retries interrupted transfers. If recovery fails, the song stays selected. Press Play to retry from the last position or reconnect at the live edge for radio. Switching accounts stops playback and keeps the queue. Resume to request audio under the new account.
 
 ## Building
 
@@ -110,7 +112,7 @@ Every push to `main` and every pull request runs [Test](.github/workflows/test.y
 Point `APPLE_MUSIC_NATIVE_DIR` at an existing single-account session directory containing `device.json` and `session.json`. These tests use temporary copies with listening history off. They read audio from Apple Music without initiating login or provisioning.
 
 ```bash
-go test -count=1 ./internal/applemusic -run '^TestLive(SignedIn|Lossless|QualityFallback|Qualities|SoundCheck|AlbumLoudness)$'
+go test -count=1 ./internal/applemusic -run '^TestLive(SignedIn|Lossless|QualityFallback|Qualities|SoundCheck|AlbumLoudness|Radio)$'
 ```
 
 Availability varies by storefront. Use `APPLE_MUSIC_HIRES_SONG`, `APPLE_MUSIC_48K_SONG`, `APPLE_MUSIC_ATMOS_SONG` and `APPLE_MUSIC_SONG` to select a Hi-Res, 48 kHz, Atmos or general test track respectively. Keep credentials outside the repository.
