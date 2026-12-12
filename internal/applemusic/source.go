@@ -441,10 +441,15 @@ func (s *Source) Lyrics(id string) (*music.Lyrics, error) {
 }
 
 func (s *Source) Stream(id, quality string) (*music.Stream, error) {
+	return s.StreamContext(s.ctx, id, quality)
+}
+
+// StreamContext lets a queue change cancel a speculative resolution.
+func (s *Source) StreamContext(ctx context.Context, id, quality string) (*music.Stream, error) {
 	defer s.asked(false)()
 	// After the quality asked for is noted, which says how the songs coming up play.
 	defer s.playing(id)
-	return s.stream(id, quality)
+	return s.stream(ctx, id, quality)
 }
 
 func (s *Source) RenamePlaylist(id, name string) error {

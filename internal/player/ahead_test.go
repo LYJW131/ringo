@@ -1,6 +1,7 @@
 package player
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -8,6 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SyngUp/amcore-hiro-go/playback"
+	engine "github.com/SyngUp/amcore-hiro-go/player"
+	"github.com/SyngUp/amcore-hiro-go/player/audio"
 	"ringo/internal/music"
 )
 
@@ -111,5 +115,95 @@ func TestAheadFollowsWhatsNext(t *testing.T) {
 	// Once as it was picked, and once ahead of its turn after b, which played.
 	if src.count(src.asked, "c") != 2 {
 		t.Errorf("c was asked for %d times", src.count(src.asked, "c"))
+	}
+}
+
+// The engine's handoff moves the queue once and reports each song at its own position.
+func TestScheduledHandoffCommitsQueueOnce(t *testing.T) {
+	for _, ap := range []bool{false, true} {
+		ch := make(chan func(), 16)
+		p := New(func(fn func()) { ch <- fn })
+		defer p.engine().Close()
+		p.Source = nothing{}
+		p.SetVolume(0)
+		a, b := music.Track{ID: "a"}, music.Track{ID: "b"}
+		p.queue, p.order, p.at = []music.Track{a, b}, []int{0, 1}, 0
+		if ap {
+			p.queue, p.order, p.autoplay = p.queue[:1], p.order[:1], []music.Track{b}
+			p.More = func(func([]music.Track)) bool { return false }
+		}
+		p.track, p.quality, p.playing, p.crossfade = &a, "high", true, time.Millisecond
+		var events []music.PlayEvent
+		p.Heard = func(ev music.PlayEvent) { events = append(events, ev) }
+		h := &engine.TrackHandle{TrackID: a.ID, Player: audio.NewSound(48000, 2, make([]float32, 960)).NewPlayer()}
+		act, err := p.engine().Activate(h, engine.ActivationRequest{Paused: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.activation, p.out = act.Token, h.Player
+		p.started(music.Started, 0)
+		next := &engine.TrackHandle{TrackID: b.ID, Player: audio.NewSound(48000, 2, make([]float32, 48000*4)).NewPlayer()}
+		key := aheadKey(b.ID, "high", "")
+		if err := <-p.engine().Prefetch(t.Context(), key, func(context.Context) (*engine.TrackHandle, error) { return next, nil }); err != nil {
+			t.Fatal(err)
+		}
+		p.getAhead(p.quality)
+		if _, err := p.engine().Resume(); err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.After(3 * time.Second)
+		for p.at == 0 {
+			select {
+			case fn := <-ch:
+				fn()
+			case <-deadline:
+				t.Fatal("no next track")
+			}
+		}
+		p.transitioned(engine.TransitionEvent{Previous: engine.EndedEvent{Token: act.Token, TrackID: "a"}, Key: key, TrackID: "b", Token: p.activation})
+		if p.Current().ID != "b" || p.out != next.Player || p.activation != act.Token+1 || p.at != 1 || len(p.queue) != 2 || len(p.autoplay) != 0 {
+			t.Fatalf("current=%s at=%d queued=%v auto=%v", p.Current().ID, p.at, p.queue, p.autoplay)
+		}
+		if len(events) != 3 || events[1].Track.ID != "a" || events[1].Action != music.Stopped || events[1].Why != music.StopEnded || events[1].Position != 10*time.Millisecond || events[2].Track.ID != "b" || events[2].Action != music.Started || events[2].Position > p.Position() {
+			for i, ev := range events {
+				t.Logf("event %d: track=%s action=%v position=%s reason=%v", i, ev.Track.ID, ev.Action, ev.Position, ev.Why)
+			}
+			t.Fatal("unexpected handoff telemetry")
+		}
+		p.stop()
+	}
+}
+
+type scopedSource struct {
+	*served
+	scope string
+}
+
+func (s *scopedSource) PlaybackCacheScope(string) string { return s.scope }
+func (s *scopedSource) Stream(id, q string) (*music.Stream, error) {
+	st, err := s.served.Stream(id, q)
+	st.CacheScope = s.scope
+	st.Quality = q
+	return st, err
+}
+
+// Preloading a kept song avoids a second URL and switching accounts never reuses the first account's audio.
+func TestScopedAheadCache(t *testing.T) {
+	p, _, src, q := servedQueue(t, "a", "b")
+	p.Cache = NewCache(t.TempDir(), 4<<20)
+	p.engine().SetCache(p.Cache)
+	p.queue, p.order, p.at, p.track = q, []int{0, 1}, 0, &q[0]
+	for i, scope := range []string{"one", "one", "two"} {
+		p.Source = &scopedSource{src, scope}
+		p.getAhead("high")
+		h := p.engine().ClaimAhead(t.Context(), aheadKey("b", "high", scope))
+		if h == nil {
+			t.Fatal("missing prepared song")
+		}
+		eventually(t, "not cached", func() bool { return p.Cache.Has(playback.ScopedID(scope, "b"), "high") })
+		h.Close()
+		if want := []int{1, 1, 2}[i]; src.count(src.asked, "b") != want || src.count(src.fetched, "/b") != want {
+			t.Fatalf("round %d had %d resolutions and %d fetches", i, src.count(src.asked, "b"), src.count(src.fetched, "/b"))
+		}
 	}
 }

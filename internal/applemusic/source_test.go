@@ -83,7 +83,7 @@ func TestHelperFollowsSettings(t *testing.T) {
 	if again, _ := s.helperBase(); again != base {
 		t.Error("started again with the same settings")
 	}
-	oldScope := s.PlaybackCacheScope()
+	oldScope := s.PlaybackCacheScope("lossless")
 	oldSession, err := s.playbackSession()
 	if err != nil {
 		t.Fatal(err)
@@ -94,7 +94,7 @@ func TestHelperFollowsSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	next, err := s.helperBase()
-	if err != nil || base == next || oldScope == s.PlaybackCacheScope() {
+	if err != nil || base == next || oldScope == s.PlaybackCacheScope("lossless") {
 		t.Fatalf("session was reused: %v", err)
 	}
 	if res, err := oldSession.HTTPClient().Get(base + "/status"); err == nil {

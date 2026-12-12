@@ -45,7 +45,9 @@ func (s *Source) playbackScope() amplayback.Scope {
 }
 
 // PlaybackCacheScope lets the queue probe the right files before resolving.
-func (s *Source) PlaybackCacheScope() string { return s.playbackScope().AudioKey(s.qualityPolicy) }
+func (s *Source) PlaybackCacheScope(quality string) string {
+	return s.playbackScope().AudioKey(s.qualityPolicy, quality)
+}
 
 func (s *Source) playbackSession() (*amsdk.Session, error) {
 	s.playbackMu.Lock()
@@ -177,7 +179,7 @@ func musicStream(st *amplayback.Stream) *music.Stream {
 	return out
 }
 
-func (s *Source) stream(id, quality string) (*music.Stream, error) {
+func (s *Source) stream(ctx context.Context, id, quality string) (*music.Stream, error) {
 	if !isCatalogID(id) && !isLibrarySong(id) && !isRadioID(id) {
 		return nil, fail("unavailable", i18n.T("Apple Music won't play this song"))
 	}
@@ -196,7 +198,7 @@ func (s *Source) stream(id, quality string) (*music.Stream, error) {
 	}
 	req := playbackRequest(id, quality, false)
 	req.Policy = s.qualityPolicy
-	st, err := r.Resolve(s.ctx, req)
+	st, err := r.Resolve(ctx, req)
 	if err != nil {
 		return nil, streamFailure(err)
 	}
