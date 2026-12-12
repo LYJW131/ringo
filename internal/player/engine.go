@@ -7,6 +7,7 @@ import (
 
 	"github.com/SyngUp/amcore-hiro-go/playback"
 	engine "github.com/SyngUp/amcore-hiro-go/player"
+	"github.com/SyngUp/amcore-hiro-go/player/audio"
 
 	"ringo/internal/music"
 )
@@ -160,4 +161,17 @@ func (p *Player) ReleaseAccount() {
 	p.owner = playbackOwner(p.Source)
 	p.lyrics, p.lyricsLoaded = nil, false
 	p.sync()
+}
+
+// SignalPath reports the source, decoder and device separately.
+func (p *Player) SignalPath() engine.SignalPath { return p.engine().SignalPath() }
+
+// SetOutput changes only this application's route. The empty ID follows the OS.
+func (p *Player) SetOutput(ctx context.Context, id string) error {
+	return p.engine().SetOutput(ctx, engine.OutputOptions{DeviceID: id})
+}
+
+// SetEqualizer applies to the playing, prepared and future songs.
+func (p *Player) SetEqualizer(eq audio.Equalizer) error {
+	return p.engine().SetDSP(engine.DSPConfig{Equalizer: eq})
 }

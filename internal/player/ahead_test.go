@@ -236,3 +236,26 @@ func TestSwitchListenerDoesNotPlayFromPreviousCache(t *testing.T) {
 	eventually(t, "new listener did not get their own files", func() bool { return cached("second") })
 	p.Close()
 }
+
+// A preference change replaces the prepared song without restarting the current one.
+func TestQualityChangeReplacesScheduledSong(t *testing.T) {
+	p, ch, src, q := servedQueue(t, "a", "b")
+	defer p.Close()
+	qual := "high"
+	p.Quality = func() string { return qual }
+	p.PlayQueue(q, 0, music.Origin{})
+	settle(t, ch, p)
+	eventually(t, "no initial prefetch", func() bool { return src.count(src.fetched, "/b") == 1 })
+	old := p.activation
+	qual = "lossless"
+	p.QualityChanged()
+	eventually(t, "did not ask for the new quality", func() bool { return src.count(src.fetched, "/b") == 2 })
+	if p.activation != old || p.engine().AheadKey() != aheadKey("b", qual, "") {
+		t.Fatal("wrong activation after preference change")
+	}
+	p.Next()
+	settle(t, ch, p)
+	if !p.Playing() || p.Current().ID != "b" || src.count(src.asked, "b") != 2 {
+		t.Fatal("did not use the new prefetch")
+	}
+}

@@ -199,6 +199,7 @@ type app struct {
 	quitting              bool
 
 	settings    settings
+	outputs     audioOutputs
 	settingsWin *mygo.Window
 	cacheUsed   int64 // the bytes the song cache takes, -1 until measured
 	updates     bool  // the update plugin is used (useUpdater)
@@ -374,6 +375,7 @@ func Run() error {
 		a.startTelemetry()
 		a.volume.Set(a.settings.Volume)
 		a.pl.SetVolume(a.settings.Volume)
+		a.applyAudioSettings()
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:         mygo.App.Name(),
 			Width:         1180,

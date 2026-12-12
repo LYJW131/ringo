@@ -144,3 +144,12 @@ func (p *Player) SetCrossfade(overlap time.Duration) {
 // dropAhead lets go of what was asked for ahead, stopping it if it's still
 // coming in. What has all come in stays in the cache.
 func (p *Player) dropAhead() { p.engine().ClearAhead() }
+
+// QualityChanged keeps the current audio. A changed tier or policy
+// invalidates a scheduled transition even when the song ID hasn't changed.
+func (p *Player) QualityChanged() {
+	if p.Quality != nil {
+		p.quality = p.Quality()
+	}
+	p.refreshAhead()
+}

@@ -20,6 +20,7 @@ func (a *app) openSettings() {
 	if a.win == nil {
 		return // no app to show a window in, as in tests
 	}
+	a.findOutputs()
 	if a.settingsWin != nil {
 		a.settingsWin.Show()
 		a.settingsWin.Focus()
@@ -758,7 +759,7 @@ func (a *app) settingsPages(p palette) []settingsPage {
 			case "hires":
 				desc = T("ALAC, up to 24-bit/192 kHz. From the next song on")
 			}
-			if s.level() != "high" && noWrapper() {
+			if s.level() != "high" && noWrapper() && !s.requiresQuality() {
 				desc += "\n" + T("High Efficiency, Lossless and Hi-Res Lossless require signing in with Apple ID in Account settings, or songs play in High Quality.")
 			}
 			return desc
@@ -778,10 +779,12 @@ func (a *app) settingsPages(p palette) []settingsPage {
 					return 0
 				}, func(i int) {
 					s.Quality = qualityLevels[i].level
+					a.pl.QualityChanged()
 					a.changed()
 				})
 			})
 		})
+		a.qualityPreference(p, block)
 		atmosDescFn := func() string {
 			a.settingsRev.Get()
 			a.accountRev.Get()
@@ -815,11 +818,13 @@ func (a *app) settingsPages(p palette) []settingsPage {
 					return 0
 				}, func(i int) {
 					s.Atmos = atmosModes[i].mode
+					a.pl.QualityChanged()
 					a.changed()
 				})
 			})
 		})
-	}}, settingsGroup{"", func(row settingsRow, block settingsBlock) {
+	}}, settingsGroup{T("Audio Output"), func(row settingsRow, block settingsBlock) {
+		a.audioChoices(p, row, block)
 		row(T("Sound Check"), T("Plays every song at the same volume"), func() {
 			a.switchSetting("normalize", T("Sound Check"), func() bool { return s.Normalize }, nil, func(v bool) {
 				s.Normalize = v

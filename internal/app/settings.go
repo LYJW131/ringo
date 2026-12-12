@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/SyngUp/amcore-hiro-go/playback"
 	"github.com/egoist/mygo"
 
 	"ringo/internal/i18n"
@@ -31,7 +32,10 @@ type settings struct {
 	NotchGreeted bool `json:"notchGreeted"`
 	// Quality is the level asked of sources: efficient, high, lossless or
 	// hires. One that isn't a level any more reads as high (level).
-	Quality string `json:"quality"`
+	Quality          string                 `json:"quality"`
+	QualityPolicy    playback.QualityPolicy `json:"qualityPolicy,omitzero"`
+	CrossfadeSeconds int                    `json:"crossfadeSeconds,omitempty"`
+	Equalizer        string                 `json:"equalizer,omitempty"`
 	// Atmos is how a song with a Dolby Atmos version plays (atmosModes):
 	// off, or as its stereo version for headphones or for speakers. Apart
 	// from Quality, which songs without one play at.

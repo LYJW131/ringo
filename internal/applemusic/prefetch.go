@@ -194,7 +194,7 @@ func (s *Source) ready(id string) bool {
 	r := s.playbackR
 	s.playbackMu.Unlock()
 	req := playbackRequest(id, quality, true)
-	req.Policy = s.qualityPolicy
+	req.Policy = s.currentPolicy()
 	return r != nil && r.PreparedOrPreparing(req)
 }
 
@@ -309,7 +309,7 @@ func (s *Source) pump() {
 		if s.throughWrapper() || s.signedIn() {
 			if r, err := s.playbackSession(); err == nil {
 				req := playbackRequest(id, quality, true)
-				req.Policy = s.qualityPolicy
+				req.Policy = s.currentPolicy()
 				_ = r.Warm(s.ctx, req)
 			}
 		}

@@ -79,7 +79,11 @@ Lossless, Hi-Res Lossless, High Efficiency, and Dolby Atmos are decrypted and st
 2. Set Streaming to High Efficiency (HE-AAC, 64 kbps), Lossless (up to 24-bit/48 kHz) or Hi-Res Lossless (up to 24-bit/192 kHz) in Settings › Playback.
 3. Set Dolby Atmos to Headphones or Speakers: songs with a Dolby Atmos version then play as Apple's rendering of it for headphones (heard in space only through headphones, without head tracking), or as Dolby's mix of it down to stereo. Both are 256 kbps AAC, so those songs no longer play lossless. Ringo plays stereo only, and doesn't decode the 5.1 bed.
 
-Where a song has none of what's asked, it falls back automatically to 256 kbps AAC.
+Quality Preference defaults to trying the selected tier first, with fallback when needed. Prefer Stability tries AAC first. Exact Quality skips songs missing the selected tier. These preferences update the next song without interrupting the current one.
+
+Under Settings › Playback › Audio Output, select a device for this session, refresh the list, choose an equalizer preset and inspect the source, decoder and output formats. Signal Path labels the mixer rate when the device rate is unknown. Prepared songs play back to back by default. You can choose a 3, 6 or 9 second crossfade. Late buffering can shorten the overlap.
+
+Ringo tries to resume an interrupted stream at the same position. Switching accounts stops playback and keeps the queue. Resume to request audio under the new account.
 
 ## Building
 

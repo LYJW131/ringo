@@ -30,6 +30,20 @@ func (s *Source) wantedQuality() string {
 	return *s.quality
 }
 
+// SetQualityPolicy changes the constraints on future resolutions, including
+// background preparation. Already accepted streams keep their own policy.
+func (s *Source) SetQualityPolicy(policy amplayback.QualityPolicy) {
+	s.qualityMu.Lock()
+	s.qualityPolicy = policy
+	s.qualityMu.Unlock()
+}
+
+func (s *Source) currentPolicy() amplayback.QualityPolicy {
+	s.qualityMu.Lock()
+	defer s.qualityMu.Unlock()
+	return s.qualityPolicy
+}
+
 // playbackScope never includes a raw token, even for a legacy sign-in.
 func (s *Source) playbackScope() amplayback.Scope {
 	a, _ := s.currentAccount()
@@ -49,7 +63,7 @@ func (s *Source) PlaybackOwner() string { return s.playbackScope().Key() }
 
 // PlaybackCacheScope lets the queue probe the right files before resolving.
 func (s *Source) PlaybackCacheScope(quality string) string {
-	return s.playbackScope().AudioKey(s.qualityPolicy, quality)
+	return s.playbackScope().AudioKey(s.currentPolicy(), quality)
 }
 
 func (s *Source) playbackSession() (*amsdk.Session, error) {
@@ -126,6 +140,9 @@ func streamFailure(err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
+	if errors.Is(err, amplayback.ErrQualityUnavailable) {
+		return fail("unavailable", i18n.T("This song is unavailable at the selected quality"))
+	}
 	diagnosis := amplayback.Diagnose(err)
 	switch diagnosis.Code {
 	case "signIn":
@@ -200,7 +217,7 @@ func (s *Source) stream(ctx context.Context, id, quality string) (*music.Stream,
 		return nil, streamFailure(err)
 	}
 	req := playbackRequest(id, quality, false)
-	req.Policy = s.qualityPolicy
+	req.Policy = s.currentPolicy()
 	st, err := r.Resolve(ctx, req)
 	if err != nil {
 		return nil, streamFailure(err)
