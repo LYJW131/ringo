@@ -125,3 +125,39 @@ func prepare(ctx context.Context, eng *engine.Engine, src music.Source, t music.
 	}
 	return eng.OpenTrack(ctx, trackRequest(t, quality, st, key, scope))
 }
+
+func playbackOwner(src music.Source) string {
+	if scoped, ok := src.(interface{ PlaybackOwner() string }); ok {
+		return scoped.PlaybackOwner()
+	}
+	return ""
+}
+
+// CheckAccount stops the old audio when the source switches accounts.
+// Changing an unrelated preference keeps playback running.
+func (p *Player) CheckAccount() bool {
+	if p.track == nil || p.owner == playbackOwner(p.Source) {
+		return false
+	}
+	p.ReleaseAccount()
+	return true
+}
+
+// ReleaseAccount retains the queue and position, but the next play must
+// resolve under the current account. A delayed end cannot advance the queue.
+func (p *Player) ReleaseAccount() {
+	if p.track == nil {
+		return
+	}
+	p.gen++
+	p.pending = p.Position()
+	p.told, p.sourceTold = false, false
+	p.playing, p.loading, p.err = false, false, ""
+	p.dropAhead()
+	p.stop()
+	p.endRadio()
+	p.clearAutoplay()
+	p.owner = playbackOwner(p.Source)
+	p.lyrics, p.lyricsLoaded = nil, false
+	p.sync()
+}

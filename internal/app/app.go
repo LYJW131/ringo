@@ -466,6 +466,7 @@ func Run() error {
 	// Windows leaves an icon in the notification area after its app until
 	// the pointer passes over it.
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+		a.pl.Close()
 		a.motion.close()
 		if a.tray != nil {
 			a.tray.Destroy()

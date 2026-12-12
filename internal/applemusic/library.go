@@ -39,6 +39,9 @@ type libraryState struct {
 func (s *Source) forgetLibrary() {
 	s.forgetAll()
 	s.resetPlaybackResolver()
+	s.reporterMu.Lock()
+	s.reporter = nil
+	s.reporterMu.Unlock()
 	s.libMu.Lock()
 	s.lib = libraryState{changed: map[string]string{}}
 	s.edits = nil

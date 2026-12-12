@@ -44,6 +44,9 @@ func (s *Source) playbackScope() amplayback.Scope {
 	return amplayback.Scope{AccountID: id, Storefront: firstNonEmptyString(s.storage.getString(storefrontKey), a.Storefront)}
 }
 
+// PlaybackOwner remains stable when only a quality preference changes.
+func (s *Source) PlaybackOwner() string { return s.playbackScope().Key() }
+
 // PlaybackCacheScope lets the queue probe the right files before resolving.
 func (s *Source) PlaybackCacheScope(quality string) string {
 	return s.playbackScope().AudioKey(s.qualityPolicy, quality)

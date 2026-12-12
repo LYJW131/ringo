@@ -91,6 +91,8 @@ type Player struct {
 
 	track      *music.Track
 	eng        *engine.Engine
+	owner      string
+	cancelLoad context.CancelFunc
 	crossfade  time.Duration
 	activation uint64        // the engine activation of the current track
 	out        *audio.Player // the active track's output, kept for fixtures and tests
@@ -209,6 +211,9 @@ func (p *Player) announce(t *music.Track, artwork []byte) {
 }
 
 func (p *Player) ended() {
+	if p.CheckAccount() {
+		return
+	}
 	// At its end, as it ends, not as the next one starts.
 	p.stopped(music.StopEnded)
 	if p.repeat == RepeatOne {
@@ -1061,7 +1066,15 @@ func (p *Player) Levels() ([Bands]float32, bool) { return p.engine().Levels() }
 // SetSpectrumActive toggles whether the engine captures spectrum data for visualizers.
 func (p *Player) SetSpectrumActive(active bool) { p.engine().SetSpectrumActive(active) }
 
+func (p *Player) cancelPending() {
+	if p.cancelLoad != nil {
+		p.cancelLoad()
+		p.cancelLoad = nil
+	}
+}
+
 func (p *Player) stop() {
+	p.cancelPending()
 	p.engine().Stop()
 	p.out, p.info, p.activation = nil, nil, 0
 }
@@ -1082,7 +1095,7 @@ func (p *Player) load(at int) {
 // recorder returns the source, if it wants to know what's played and a
 // track plays.
 func (p *Player) recorder() music.Recorder {
-	if p.track == nil {
+	if p.track == nil || p.owner != playbackOwner(p.Source) {
 		return nil
 	}
 	rec, _ := p.Source.(music.Recorder)
@@ -1149,6 +1162,13 @@ func (p *Player) Exit() {
 	audio.RestoreDevice()
 }
 
+// Close releases the device and decoders once the app has committed to quitting.
+func (p *Player) Close() {
+	p.gen++
+	p.cancelPending()
+	p.engine().Close()
+}
+
 // StopTelling tells the source what plays is done with, though it plays on,
 // and tells it no more of it: for a listener who turns their history off.
 // Heard is not told: it goes on hearing of the song, whose source drops
@@ -1173,6 +1193,7 @@ func (p *Player) loadSkipping(at, skipped, dir int, play bool, from time.Duratio
 	// Whatever was playing is over; those who ask for another say why first.
 	p.stopped(music.StopChanged)
 	p.stop()
+	p.owner = playbackOwner(src)
 	p.gen++
 	gen := p.gen
 	p.at = at
@@ -1194,8 +1215,9 @@ func (p *Player) loadSkipping(at, skipped, dir int, play bool, from time.Duratio
 	p.quality = quality
 	eng, scope := p.engine(), sourceScope(src, quality)
 	eng.SetCache(p.Cache)
+	ctx, cancel := context.WithCancel(context.Background())
+	p.cancelLoad = cancel
 	go func() {
-		ctx := context.Background()
 		key := aheadKey(t.ID, quality, scope)
 		h := eng.ClaimAhead(ctx, key)
 		var err error
@@ -1210,7 +1232,12 @@ func (p *Player) loadSkipping(at, skipped, dir int, play bool, from time.Duratio
 				return
 			}
 			p.loading = false
-			if h != nil && scope != sourceScope(p.Source, p.quality) {
+			if p.owner != playbackOwner(p.Source) {
+				h.Close()
+				p.ReleaseAccount()
+				return
+			}
+			if quality != p.quality || scope != sourceScope(p.Source, p.quality) {
 				h.Close()
 				p.loadSkipping(at, skipped, dir, p.playing, p.pending)
 				return

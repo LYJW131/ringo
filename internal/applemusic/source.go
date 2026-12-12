@@ -158,7 +158,9 @@ type Source struct {
 	subscribed *bool
 
 	// reporter is the shared play-activity state machine and sender.
-	reporter *activity.Reporter
+	reporterMu    sync.Mutex
+	reporterOwner string
+	reporter      *activity.Reporter
 }
 
 var (
@@ -205,7 +207,6 @@ func New(o Options) *Source {
 	s.client = &http.Client{
 		Transport: s.newHelperTransport(nil),
 	}
-	s.reporter = s.newReporter()
 	return s
 }
 

@@ -95,6 +95,9 @@ func (p *Player) transitioned(ev engine.TransitionEvent) {
 	if p.track == nil || ev.Previous.Token != p.activation || ev.Previous.TrackID != p.track.ID || p.engine().State().Token != ev.Token {
 		return
 	}
+	if p.CheckAccount() {
+		return
+	}
 	if p.told {
 		p.told = false
 		p.tell(music.PlayEvent{Action: music.Stopped, Position: ev.Previous.Position, Why: music.StopEnded})

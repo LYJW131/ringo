@@ -207,3 +207,32 @@ func TestScopedAheadCache(t *testing.T) {
 		}
 	}
 }
+
+func (s *scopedSource) PlaybackOwner() string { return s.scope }
+
+// Switching listeners stops even fully decoded audio and asks again only on explicit resume.
+func TestSwitchListenerDoesNotPlayFromPreviousCache(t *testing.T) {
+	p, ch, src, q := servedQueue(t, "a", "b")
+	p.Cache = NewCache(t.TempDir(), 4<<20)
+	p.Source = &scopedSource{src, "first"}
+	p.PlayQueue(q, 0, music.Origin{})
+	settle(t, ch, p)
+	cached := func(owner string) bool {
+		return p.Cache.Has(playback.ScopedID(owner, "a"), "high") && p.Cache.Has(playback.ScopedID(owner, "b"), "high")
+	}
+	eventually(t, "first listener never cached both songs", func() bool { return cached("first") })
+	if p.CheckAccount() {
+		t.Fatal("unrelated change stopped playback")
+	}
+	p.Source = &scopedSource{src, "second"}
+	if !p.CheckAccount() || p.Ready() || p.Playing() || p.engine().AheadKey() != "" || p.Current().ID != "a" {
+		t.Fatal("old audio survived or lost the queue")
+	}
+	p.TogglePlay()
+	settle(t, ch, p)
+	if !p.Playing() || src.count(src.asked, "a") != 2 || p.Current().ID != "a" {
+		t.Fatal("did not resolve for the next listener")
+	}
+	eventually(t, "new listener did not get their own files", func() bool { return cached("second") })
+	p.Close()
+}
