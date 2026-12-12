@@ -4,8 +4,8 @@ github.com/ProtonMail/go-crypto v1.4.1 h1:9RfcZHqEQUvP8RzecWEUafnZVtEvrBVL9BiF67
 github.com/ProtonMail/go-crypto v1.4.1/go.mod h1:e1OaTyu5SYVrO9gKOEhTc+5UcXtTUa+P3uLudwcgPqo=
 github.com/SyngUp/amcore-hiro-go v1.4.0-rc.1 h1:v2e0m28qhSc3p3/FKxObvppvqhmAi5dez+naloLrp7I=
 github.com/SyngUp/amcore-hiro-go v1.4.0-rc.1/go.mod h1:v6b3l5gkaafCZnk4ukZMYYisnPQGOvzX5x1OhBqT/l0=
-github.com/SyngUp/amcore-hiro-go/player v1.3.0-rc.1 h1:2sOvD/msvj5AuxHmR/vndyc+50we4iJMobeLPW4pne0=
-github.com/SyngUp/amcore-hiro-go/player v1.3.0-rc.1/go.mod h1:XkMZYRkcpL9WuI1PFsfNTm2slUqOTumGGadDbZ6kqUw=
+github.com/SyngUp/amcore-hiro-go/player v1.3.0-rc.2 h1:E8DU8qe2a4GVBwtSXBWRbFWqIm/e73UJooSAWAShS/c=
+github.com/SyngUp/amcore-hiro-go/player v1.3.0-rc.2/go.mod h1:XkMZYRkcpL9WuI1PFsfNTm2slUqOTumGGadDbZ6kqUw=
 github.com/cenkalti/backoff/v5 v5.0.3 h1:ZN+IMa753KfX5hd8vVaMixjnqRZ3y8CuJKRKj1xcsSM=
 github.com/cenkalti/backoff/v5 v5.0.3/go.mod h1:rkhZdG3JZukswDf7f0cwqPNk4K0sa+F97BxZthm/crw=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
