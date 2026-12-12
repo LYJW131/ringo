@@ -2,6 +2,20 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.2.1]
+
+[English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.2.0...v1.2.1)
+
+### English
+
+- Fixed a rare ALAC decoding error that could distort or interrupt lossless playback at the same point in a song. Ringo also retains support for affected files encoded by older FFmpeg versions.
+- Updated the playback engine to `amcore-hiro-go v1.3.4` and `player v1.2.0`. Search, library actions, editorial pages and animated artwork now use the shared Apple Music core.
+
+### 简体中文
+
+- 修复了少数无损歌曲每次播到同一位置时可能出现杂音或中断的问题，同时保留对旧版 FFmpeg 编码的相关 ALAC 文件的兼容性。
+- 播放引擎升级至 `amcore-hiro-go v1.3.4` 和 `player v1.2.0`。搜索、资料库操作、编辑推荐页面和动态封面现由共享的 Apple Music 核心处理。
+
 ## [1.2.1-rc.1]
 
 [English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.2.0...v1.2.1-rc.1)
