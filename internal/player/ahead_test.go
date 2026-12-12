@@ -1,11 +1,14 @@
 package player
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -273,5 +276,63 @@ func TestLiveQualityIndependentOfSongs(t *testing.T) {
 	p.track = &music.Track{ID: "42"}
 	if got := p.selectedQuality(); got != "hires" {
 		t.Fatal(got)
+	}
+}
+
+// A broken current stream must stay selected until Play retries it at the saved position.
+func TestInterruptedQueueRetriesTheSameSong(t *testing.T) {
+	b, err := os.ReadFile("testdata/seek-aac-frag.m4a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := bytes.Cut(b, []byte("moof"))
+	nextFragment := bytes.Index(rest, []byte("moof"))
+	if !ok || nextFragment < 4 {
+		t.Fatal("fixture needs two fragments")
+	}
+	cut := len(b) - len(rest) + nextFragment - 4
+	var retry atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/a" && !retry.Load() {
+			w.Header().Set("Content-Length", strconv.Itoa(len(b)))
+			_, _ = w.Write(b[:cut])
+			return
+		}
+		_, _ = w.Write(b)
+	}))
+	defer srv.Close()
+	ch := make(chan func(), 64)
+	p := New(func(fn func()) { ch <- fn })
+	defer p.Close()
+	p.SetVolume(0)
+	p.Source = &served{url: srv.URL, asked: map[string]int{}, fetched: map[string]int{}}
+	var stops []music.PlayEvent
+	p.Heard = func(ev music.PlayEvent) {
+		if ev.Action == music.Stopped {
+			stops = append(stops, ev)
+		}
+	}
+	p.PlayQueue([]music.Track{{ID: "a"}, {ID: "b"}}, 0, music.Origin{})
+	settle(t, ch, p)
+	old := p.activation
+	deadline := time.After(5 * time.Second)
+	for p.Err() == "" {
+		select {
+		case fn := <-ch:
+			fn()
+		case <-deadline:
+			t.Fatal("no interruption reported")
+		}
+	}
+	pos := p.Position()
+	if p.Playing() || p.Current().ID != "a" || pos <= 0 || len(stops) != 1 || stops[0].Why != music.StopOther {
+		t.Fatalf("interruption %q position %v playing %v stops %+v", p.Current().ID, pos, p.Playing(), stops)
+	}
+	retry.Store(true)
+	p.TogglePlay()
+	settle(t, ch, p)
+	p.interrupted(engine.ErrorEvent{Token: old, TrackID: "a"})
+	if !p.Playing() || p.Current().ID != "a" || p.Position() < pos || p.Err() != "" || p.activation == old {
+		t.Fatalf("retry %q position %v playing %v error %q", p.Current().ID, p.Position(), p.Playing(), p.Err())
 	}
 }

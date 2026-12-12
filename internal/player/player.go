@@ -137,6 +137,11 @@ func (p *Player) SetHTTPClient(client *http.Client) {
 func New(post func(func())) *Player {
 	p := &Player{post: post, at: -1, volume: 0.8}
 	p.eng = engine.NewEngine(engine.Events{
+		Error: func(ev engine.ErrorEvent) {
+			if ev.Token != 0 {
+				post(func() { p.interrupted(ev) })
+			}
+		},
 		Transitioned: func(ev engine.TransitionEvent) {
 			post(func() { p.transitioned(ev) })
 		},
@@ -208,6 +213,24 @@ func (p *Player) announce(t *music.Track, artwork []byte) {
 		State:    state,
 		Commands: mygo.MediaPlay | mygo.MediaPause | mygo.MediaNext | mygo.MediaPrevious | mygo.MediaSeek,
 	})
+}
+
+// interrupted stops at the failed song. Play retries with a new stream at
+// the last heard position, even for a queue that normally skips failures.
+func (p *Player) interrupted(ev engine.ErrorEvent) {
+	if p.track == nil || ev.Token == 0 || ev.Token != p.activation || ev.TrackID != p.track.ID || p.CheckAccount() {
+		return
+	}
+	p.stopped(music.StopOther)
+	p.pending = ev.Position
+	if isLiveStream(*p.track, p.info) {
+		p.pending = 0
+	}
+	p.playing, p.loading, p.awaiting = false, false, false
+	p.dropAhead()
+	p.stop()
+	p.err = i18n.T("Playback was interrupted. Press Play to retry.")
+	p.sync()
 }
 
 func (p *Player) ended() {
