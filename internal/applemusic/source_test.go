@@ -131,3 +131,23 @@ func TestSpeaksTheListenersLanguage(t *testing.T) {
 		t.Errorf("error %v", err)
 	}
 }
+
+// Replacing a login leaves its cache scope intact and retires the in-process host.
+func TestReopenRetiredPlaybackSession(t *testing.T) {
+	s := New(Options{DataDir: t.TempDir()})
+	defer s.Close()
+	first, err := s.playbackSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	next, err := s.playbackSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next == first || first.Scope() != next.Scope() || !next.Ready() {
+		t.Fatal("retired host was reused")
+	}
+}

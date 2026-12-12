@@ -74,7 +74,7 @@ func (s *Source) playbackSession() (*amsdk.Session, error) {
 	}
 	scope := s.playbackScope()
 	if old := s.playbackR; old != nil {
-		if old.Scope() == scope {
+		if old.Scope() == scope && old.Ready() {
 			return old, nil
 		}
 		s.playbackR = nil
