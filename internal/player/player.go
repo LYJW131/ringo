@@ -1208,10 +1208,7 @@ func (p *Player) loadSkipping(at, skipped, dir int, play bool, from time.Duratio
 
 	p.loadCover(gen, &t)
 	p.loadLyrics(gen, src, t)
-	quality := "high"
-	if p.Quality != nil {
-		quality = p.Quality()
-	}
+	quality := p.selectedQuality()
 	p.quality = quality
 	eng, scope := p.engine(), sourceScope(src, quality)
 	eng.SetCache(p.Cache)

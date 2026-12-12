@@ -176,7 +176,11 @@ func playbackKind(id string) amplayback.Kind {
 }
 
 func playbackRequest(id, quality string, ahead bool) amplayback.Request {
-	return amplayback.Request{ID: id, Kind: playbackKind(id), Quality: quality, Ahead: ahead}
+	kind := playbackKind(id)
+	if kind == amplayback.KindRadio {
+		quality = "live"
+	}
+	return amplayback.Request{ID: id, Kind: kind, Quality: quality, Ahead: ahead}
 }
 
 func musicStream(st *amplayback.Stream) *music.Stream {

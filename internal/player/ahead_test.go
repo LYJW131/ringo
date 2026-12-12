@@ -259,3 +259,19 @@ func TestQualityChangeReplacesScheduledSong(t *testing.T) {
 		t.Fatal("did not use the new prefetch")
 	}
 }
+
+// A live station keeps its own quality and cache scope when a song setting changes.
+func TestLiveQualityIndependentOfSongs(t *testing.T) {
+	p := &Player{track: &music.Track{ID: "ra.978194965"}, Quality: func() string { return "hires" }}
+	if got := p.selectedQuality(); got != "live" {
+		t.Fatal(got)
+	}
+	p.QualityChanged()
+	if p.quality != "live" {
+		t.Fatal(p.quality)
+	}
+	p.track = &music.Track{ID: "42"}
+	if got := p.selectedQuality(); got != "hires" {
+		t.Fatal(got)
+	}
+}

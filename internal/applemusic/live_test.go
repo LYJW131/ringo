@@ -490,3 +490,28 @@ func sampleEntry(t *testing.T, file []byte) (string, int, []byte) {
 	}
 	return entry.Type(), int(ae.ChannelCount), asc
 }
+
+// A strict song quality does not prevent a live station from opening.
+func TestLiveRadio(t *testing.T) {
+	s := livePlaybackSource(t)
+	s.SetQualityPolicy(playback.QualityPolicy{Mode: playback.Strict})
+	previous := s.wantedQuality()
+	st, err := s.Stream("ra.978194965", "hires")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Quality != "live" || st.CacheScope != s.PlaybackCacheScope("live") || s.wantedQuality() != previous {
+		t.Fatal("station shared a song quality or changed it")
+	}
+	c := *s.StreamHTTPClient()
+	c.Timeout = 30 * time.Second
+	res, err := c.Get(st.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var box [8]byte
+	if _, err := io.ReadFull(res.Body, box[:]); err != nil || string(box[4:]) != "ftyp" {
+		t.Fatalf("live header %d %v", res.StatusCode, err)
+	}
+}
