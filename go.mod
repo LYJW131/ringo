@@ -6,8 +6,8 @@ tool github.com/egoist/mygo/cmd/mygo
 
 require (
 	github.com/Eyevinn/mp4ff v0.64.0
-	github.com/SyngUp/amcore-hiro-go v1.2.4-0.20261211192256-53ff22479a2c
-	github.com/SyngUp/amcore-hiro-go/player v1.1.2-0.20261211192256-53ff22479a2c
+	github.com/SyngUp/amcore-hiro-go v1.3.0
+	github.com/SyngUp/amcore-hiro-go/player v1.2.0
 	github.com/ebitengine/purego v0.11.1
 	github.com/egoist/mygo v1.0.0-beta.9
 	go.opentelemetry.io/otel v1.47.0
