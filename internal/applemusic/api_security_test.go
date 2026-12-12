@@ -88,7 +88,6 @@ func TestAPIInitialHopAndRedirectSecurity(t *testing.T) {
 	defer s.Close()
 	s.amp = apiSrv.URL
 	s.client = apiSrv.Client()
-	s.client.CheckRedirect = s.checkRedirect
 	s.storage.set(devTokenKey, devJWT(time.Now().AddDate(1, 0, 0)))
 	s.storage.set(userTokenKey, "secret-token")
 

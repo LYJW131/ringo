@@ -125,7 +125,7 @@ func (s *Source) makePage(page string) (*music.Browse, error) {
 		return s.groupingPage("", arg)
 	case kind == "room":
 		if next != "" {
-			return s.more(page, next, roomParams())
+			return s.roomNext(page, next)
 		}
 		return s.room(arg)
 	case kind == "multiroom":

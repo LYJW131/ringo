@@ -1,12 +1,10 @@
 package applemusic
 
 import (
-	"log"
-	"net/url"
-	"regexp"
 	"strings"
-	"sync"
 	"time"
+
+	ambrowse "github.com/SyngUp/amcore-hiro-go/ampapi/browse"
 
 	"ringo/internal/music"
 )
@@ -21,7 +19,7 @@ func (s *Source) item(b *body, r *resource) (music.Item, bool) {
 	if r == nil {
 		return music.Item{}, false
 	}
-	a := r.attrs()
+	a := r.Attrs()
 	it := music.Item{
 		ID:       r.ID,
 		Title:    a.Name,
@@ -62,8 +60,8 @@ func (s *Source) item(b *body, r *resource) (music.Item, bool) {
 		artist := toArtist(r)
 		// What the library knows of them is their albums there.
 		it.Kind, it.Artist, it.Page = music.ItemArtist, &artist, "library-artist:"+r.ID
-		if cat := b.all(r.related("catalog").Data); len(cat) > 0 {
-			it.ImageURL = art(cat[0].attrs().Artwork)
+		if cat := b.All(r.Related("catalog").Data); len(cat) > 0 {
+			it.ImageURL = art(cat[0].Attrs().Artwork)
 		}
 	case "songs", "library-songs":
 		t := s.toTrack(r)
@@ -72,11 +70,11 @@ func (s *Source) item(b *body, r *resource) (music.Item, bool) {
 		t := s.toTrack(r)
 		t.Video = true
 		it.Kind, it.ID, it.Track, it.Subtitle, it.ImageURL = music.ItemVideo, t.ID, &t, a.ArtistName, t.Album.ImageURL
-		it.WideURL = a.Artwork.wideURL()
+		it.WideURL = wideURL(a.Artwork)
 	case "stations":
 		st := toStation(r)
-		if shows := b.all(r.related("radio-show").Data); len(shows) > 0 && st.Subtitle == "" {
-			st.Subtitle = shows[0].attrs().Name
+		if shows := b.All(r.Related("radio-show").Data); len(shows) > 0 && st.Subtitle == "" {
+			st.Subtitle = shows[0].Attrs().Name
 		}
 		it.Kind, it.Station, it.Subtitle, it.WideURL = music.ItemStation, &st, st.Subtitle, st.WideURL
 		it.TallURL, _ = wide(a, tallArt...)
@@ -87,7 +85,7 @@ func (s *Source) item(b *body, r *resource) (music.Item, bool) {
 		it.WideURL, _ = wide(a, brickArt...)
 	case "editorial-items":
 		it.Kind = music.ItemLink
-		it.Title = orT(a.Name, a.EditorialNotes.nameOf())
+		it.Title = orT(a.Name, a.EditorialNotes.NameOf())
 		if a.Link != nil {
 			it.URL = a.Link.URL
 			it.Page = linkPage(a.Link.URL)
@@ -111,7 +109,7 @@ func (s *Source) item(b *body, r *resource) (music.Item, bool) {
 		return music.Item{}, false
 	}
 	if it.Note == "" {
-		it.Note = plain(a.PlainEditorialNotes.brief())
+		it.Note = plain(a.PlainEditorialNotes.Brief())
 	}
 	return it, true
 }
@@ -131,7 +129,7 @@ func tallMotion(a *attributes, still string) (string, string) {
 // items are those of refs the app can show.
 func (s *Source) items(b *body, refs []*resource) []music.Item {
 	out := []music.Item{}
-	for _, r := range b.all(refs) {
+	for _, r := range b.All(refs) {
 		if it, ok := s.item(b, r); ok {
 			out = append(out, it)
 		}
@@ -139,15 +137,8 @@ func (s *Source) items(b *body, refs []*resource) []music.Item {
 	return out
 }
 
-func (n *notes) nameOf() string {
-	if n == nil {
-		return ""
-	}
-	return n.Name
-}
-
 // wideURL is a picture wider than tall as its template, for Wide.
-func (a *artwork) wideURL() string {
+func wideURL(a *artwork) string {
 	if a == nil {
 		return ""
 	}
@@ -197,54 +188,271 @@ func songItems(items []music.Item) []music.Track {
 	return out
 }
 
-var storeID = regexp.MustCompile(`/(?:room|multi-room|curator|apple-curator|grouping)/(?:[^/?#]+/)?(\d+)`)
-
-// linkPage is the Browse page an editor's link opens, by the store's
-// addresses Apple uses in them, or "" for one that's no page of ours.
-func linkPage(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || raw == "" {
+// storeTargetPage converts an ampapi/browse.StoreTarget to Ringo's internal Browse page route.
+func storeTargetPage(tgt *ambrowse.StoreTarget) string {
+	if tgt == nil {
 		return ""
 	}
-	q := u.Query()
-	switch path := u.Path; {
-	case strings.HasSuffix(path, "/viewGrouping") && q.Get("id") != "":
-		return "grouping:" + q.Get("id")
-	case strings.HasSuffix(path, "/viewRoom") && q.Get("fcId") != "":
-		return "room:" + q.Get("fcId")
-	case strings.HasSuffix(path, "/viewMultiRoom") && q.Get("fcId") != "":
-		return "multiroom:" + q.Get("fcId")
-	case strings.HasSuffix(path, "/viewTop"):
-		// 34 is all of music; another genre has charts of its own.
-		if g := q.Get("genreId"); g != "" && g != "34" {
-			return "charts:" + g
+	switch tgt.Kind {
+	case ambrowse.TargetGrouping:
+		return "grouping:" + tgt.ID
+	case ambrowse.TargetRoom:
+		return "room:" + tgt.ID
+	case ambrowse.TargetMultiRoom:
+		return "multiroom:" + tgt.ID
+	case ambrowse.TargetCharts:
+		if tgt.GenreID != "" {
+			return "charts:" + tgt.GenreID
 		}
 		return "charts"
-	case strings.HasSuffix(path, "/viewCurator") && q.Get("id") != "":
-		return "curator:" + q.Get("id")
-	case q.Get("fcId") != "":
-		return "multiroom:" + q.Get("fcId")
+	case ambrowse.TargetChart:
+		return "chart|" + tgt.Path
+	case ambrowse.TargetCurator:
+		return "curator:" + tgt.ID
+	case ambrowse.TargetArtistView:
+		return "artist-view:" + tgt.ID + ":" + tgt.View
+	case ambrowse.TargetLabel:
+		return "label:" + tgt.ID
+	case ambrowse.TargetResourceView:
+		return "view:" + tgt.ResourceType + ":" + tgt.ID + ":" + tgt.View
+	case ambrowse.TargetRecommendation:
+		return "rec:" + tgt.ID
+	case ambrowse.TargetLibraryArtist:
+		return "library-artist:" + tgt.ID
+	case ambrowse.TargetLibraryFolder:
+		return "library-folder:" + tgt.ID
+	default:
+		return ""
 	}
-	if m := storeID.FindStringSubmatch(u.Path); m != nil {
-		switch {
-		case strings.Contains(u.Path, "/multi-room/"):
-			return "multiroom:" + m[1]
-		case strings.Contains(u.Path, "/room/"):
-			return "room:" + m[1]
-		case strings.Contains(u.Path, "/grouping/"):
-			return "grouping:" + m[1]
-		}
-		return "curator:" + m[1]
-	}
-	return ""
 }
 
-var unknownOnce sync.Map
-
-// unknown notes once a run what of Apple's the source doesn't show, for
-// whoever reads the log to add it.
-func unknown(what, value string) {
-	if _, seen := unknownOnce.LoadOrStore(what+":"+value, true); !seen {
-		log.Printf("Apple Music: leaving out %s %q", what, value)
+// linkPage is the Browse page an editor's link opens, delegated to ampapi/browse.ParseStoreLink.
+func linkPage(raw string) string {
+	tgt, ok := ambrowse.ParseStoreLink(raw)
+	if !ok {
+		return ""
 	}
+	return storeTargetPage(&tgt)
+}
+
+func (s *Source) browseTrack(item ambrowse.Item) music.Track {
+	if item.RawType == "songs" {
+		s.noteAudioTraits(item.ID, item.AudioTraits)
+	}
+	s.noteDuration(item.ID, item.DurationMS)
+	artists := []music.Artist{artistOf("songs", item.ID, item.Subtitle)}
+	if item.ArtistID != "" {
+		artists[0].ID = item.ArtistID
+	}
+	imgURL := s.keptArt(&artwork{URL: item.ImageURL})
+	tr := music.Track{
+		ID:      item.ID,
+		Name:    item.Title,
+		Artists: artists,
+		Album: music.Album{
+			ID:       item.AlbumID,
+			Name:     item.AlbumName,
+			ImageURL: imgURL,
+			Artists:  artists,
+		},
+		Duration:    item.DurationMS,
+		URL:         item.URL,
+		Unavailable: !item.Uploaded && !isCatalogID(item.ID),
+		Uploaded:    item.Uploaded,
+		Number:      item.TrackNumber,
+		Disc:        item.DiscNumber,
+		Explicit:    item.Explicit,
+		Traits:      traitsFrom(item.AudioTraits, false),
+		Popular:     item.Popular,
+		Video:       item.Kind == ambrowse.ItemVideo,
+		Saved:       item.InLibrary,
+		SavedKnown:  strings.HasPrefix(item.RawType, "library-"),
+	}
+	s.noteTrack(tr)
+	return tr
+}
+
+func (s *Source) fillLibraryPlaylistFlags(pl *music.Playlist) {
+	s.keptMu.Lock()
+	e, _ := s.entries.get("playlists")
+	s.keptMu.Unlock()
+	if e != nil && !e.at.IsZero() {
+		if lists, ok := e.value.([]*resource); ok {
+			for _, r := range lists {
+				if r != nil && r.ID == pl.ID {
+					a := r.Attrs()
+					pl.Mine = a.CanEdit
+					pl.Saved = !a.CanEdit
+					pl.Fixed = a.CanDelete != nil && !*a.CanDelete && !a.HasCatalog
+					return
+				}
+			}
+		}
+	}
+}
+
+func (s *Source) browseItem(item ambrowse.Item) (music.Item, bool) {
+	imgURL := s.keptArt(&artwork{URL: item.ImageURL})
+	it := music.Item{
+		ID:           item.ID,
+		Title:        item.Title,
+		Subtitle:     item.Subtitle,
+		Badge:        item.Badge,
+		Artists:      item.Artists,
+		Note:         item.Note,
+		ImageURL:     imgURL,
+		WideURL:      item.WideURL,
+		TallURL:      item.TallURL,
+		VideoURL:     item.VideoURL,
+		TallVideoURL: item.TallVideoURL,
+		Colors:       musicColors(item.Colors),
+		Explicit:     item.Explicit,
+		Added:        item.Added,
+		Page:         storeTargetPage(item.Target),
+		URL:          item.URL,
+	}
+	switch item.Kind {
+	case ambrowse.ItemAlbum:
+		var artists []music.Artist
+		if item.Subtitle != "" || item.ArtistID != "" {
+			artists = []music.Artist{artistOf("albums", item.ID, item.Subtitle)}
+			if item.ArtistID != "" {
+				artists[0].ID = item.ArtistID
+			}
+		}
+		al := music.Album{
+			ID:         item.ID,
+			CatalogID:  item.CatalogID,
+			Name:       item.Title,
+			ImageURL:   imgURL,
+			Artists:    artists,
+			Released:   item.ReleaseDate,
+			Saved:      item.InLibrary,
+			Uploaded:   item.Uploaded,
+			Explicit:   item.Explicit,
+			Traits:     traitsFrom(item.AudioTraits, false),
+			Colors:     it.Colors,
+			Genre:      item.Genre,
+			TrackCount: item.TrackCount,
+			VideoURL:   item.VideoURL,
+			Favorite:   item.InFavorites,
+			URL:        item.URL,
+		}
+		if item.RawType == "library-albums" && al.CatalogID != "" {
+			s.noteLibraryID(music.ItemAlbum, al.CatalogID, al.ID)
+		}
+		s.noteAlbum(al)
+		it.Kind, it.Album = music.ItemAlbum, &al
+	case ambrowse.ItemPlaylist:
+		if imgURL == "" {
+			imgURL = s.ownCover(item.ID)
+			it.ImageURL = imgURL
+		}
+		library := item.RawType == "library-playlists"
+		pl := music.Playlist{
+			ID:         item.ID,
+			CatalogID:  item.CatalogID,
+			Name:       item.Title,
+			ImageURL:   imgURL,
+			Owner:      item.Subtitle,
+			TrackCount: item.TrackCount,
+			Saved:      library || item.InLibrary,
+			Colors:     it.Colors,
+			Traits:     traitsFrom(item.AudioTraits, false),
+			VideoURL:   item.VideoURL,
+			Favorite:   item.InFavorites,
+			URL:        item.URL,
+		}
+		if library {
+			s.fillLibraryPlaylistFlags(&pl)
+			if pl.CatalogID != "" {
+				s.noteLibraryID(music.ItemPlaylist, pl.CatalogID, pl.ID)
+			}
+		}
+		it.Kind, it.Playlist = music.ItemPlaylist, &pl
+	case ambrowse.ItemArtist:
+		ar := music.Artist{
+			ID:       item.ID,
+			Name:     item.Title,
+			ImageURL: art(&artwork{URL: item.ImageURL}),
+			Genre:    item.Genre,
+			WideURL:  item.WideURL,
+			VideoURL: item.VideoURL,
+			Colors:   it.Colors,
+			Favorite: item.InFavorites,
+			URL:      item.URL,
+		}
+		it.Kind, it.Artist, it.ImageURL = music.ItemArtist, &ar, ar.ImageURL
+	case ambrowse.ItemSong:
+		tr := s.browseTrack(item)
+		it.Kind, it.Track, it.ImageURL = music.ItemSong, &tr, tr.Album.ImageURL
+	case ambrowse.ItemVideo:
+		tr := s.browseTrack(item)
+		it.Kind, it.Track, it.ImageURL = music.ItemVideo, &tr, tr.Album.ImageURL
+	case ambrowse.ItemStation:
+		st := music.Station{
+			ID:       item.ID,
+			Name:     item.Title,
+			ImageURL: art(&artwork{URL: item.ImageURL}),
+			Live:     item.IsLive,
+			Subtitle: item.Subtitle,
+			WideURL:  item.WideURL,
+			Colors:   it.Colors,
+		}
+		it.Kind, it.Station, it.ImageURL = music.ItemStation, &st, st.ImageURL
+	case ambrowse.ItemLink, ambrowse.ItemCurator, ambrowse.ItemFolder:
+		it.Kind = music.ItemLink
+	default:
+		return music.Item{}, false
+	}
+	return it, true
+}
+
+func (s *Source) browseItems(items []ambrowse.Item) []music.Item {
+	out := make([]music.Item, 0, len(items))
+	for _, item := range items {
+		if it, ok := s.browseItem(item); ok {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+func (s *Source) browseSection(sec ambrowse.Section) music.Section {
+	out := music.Section{
+		Title:    sec.Title,
+		Subtitle: sec.Subtitle,
+		Style:    string(sec.Style),
+		Items:    s.browseItems(sec.Items),
+		MorePage: storeTargetPage(sec.MoreTarget),
+		Kicker:   sec.Kicker,
+	}
+	if sec.Seed != nil {
+		if seed, ok := s.browseItem(*sec.Seed); ok {
+			out.Seed = &seed
+		}
+	}
+	return out
+}
+
+func (s *Source) browsePage(p *ambrowse.Page) *music.Browse {
+	if p == nil {
+		return &music.Browse{}
+	}
+	out := &music.Browse{
+		Title:       p.Title,
+		Subtitle:    p.Subtitle,
+		Description: p.Description,
+		ImageURL:    art(&artwork{URL: p.ImageURL}),
+		WideURL:     p.WideURL,
+		Colors:      musicColors(p.Colors),
+		Total:       p.Total,
+	}
+	if len(p.Sections) > 0 {
+		out.Sections = make([]music.Section, 0, len(p.Sections))
+		for _, sec := range p.Sections {
+			out.Sections = append(out.Sections, s.browseSection(sec))
+		}
+	}
+	return out
 }

@@ -3,12 +3,13 @@ package applemusic
 import (
 	"strings"
 
+	amlibrary "github.com/SyngUp/amcore-hiro-go/ampapi/library"
+
 	"ringo/internal/music"
 )
 
-// Favorites, the library, and songs to go on with: written as the web
-// player's script writes them (api.md §3). A song's favorite is its rating,
-// as Like has it; the rest have favorites of their own.
+// Favorites, the library, and songs to go on with: delegated to ampapi/library
+// with Ringo's local read-your-writes overlays and cache invalidation.
 
 // catalogTypes are Apple's names of the kinds of Item.
 var catalogTypes = map[string]string{
@@ -41,11 +42,12 @@ func (s *Source) favorite(kind, id string, on bool) error {
 	if typ == "" || kind == music.ItemVideo || kind == music.ItemStation {
 		return fail("unsupported", "")
 	}
-	method := "POST"
-	if !on {
-		method = "DELETE"
-	}
-	_, err := s.me("/favorites", params{"ids[" + typ + "]": id}, reqOpts{method: method})
+	_, err := callWithUserToken(s, func(tok string) (struct{}, error) {
+		if on {
+			return struct{}{}, s.libraryClient().AddFavorite(s.ctx, tok, kind, id)
+		}
+		return struct{}{}, s.libraryClient().RemoveFavorite(s.ctx, tok, kind, id)
+	})
 	if err != nil {
 		return err
 	}
@@ -82,11 +84,13 @@ func (s *Source) addToLibrary(kind, id string, on bool) error {
 		if !isCatalogID(id) {
 			return nil // a library song is in the library
 		}
-		b, err := s.me("/library", params{"ids[" + typ + "]": id, "representation": "ids"}, reqOpts{method: "POST"})
+		own, err := callWithUserToken(s, func(tok string) (string, error) {
+			return s.libraryClient().AddToLibrary(s.ctx, tok, typ, id)
+		})
 		if err != nil {
 			return err
 		}
-		if own := operationID(b, typ, id); own != "" {
+		if own != "" {
 			s.noteLibraryID(kind, id, own)
 		}
 		s.noteLibChange(kind, id, boolPtr(true), nil)
@@ -96,8 +100,8 @@ func (s *Source) addToLibrary(kind, id string, on bool) error {
 	if isCatalogID(id) {
 		own = s.libraryIDOf(kind, id)
 		if own == "" {
-			if r := s.inLibrary(typ, id); r != nil {
-				own = r.ID
+			if libID := s.inLibrary(typ, id); libID != "" {
+				own = libID
 				s.noteLibraryID(kind, id, own)
 			}
 		}
@@ -118,42 +122,35 @@ func (s *Source) addToLibrary(kind, id string, on bool) error {
 }
 
 // autoplayMost is how many songs to go on with are asked for at a time.
-const autoplayMost = "10"
+const autoplayMost = 10
 
 // autoplay is songs to go on with after ids, from the station Apple makes
 // of them, as the web player's autoplay does.
 func (s *Source) autoplay(ids []string) ([]music.Track, error) {
-	var data []map[string]string
+	hasCatalog := false
 	for _, id := range ids {
 		if isCatalogID(id) {
-			data = append(data, map[string]string{"id": id, "type": "songs"})
+			hasCatalog = true
+			break
 		}
 	}
-	if len(data) == 0 {
+	if !hasCatalog {
 		return []music.Track{}, nil
 	}
-	if err := s.needAccount(); err != nil {
+	res, err := callWithUserToken(s, func(tok string) (amlibrary.ContinuousResult, error) {
+		return s.libraryClient().ContinuousStation(s.ctx, tok, ids, autoplayMost)
+	})
+	if err != nil {
 		return nil, err
 	}
-	// Apple answers the station it made, and its first songs beside it.
-	var b struct {
-		Results struct {
-			Station *resource   `json:"station"`
-			Tracks  []*resource `json:"tracks"`
-		} `json:"results"`
-	}
-	u := s.amp + "/v1/me/stations/continuous" + query(params{"with": "tracks", "limit[results:tracks]": autoplayMost})
-	if err := s.requestJSON(u, reqOpts{method: "POST", body: map[string]any{"data": data}}, &b); err != nil {
-		return nil, err
-	}
-	songs := b.Results.Tracks
-	tracks := s.songsOf(songs)
-	if st := b.Results.Station; st != nil && st.ID != "" {
-		// What goes on is played from the station Apple made.
-		from := music.Origin{Kind: music.FromStation, ID: st.ID}
-		for i := range tracks {
-			tracks[i].Origin = from
+	tracks := make([]music.Track, 0, len(res.Tracks))
+	for _, song := range res.Tracks {
+		tr := s.trackFromAMPSong(song)
+		if res.StationID != "" {
+			// What goes on is played from the station Apple made.
+			tr.Origin = music.Origin{Kind: music.FromStation, ID: res.StationID}
 		}
+		tracks = append(tracks, tr)
 	}
 	s.listed(tracks, nil)
 	return tracks, nil

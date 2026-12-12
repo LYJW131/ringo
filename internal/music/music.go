@@ -7,6 +7,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/SyngUp/amcore-hiro-go/playback"
 )
 
 // IDs are the source's own and mean nothing outside it.
@@ -558,53 +560,37 @@ func Reason(err error) string {
 // first, as Apple Music names them: High Efficiency (HE-AAC, 64 kbps), High
 // Quality (AAC, 256 kbps), Lossless (ALAC, up to 24-bit/48 kHz) and Hi-Res
 // Lossless (ALAC, up to 24-bit/192 kHz).
-var Qualities = []string{"efficient", "high", "lossless", "hires"}
+var Qualities = playback.Qualities
 
 // IsLossless says whether a quality is one of the ALAC levels.
-func IsLossless(quality string) bool { return quality == "lossless" || quality == "hires" }
+func IsLossless(quality string) bool { return playback.IsLossless(quality) }
 
 // How a song that has a Dolby Atmos version plays, a setting apart from the
 // level: not as that version (AtmosOff), or as one of its two stereo
 // versions, Apple's rendering of it for headphones, or Dolby's mix of it
 // down to stereo, for speakers. Songs without one play at the level.
 const (
-	AtmosOff        = ""
-	AtmosHeadphones = "headphones"
-	AtmosSpeakers   = "speakers"
+	AtmosOff        = playback.AtmosOff
+	AtmosHeadphones = playback.AtmosHeadphones
+	AtmosSpeakers   = playback.AtmosSpeakers
 )
 
 // AtmosQualities are what a stream of a song's Dolby Atmos version is
 // (Stream.Quality), by the setting it was asked with: AAC, 256 kbps, each.
-var AtmosQualities = map[string]string{
-	AtmosHeadphones: "atmos-binaural",
-	AtmosSpeakers:   "atmos-downmix",
-}
+var AtmosQualities = playback.AtmosQualities
 
 // IsAtmos says whether a quality is one of AtmosQualities.
-func IsAtmos(quality string) bool {
-	return quality == AtmosQualities[AtmosHeadphones] || quality == AtmosQualities[AtmosSpeakers]
-}
+func IsAtmos(quality string) bool { return playback.IsAtmos(quality) }
 
 // Ask joins a level and how a song with a Dolby Atmos version plays into
 // what the app asks a source for (Source.Stream's quality, and what the
 // player's cache is asked): the level alone with Atmos off, or the level and
 // the setting, as "hires+headphones". SplitAsk takes one apart.
-func Ask(level, atmos string) string {
-	if atmos == AtmosOff {
-		return level
-	}
-	return level + "+" + atmos
-}
+func Ask(level, atmos string) string { return playback.Ask(level, atmos) }
 
 // SplitAsk is the level and the Dolby Atmos setting an Ask joined; an Atmos
 // setting it doesn't know is off.
-func SplitAsk(ask string) (level, atmos string) {
-	level, atmos, _ = strings.Cut(ask, "+")
-	if _, ok := AtmosQualities[atmos]; !ok {
-		atmos = AtmosOff
-	}
-	return level, atmos
-}
+func SplitAsk(ask string) (level, atmos string) { return playback.SplitAsk(ask) }
 
 // RepeatMode is whether the queue plays again, as the player keeps it.
 type RepeatMode int

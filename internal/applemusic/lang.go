@@ -1,12 +1,11 @@
 package applemusic
 
 import (
-	"errors"
-	"regexp"
 	"strings"
 
+	"github.com/SyngUp/amcore-hiro-go/ampapi"
+
 	"ringo/internal/i18n"
-	"ringo/internal/music"
 )
 
 // Where the catalog is and what language it speaks are two things to Apple:
@@ -14,53 +13,48 @@ import (
 // among those the storefront has. Signed out, the storefront is the
 // listener's region, if Apple has one there; signed in, their account's.
 
-// storefrontInfo is what Apple says of a storefront: whether there is one,
-// and its languages.
-type storefrontInfo struct {
-	exists bool
-	def    string
-	tags   []string
-}
-
-var countryCode = regexp.MustCompile(`^[a-z]{2}$`)
-
-// storefrontOf asks Apple of sf once a run: it doesn't change.
-func (s *Source) storefrontOf(sf string) (*storefrontInfo, error) {
-	s.sfMu.Lock()
-	if info := s.sfInfo[sf]; info != nil {
-		s.sfMu.Unlock()
-		return info, nil
-	}
-	s.sfMu.Unlock()
-	info := &storefrontInfo{}
-	b, err := s.api("/v1/storefronts/"+sf, nil, reqOpts{anonymous: true})
-	switch {
-	case errors.Is(err, music.ErrUnavailable):
-		// None there: remembered as such.
-	case err != nil:
-		return nil, err
-	case len(b.Data) > 0 && b.Data[0] != nil:
-		a := b.Data[0].attrs()
-		info.exists, info.def, info.tags = true, a.DefaultLanguageTag, a.SupportedLanguageTags
+// storefrontOf asks Apple of sf once a run: positive metadata is cached inside
+// ampapi.Client.Storefront, and 404 misses are remembered locally so invalid
+// regions aren't re-queried.
+func (s *Source) storefrontOf(sf string) (ampapi.StorefrontInfo, bool, error) {
+	sf = strings.ToLower(strings.TrimSpace(sf))
+	if !ampapi.ValidStorefront(sf) {
+		return ampapi.StorefrontInfo{}, false, nil
 	}
 	s.sfMu.Lock()
-	s.sfInfo[sf] = info
+	missing := s.sfMissing[sf]
 	s.sfMu.Unlock()
-	return info, nil
+	if missing {
+		return ampapi.StorefrontInfo{}, false, nil
+	}
+	info, err := s.sharedAMPClient().Storefront(s.ctx, sf)
+	if err != nil {
+		if ampapi.IsNotFound(err) {
+			s.sfMu.Lock()
+			if s.sfMissing == nil {
+				s.sfMissing = map[string]bool{}
+			}
+			s.sfMissing[sf] = true
+			s.sfMu.Unlock()
+			return ampapi.StorefrontInfo{}, false, nil
+		}
+		return ampapi.StorefrontInfo{}, false, s.mapAMPError(err, false, false)
+	}
+	return info, true, nil
 }
 
 // regionStorefront is the storefront of the region the app said the
 // listener is in, when Apple has one there; else the US.
 func (s *Source) regionStorefront() (string, error) {
 	r := strings.ToLower(strings.TrimSpace(s.region))
-	if r == "" || r == "us" || !countryCode.MatchString(r) {
+	if r == "" || r == "us" || !ampapi.ValidStorefront(r) {
 		return "us", nil
 	}
-	info, err := s.storefrontOf(r)
+	_, exists, err := s.storefrontOf(r)
 	if err != nil {
 		return "", err
 	}
-	if !info.exists {
+	if !exists {
 		return "us", nil
 	}
 	return r, nil
@@ -73,21 +67,11 @@ func pickLanguage(app, def string, tags []string) string {
 	want := "en"
 	if app == i18n.Chinese {
 		want = "zh-Hans"
-		for _, t := range tags {
-			if t == "zh-Hans-CN" {
-				return t
-			}
-		}
 	}
-	if strings.HasPrefix(def, want) {
-		return def
-	}
-	for _, t := range tags {
-		if strings.HasPrefix(t, want) {
-			return t
-		}
-	}
-	return def
+	return ampapi.ResolveLanguage(want, ampapi.StorefrontInfo{
+		DefaultLanguageTag:    def,
+		SupportedLanguageTags: tags,
+	})
 }
 
 // language is the l the catalog is asked with, for the storefront and the
@@ -98,11 +82,11 @@ func (s *Source) language() string {
 	if err != nil {
 		return ""
 	}
-	info, err := s.storefrontOf(sf)
-	if err != nil || !info.exists {
+	info, exists, err := s.storefrontOf(sf)
+	if err != nil || !exists {
 		return ""
 	}
-	return pickLanguage(i18n.Language(), info.def, info.tags)
+	return pickLanguage(i18n.Language(), info.DefaultLanguageTag, info.SupportedLanguageTags)
 }
 
 // withLanguage is p and the l to ask in.
@@ -131,15 +115,9 @@ func (s *Source) subscriber() bool {
 	if known != nil {
 		return *known
 	}
-	var b struct {
-		Meta struct {
-			Subscription *struct {
-				Active bool `json:"active"`
-			} `json:"subscription"`
-		} `json:"meta"`
-	}
+	var b ampapi.Document
 	active := true
-	if err := s.requestJSON(s.amp+"/v1/me/account"+query(params{"meta": "subscription"}), reqOpts{}, &b); err == nil && b.Meta.Subscription != nil {
+	if err := s.requestJSON(s.amp+"/v1/me/account"+query(params{"meta": "subscription"}), reqOpts{}, &b); err == nil && b.Meta != nil && b.Meta.Subscription != nil {
 		active = b.Meta.Subscription.Active
 	} else if err != nil {
 		return true

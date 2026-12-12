@@ -23,6 +23,8 @@ import (
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 
+	"github.com/SyngUp/amcore-hiro-go/amhelper"
+
 	"ringo/internal/music"
 )
 
@@ -74,9 +76,8 @@ const (
 )
 
 var (
-	blobstore   = regexp.MustCompile(`^https://[^/]+\.blobstore\.apple\.com/`)
-	coverObject = regexp.MustCompile(`(?i)/([0-9a-f]{8}-[0-9a-f-]{27})/image\b`)
-	coverUUID   = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f-]{27}$`)
+	blobstore = regexp.MustCompile(`^https://[^/]+\.blobstore\.apple\.com/`)
+	coverUUID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f-]{27}$`)
 )
 
 type coverJob struct{ name, url string }
@@ -197,10 +198,8 @@ func parsePrivateCover(raw string) (name, directURL string, ok bool) {
 		}
 		return rest, "", true
 	}
-	if blobstore.MatchString(raw) {
-		if n := coverName(raw); n != "" {
-			return n, raw, true
-		}
+	if name, ok := amhelper.BlobstoreCoverName(raw); ok {
+		return name, raw, true
 	}
 	return "", "", false
 }
@@ -444,7 +443,7 @@ func (s *Source) ownCover(id string) string {
 		if l == nil {
 			continue
 		}
-		if a := l.attrs(); a.PlayParams != nil && string(a.PlayParams.GlobalID) == id {
+		if a := l.Attrs(); a.PlayParams != nil && string(a.PlayParams.GlobalID) == id {
 			return s.keptArt(a.Artwork)
 		}
 	}
@@ -454,10 +453,8 @@ func (s *Source) ownCover(id string) string {
 // coverName is the blobstore object's own name, which stays as long as the
 // picture does; the signature around it changes every day.
 func coverName(u string) string {
-	if m := coverObject.FindStringSubmatch(u); m != nil {
-		return strings.ToLower(m[1])
-	}
-	return ""
+	name, _ := amhelper.BlobstoreCoverName(u)
+	return name
 }
 
 func (s *Source) coverPath(name string) string {

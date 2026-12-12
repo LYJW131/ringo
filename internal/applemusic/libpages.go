@@ -1,12 +1,12 @@
 package applemusic
 
 import (
-	"net/url"
-	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
+
+	"github.com/SyngUp/amcore-hiro-go/ampapi"
+	ambrowse "github.com/SyngUp/amcore-hiro-go/ampapi/browse"
 
 	"ringo/internal/i18n"
 	"ringo/internal/music"
@@ -15,37 +15,21 @@ import (
 // The listener's own pages: Home's recommendations, and their library, a
 // page at a time, as the web player lists it.
 
-// listenNowParams are the web player's for Home, of a listener who isn't
-// on the plan with voice only, and the moving pictures of what's on it,
-// which its cards three to four play.
-func listenNowParams() params {
-	return params{
-		"name":                             "listen-now",
-		"extend[albums]":                   "editorialVideo",
-		"extend[playlists]":                "artistNames,editorialArtwork,editorialVideo",
-		"extend[stations]":                 "airTime,supportsAirTimeUpdates,editorialArtwork,editorialVideo",
-		"meta[stations]":                   "inflectionPoints",
-		"include[albums]":                  "artists",
-		"include[library-playlists]":       "catalog",
-		"include[stations]":                "radio-show",
-		"include[personal-recommendation]": "primary-content",
-		"fields[artists]":                  "name,artwork,url",
-		"displayFilter[kind]":              "MusicCircleCoverShelf,MusicConcertsEmptyShelf,MusicCoverShelf,MusicCoverGrid,MusicNotesHeroShelf,MusicSuperHeroShelf,MusicSocialCardShelf",
-		"types":                            "activities,albums,apple-curators,artists,curators,editorial-items,library-albums,library-playlists,music-movies,music-videos,playlists,stations,uploaded-audios,uploaded-videos",
-		"art[url]":                         "f",
-		"omit[resource]":                   "autos",
-	}
-}
-
 // listenNow is Home signed in: Apple's recommendations for the listener.
 func (s *Source) listenNow() (*music.Browse, error) {
-	p := listenNowParams()
-	p["timezone"] = s.timezone()
-	b, err := s.me("/recommendations", s.mapped(p), reqOpts{})
+	tz := s.timezone()
+	lang := s.language()
+	p, err := callWithUserToken(s, func(tok string) (*ambrowse.Page, error) {
+		return s.browseClient().ListenNow(s.ctx, tok, ambrowse.ListenNowOptions{
+			Timezone: tz,
+			Language: lang,
+		})
+	})
 	if err != nil {
 		return nil, err
 	}
-	out := &music.Browse{Title: i18n.T("Home"), Sections: s.recommendations(b)}
+	out := s.browsePage(p)
+	out.Title = i18n.T("Home")
 	// The app loads Home again by itself, every hour, songs playing or not:
 	// what's on it is noted, and worked out only as it plays, so that it
 	// doesn't wake the wrapper.
@@ -61,33 +45,21 @@ func (s *Source) timezone() string { return s.clk.Now().Local().Format("-07:00")
 
 // seeAll is all of one of Home's shelves.
 func (s *Source) seeAll(id string) (*music.Browse, error) {
-	p := params{
-		"action":                           "refresh",
-		"name":                             "listen-now",
-		"extend":                           "artistUrl",
-		"include[personal-recommendation]": "contents",
-		"include[library-playlists]":       "catalog",
-		"limit[contents]":                  "100",
-		"types":                            listenNowParams()["types"],
-		"timezone":                         s.timezone(),
-	}
-	b, err := s.me("/recommendations/"+id+"/view/see-all", s.mapped(p), reqOpts{})
+	tz := s.timezone()
+	lang := s.language()
+	p, err := callWithUserToken(s, func(tok string) (*ambrowse.Page, error) {
+		return s.browseClient().RecommendationSeeAll(s.ctx, tok, id, ambrowse.ListenNowOptions{
+			Timezone: tz,
+			Language: lang,
+		})
+	})
 	if err != nil {
 		return nil, err
 	}
-	out := &music.Browse{}
-	var refs []*resource
-	for _, r := range b.all(b.Data) {
-		if r.Type == "personal-recommendation" {
-			out.Title = string(r.attrs().Title)
-			refs = append(refs, r.related("contents").Data...)
-		} else {
-			refs = append(refs, r)
-		}
+	out := s.browsePage(p)
+	for _, sec := range out.Sections {
+		s.listed(songItems(sec.Items), nil)
 	}
-	items := s.items(b, refs)
-	out.Sections = []music.Section{{Style: gridStyle(items), Items: items}}
-	s.listed(songItems(items), nil)
 	return out, nil
 }
 
@@ -160,61 +132,22 @@ func splitTotal(next string) (string, int) {
 // asking past the end of the list. If a part after the first fails, what came
 // before it is answered and Next is the address of the failed one.
 func (s *Source) followParts(next string, base params, parts, total int) (*body, error) {
-	addrs := []string{next}
-	if u, err := url.Parse(next); err == nil && u.Query().Has("offset") {
-		at, _ := strconv.Atoi(u.Query().Get("offset"))
-		limit, _ := strconv.Atoi(base["limit"])
-		for i := 1; i < parts && limit > 0; i++ {
-			from := at + i*limit
-			if total > 0 && from >= total {
-				break
-			}
-			q := u.Query()
-			q.Set("offset", strconv.Itoa(from))
-			part := *u
-			part.RawQuery = q.Encode()
-			addrs = append(addrs, part.RequestURI())
+	if strings.HasPrefix(next, "/v1/me") {
+		if err := s.needAccount(); err != nil {
+			return nil, err
 		}
 	}
-	got := make([]*body, len(addrs))
-	errs := make([]error, len(addrs))
-	var wg sync.WaitGroup
-	for i, addr := range addrs {
-		wg.Go(func() { got[i], errs[i] = s.follow(addr, base) })
+	opts, hasUser, explicit := s.ampReqOpts(next, nil, reqOpts{})
+	stub := &ampapi.Document{Next: next}
+	if total > 0 {
+		stub.Meta = &ampapi.DocumentMeta{Total: total}
 	}
-	wg.Wait()
-	if errs[0] != nil {
-		return nil, errs[0]
+	doc, err := ampapi.FollowParts(s.ctx, s.sharedAMPClient(), stub, paramsToValues(base), opts, parts)
+	s.syncWebMeta()
+	if err != nil {
+		return nil, s.mapAMPError(err, hasUser, explicit)
 	}
-	out := got[0]
-	for i := 1; i < len(addrs) && out.Next != ""; i++ {
-		if errs[i] != nil {
-			joined := *out
-			joined.Next = addrs[i]
-			return &joined, nil
-		}
-		out = joinBodies(out, got[i])
-	}
-	return out, nil
-}
-
-// joinBodies is two parts of a list as one, the second's next the next.
-func joinBodies(first, more *body) *body {
-	joined := *first
-	joined.Data = slices.Concat(first.Data, more.Data)
-	joined.Next = more.Next
-	joined.Resources = map[string]map[string]*resource{}
-	for _, from := range []*body{first, more} {
-		for kind, byID := range from.Resources {
-			if joined.Resources[kind] == nil {
-				joined.Resources[kind] = map[string]*resource{}
-			}
-			for id, r := range byID {
-				joined.Resources[kind][id] = r
-			}
-		}
-	}
-	return &joined
+	return doc, nil
 }
 
 // libraryPage is the first part of a library page, or, with next, the part
@@ -254,7 +187,7 @@ func (s *Source) libraryPage(page, next string) (*music.Browse, error) {
 	if err != nil {
 		return nil, err
 	}
-	if n := b.total(); n > 0 {
+	if n := b.Total(); n > 0 {
 		total = n
 	}
 	rawItems := s.items(b, b.Data)
@@ -298,14 +231,14 @@ func (s *Source) libraryArtist(id, next string) (*music.Browse, error) {
 	if err != nil {
 		return nil, err
 	}
-	if a = b.get(a); a == nil {
+	if a = b.Resolve(a); a == nil {
 		return nil, fail("unavailable", i18n.T("Apple Music doesn't have this"))
 	}
-	albums := a.related("albums")
+	albums := a.Related("albums")
 	items := s.editedItems(s.items(b, albums.Data))
-	out := &music.Browse{Title: a.attrs().Name, Sections: []music.Section{{Style: music.ShelfGrid, Items: items}}}
-	if cat := b.all(a.related("catalog").Data); len(cat) > 0 {
-		out.ImageURL, out.Artist = art(cat[0].attrs().Artwork), cat[0].ID
+	out := &music.Browse{Title: a.Attrs().Name, Sections: []music.Section{{Style: music.ShelfGrid, Items: items}}}
+	if cat := b.All(a.Related("catalog").Data); len(cat) > 0 {
+		out.ImageURL, out.Artist = art(cat[0].Attrs().Artwork), cat[0].ID
 	}
 	if albums.Next != "" {
 		out.Next = "library-artist:" + id + "|" + albums.Next

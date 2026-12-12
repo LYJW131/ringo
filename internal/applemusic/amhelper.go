@@ -27,41 +27,33 @@ type helperServer interface {
 	Base() string
 	Close() error
 	SetEngine(engine amhelper.FairPlayEngine)
-	RoundTripper() http.RoundTripper
+	WrapTransport(base http.RoundTripper) http.RoundTripper
 }
 
 func startHelper(cfg amhelper.Config) (helperServer, error) { return amhelper.StartInProcess(cfg) }
 
-// helperTransport dispatches requests targeting amhelper.InProcessHost directly
-// to the in-process amhelper http.Handler (zero 127.0.0.1 TCP loopback), and
-// forwards all other hosts to base (or http.DefaultTransport).
-type helperTransport struct {
+// lazyHelperTransport starts amhelper on the first request to
+// amhelper.InProcessHost and delegates dispatch to amhelper.Server.WrapTransport.
+type lazyHelperTransport struct {
 	s    *Source
 	base http.RoundTripper
 }
 
 func (s *Source) newHelperTransport(base http.RoundTripper) http.RoundTripper {
-	return &helperTransport{s: s, base: base}
+	return &lazyHelperTransport{s: s, base: base}
 }
 
-func (t *helperTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (t *lazyHelperTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req != nil && req.URL != nil && strings.EqualFold(req.URL.Hostname(), amhelper.InProcessHost) {
-		t.s.helperMu.Lock()
-		h := t.s.helper
-		t.s.helperMu.Unlock()
-		if h == nil {
-			if _, err := t.s.helperBase(); err != nil {
-				return nil, err
-			}
-			t.s.helperMu.Lock()
-			h = t.s.helper
-			t.s.helperMu.Unlock()
+		if _, err := t.s.helperBase(); err != nil {
+			return nil, err
 		}
-		if h != nil {
-			if rt := h.RoundTripper(); rt != nil {
-				return rt.RoundTrip(req)
-			}
-		}
+	}
+	t.s.helperMu.Lock()
+	h := t.s.helper
+	t.s.helperMu.Unlock()
+	if h != nil {
+		return h.WrapTransport(t.base).RoundTrip(req)
 	}
 	base := t.base
 	if base == nil {
@@ -89,7 +81,7 @@ func (s *Source) nativeEngine() (*amcore.Manager, error) {
 	// a test-injected Transport when present.
 	var nativeHTTP *http.Client
 	if s.client != nil && s.client.Transport != nil {
-		if _, isProdHelper := s.client.Transport.(*helperTransport); !isProdHelper {
+		if _, isProdHelper := s.client.Transport.(*lazyHelperTransport); !isProdHelper {
 			timeout := s.client.Timeout
 			if timeout <= 0 {
 				timeout = 30 * time.Second

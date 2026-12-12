@@ -12,8 +12,21 @@ func (s *Source) warmLossless() {
 }
 
 func (s *Source) noteAudio(id string, a *attributes) {
-	if s.playbackR == nil || a == nil {
+	if a == nil {
 		return
 	}
-	s.playbackR.NoteAudio(id, a.AudioTraits)
+	s.noteAudioTraits(id, a.AudioTraits)
+}
+
+func (s *Source) noteAudioTraits(id string, audioTraits []string) {
+	if s == nil {
+		return
+	}
+	s.playbackMu.Lock()
+	r := s.playbackR
+	s.playbackMu.Unlock()
+	if r == nil {
+		return
+	}
+	r.NoteAudio(id, audioTraits)
 }

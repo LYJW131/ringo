@@ -3,6 +3,8 @@ package applemusic
 import (
 	"strings"
 
+	amlibrary "github.com/SyngUp/amcore-hiro-go/ampapi/library"
+
 	"ringo/internal/music"
 )
 
@@ -19,7 +21,9 @@ var sortable = map[string]bool{music.PageLibraryAlbums: true, music.PageLibraryS
 
 // viewParams asks Apple's library for its list as v shows it.
 func viewParams(p params, v music.LibraryView) {
-	p["sort"] = v.SortKey()
+	if key, ok := amlibrary.AllowedSort(v.SortKey()); ok {
+		p["sort"] = key
+	}
 	if v.Favorites {
 		p["filter[inFavorites]"] = "true"
 	}

@@ -1,6 +1,10 @@
 package applemusic
 
-import "strings"
+import (
+	"strings"
+
+	ambrowse "github.com/SyngUp/amcore-hiro-go/ampapi/browse"
+)
 
 // Suggestions of what a search being typed may be after.
 
@@ -9,22 +13,16 @@ func (s *Source) suggest(term string) ([]string, error) {
 	if strings.TrimSpace(term) == "" {
 		return []string{}, nil
 	}
-	var b struct {
-		Results struct {
-			Suggestions []struct {
-				DisplayTerm string `json:"displayTerm"`
-				SearchTerm  string `json:"searchTerm"`
-			} `json:"suggestions"`
-		} `json:"results"`
-	}
-	if err := s.catalogInto("/search/suggestions", params{"term": term, "kinds": "terms", "limit": "10"}, &b); err != nil {
+	sf, err := s.storefront()
+	if err != nil {
 		return nil, err
 	}
-	out := []string{}
-	for _, x := range b.Results.Suggestions {
-		if t := orT(x.DisplayTerm, x.SearchTerm); t != "" {
-			out = append(out, t)
-		}
-	}
-	return out, nil
+	lang := s.language()
+	return callBrowse(s, func(tok string) ([]string, error) {
+		return s.browseClient().SearchSuggestions(s.ctx, sf, term, ambrowse.SearchOptions{
+			Limit:          10,
+			Language:       lang,
+			MediaUserToken: tok,
+		})
+	})
 }
