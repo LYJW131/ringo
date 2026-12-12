@@ -13,53 +13,28 @@ import (
 
 	amcore "github.com/SyngUp/amcore-hiro-go"
 	"github.com/SyngUp/amcore-hiro-go/amhelper"
+	"github.com/SyngUp/amcore-hiro-go/amsdk"
 
 	"ringo/internal/i18n"
 	"ringo/internal/music"
 )
 
-// amhelper decrypts Apple Music streams in-process (FairPlay & Live Radio
-// directly via *amcore.Manager) and serves them locally on 127.0.0.1 for the
-// player. It also caches private playlist covers and iCloud uploads.
-
-// helperServer is a running amhelper; tests may stand one in.
-type helperServer interface {
-	Base() string
-	Close() error
-	SetEngine(engine amhelper.FairPlayEngine)
-	WrapTransport(base http.RoundTripper) http.RoundTripper
-}
+// The SDK owns the virtual media server for exactly one playback identity.
+type helperServer = amsdk.Host
 
 func startHelper(cfg amhelper.Config) (helperServer, error) { return amhelper.StartInProcess(cfg) }
 
-// lazyHelperTransport starts amhelper on the first request to
-// amhelper.InProcessHost and delegates dispatch to amhelper.Server.WrapTransport.
-type lazyHelperTransport struct {
-	s    *Source
-	base http.RoundTripper
-}
+// The marker distinguishes the application transport from an injected client.
+type lazyHelperTransport struct{ http.RoundTripper }
 
 func (s *Source) newHelperTransport(base http.RoundTripper) http.RoundTripper {
-	return &lazyHelperTransport{s: s, base: base}
-}
-
-func (t *lazyHelperTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req != nil && req.URL != nil && strings.EqualFold(req.URL.Hostname(), amhelper.InProcessHost) {
-		if _, err := t.s.helperBase(); err != nil {
+	return &lazyHelperTransport{amsdk.RouteTransport(base, func(*http.Request) (http.RoundTripper, error) {
+		session, err := s.playbackSession()
+		if err != nil {
 			return nil, err
 		}
-	}
-	t.s.helperMu.Lock()
-	h := t.s.helper
-	t.s.helperMu.Unlock()
-	if h != nil {
-		return h.WrapTransport(t.base).RoundTrip(req)
-	}
-	base := t.base
-	if base == nil {
-		base = http.DefaultTransport
-	}
-	return base.RoundTrip(req)
+		return session.HTTPClient().Transport, nil
+	})}
 }
 
 // StreamHTTPClient returns an http.Client for the audio player that routes
@@ -104,29 +79,21 @@ func (s *Source) nativeEngine() (*amcore.Manager, error) {
 	return mgr, nil
 }
 
-// configureCurrentEngine synchronizes the active native account selector and
-// attaches or detaches the in-process FairPlay engine on any running amhelper.
+// A sign-in change revokes all existing URLs, including prepared audio.
 func (s *Source) configureCurrentEngine() error {
+	s.resetPlaybackResolver()
 	a, ok := s.currentAccount()
-	useNative := ok && a.Method == SignInMethodBuiltin
-	var eng amhelper.FairPlayEngine
-	if useNative {
-		m, err := s.nativeEngine()
-		if err != nil {
-			return err
-		}
-		if sel := firstNonEmptyString(a.Selector, a.AppleID); sel != "" {
-			_ = m.SetDefault(sel)
-		}
-		eng = m
+	if !ok || a.Method != SignInMethodBuiltin {
+		return nil
 	}
-	s.helperMu.Lock()
-	h := s.helper
-	s.helperMu.Unlock()
-	if h != nil {
-		h.SetEngine(eng)
+	m, err := s.nativeEngine()
+	if err != nil {
+		return err
 	}
-	return nil
+	if len(m.Accounts()) == 0 {
+		return nil
+	} // read-only legacy snapshot
+	return m.SetDefault(firstNonEmptyString(a.Selector, a.AppleID))
 }
 
 // accountLossless reports whether the account supports native FairPlay lossless/Atmos.
@@ -176,44 +143,13 @@ func nativeError(err error) error {
 	return err
 }
 
-// helperBase returns amhelper's loopback URL, starting it on demand.
+// helperBase returns the current session's private media prefix.
 func (s *Source) helperBase() (string, error) {
-	s.helperMu.Lock()
-	if s.helper != nil {
-		base := s.helper.Base()
-		s.helperMu.Unlock()
-		return base, nil
-	}
-	s.helperMu.Unlock()
-
-	var eng amhelper.FairPlayEngine
-	if a, ok := s.currentAccount(); ok && a.Method == SignInMethodBuiltin {
-		m, err := s.nativeEngine()
-		if err != nil {
-			return "", err
-		}
-		if sel := firstNonEmptyString(a.Selector, a.AppleID); sel != "" {
-			_ = m.SetDefault(sel)
-		}
-		eng = m
-	}
-
-	s.helperMu.Lock()
-	defer s.helperMu.Unlock()
-	if s.helper != nil {
-		return s.helper.Base(), nil
-	}
-	h, err := s.startHelper(amhelper.Config{
-		Engine:  eng,
-		Cache:   filepath.Join(s.dataDir, "lossless"),
-		Covers:  filepath.Join(s.dataDir, "covers"),
-		Uploads: filepath.Join(s.dataDir, "uploads"),
-	})
+	session, err := s.playbackSession()
 	if err != nil {
 		return "", err
 	}
-	s.helper = h
-	return h.Base(), nil
+	return session.BaseURL(), nil
 }
 
 // warmHelper starts amhelper ahead of the first song.
@@ -222,14 +158,7 @@ func (s *Source) warmHelper() {
 }
 
 func (s *Source) stopHelper() {
-	s.helperMu.Lock()
-	h := s.helper
-	s.helper = nil
-	s.helperMu.Unlock()
-	if h != nil {
-		_ = h.Close()
-	}
-
+	s.resetPlaybackResolver()
 	s.engineMu.Lock()
 	eng := s.engine
 	s.engine = nil

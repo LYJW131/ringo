@@ -22,12 +22,14 @@ import (
 	"github.com/SyngUp/amcore-hiro-go/activity"
 	"github.com/SyngUp/amcore-hiro-go/amhelper"
 	"github.com/SyngUp/amcore-hiro-go/ampapi"
+	"github.com/SyngUp/amcore-hiro-go/amsdk"
 	amplayback "github.com/SyngUp/amcore-hiro-go/playback"
 	"ringo/internal/music"
 )
 
 // Options are what the app gives the source.
 type Options struct {
+	QualityPolicy amplayback.QualityPolicy
 	// DataDir is the source's own folder: storage.json, settings.json, the
 	// lossless/ cache and playlist covers.
 	DataDir string
@@ -90,9 +92,6 @@ type Source struct {
 	engineMu sync.Mutex
 	engine   *amcore.Manager
 
-	helperMu sync.Mutex
-	helper   helperServer
-
 	askMu     sync.Mutex
 	asking    int
 	lastAsked time.Time
@@ -136,8 +135,9 @@ type Source struct {
 	coverSem         chan struct{}
 	coverSaved       int
 
-	playbackMu sync.Mutex
-	playbackR  *amplayback.Resolver
+	playbackMu    sync.Mutex
+	playbackR     *amsdk.Session
+	qualityPolicy amplayback.QualityPolicy
 
 	qualityMu sync.Mutex
 	quality   *string
@@ -176,6 +176,7 @@ func New(o Options) *Source {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Source{
 		dataDir:       o.DataDir,
+		qualityPolicy: o.QualityPolicy,
 		openURL:       o.OpenURL,
 		onCoversReady: o.OnCoversReady,
 		region:        o.Region,

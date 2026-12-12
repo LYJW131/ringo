@@ -190,7 +190,12 @@ func (s *Source) ready(id string) bool {
 	if quality == "" {
 		quality = "high"
 	}
-	return s.playbackResolver().PreparedOrPreparing(playbackRequest(id, quality, true))
+	s.playbackMu.Lock()
+	r := s.playbackR
+	s.playbackMu.Unlock()
+	req := playbackRequest(id, quality, true)
+	req.Policy = s.qualityPolicy
+	return r != nil && r.PreparedOrPreparing(req)
 }
 
 func (s *Source) prefetch(tracks []music.Track, r *run) {
@@ -302,7 +307,11 @@ func (s *Source) pump() {
 			quality = "high"
 		}
 		if s.throughWrapper() || s.signedIn() {
-			_ = s.playbackResolver().Warm(s.ctx, playbackRequest(id, quality, true))
+			if r, err := s.playbackSession(); err == nil {
+				req := playbackRequest(id, quality, true)
+				req.Policy = s.qualityPolicy
+				_ = r.Warm(s.ctx, req)
+			}
 		}
 	}
 }

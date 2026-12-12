@@ -193,7 +193,11 @@ func TestUploadStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := music.Stream{URL: helperBaseURL + "/upload/i.up.m4a", Type: "m4a", Quality: "high", BitRate: 256000, Size: 7700000}
+	if st.Refresh == nil {
+		t.Fatal("no renewal for uploaded stream")
+	}
+	st.Refresh = nil
+	want := music.Stream{CacheScope: ts.PlaybackCacheScope(), RequestedQuality: "lossless", Codec: "aac", FallbackReason: "fixed", URL: helperBaseURL + "/upload/i.up.m4a", Type: "m4a", Quality: "high", BitRate: 256000, Size: 7700000}
 	if !reflect.DeepEqual(*st, want) {
 		t.Errorf("stream %+v, want %+v", *st, want)
 	}
