@@ -143,34 +143,25 @@ func dataPage[T any](s *Source, sf string, load func(*amsdk.Data) (T, error)) (T
 	var zero T
 	scope := s.playbackScope()
 	token := s.userToken()
-	if s.playbackScope() != scope {
-		return zero, amsdk.ErrStaleAccount
-	}
 	identity := scope
 	if sf != "" {
 		identity.Storefront = sf
 	}
 	data := amsdk.NewData(amsdk.DataConfig{
 		API: s.sharedAMPClient(), Scope: identity,
+		Current: func() bool { return s.playbackScope() == scope },
 		MediaUserToken: func(_ context.Context, refresh bool) (string, error) {
 			if !refresh {
 				return token, nil
 			}
-			if s.playbackScope() != scope || !s.renewRefused(token) {
+			if !s.renewRefused(token) {
 				return "", nil
 			}
-			fresh := s.userToken()
-			if s.playbackScope() != scope {
-				return "", amsdk.ErrStaleAccount
-			}
-			return fresh, nil
+			return s.userToken(), nil
 		},
 	})
 	res, err := load(data)
 	s.syncWebMeta()
-	if s.playbackScope() != scope {
-		return zero, amsdk.ErrStaleAccount
-	}
 	if errors.Is(err, amlibrary.ErrMediaUserTokenRequired) {
 		return zero, s.signInAgain()
 	}
