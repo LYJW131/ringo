@@ -10,6 +10,7 @@ import (
 	"github.com/SyngUp/amcore-hiro-go/ampapi"
 	ambrowse "github.com/SyngUp/amcore-hiro-go/ampapi/browse"
 	amlibrary "github.com/SyngUp/amcore-hiro-go/ampapi/library"
+	"github.com/SyngUp/amcore-hiro-go/amsdk"
 	"ringo/internal/i18n"
 )
 
@@ -135,6 +136,46 @@ func (s *Source) syncWebMeta() {
 
 func (s *Source) libraryClient() *amlibrary.Client { return amlibrary.New(s.sharedAMPClient()) }
 func (s *Source) browseClient() *ambrowse.Client   { return ambrowse.New(s.sharedAMPClient()) }
+
+// Discovery also works signed out. Don't start a playback session just to
+// open a page. Keep the chosen identity across every page and any renewal.
+func dataPage[T any](s *Source, sf string, load func(*amsdk.Data) (T, error)) (T, error) {
+	var zero T
+	scope := s.playbackScope()
+	token := s.userToken()
+	if s.playbackScope() != scope {
+		return zero, amsdk.ErrStaleAccount
+	}
+	identity := scope
+	if sf != "" {
+		identity.Storefront = sf
+	}
+	data := amsdk.NewData(amsdk.DataConfig{
+		API: s.sharedAMPClient(), Scope: identity,
+		MediaUserToken: func(_ context.Context, refresh bool) (string, error) {
+			if !refresh {
+				return token, nil
+			}
+			if s.playbackScope() != scope || !s.renewRefused(token) {
+				return "", nil
+			}
+			fresh := s.userToken()
+			if s.playbackScope() != scope {
+				return "", amsdk.ErrStaleAccount
+			}
+			return fresh, nil
+		},
+	})
+	res, err := load(data)
+	s.syncWebMeta()
+	if s.playbackScope() != scope {
+		return zero, amsdk.ErrStaleAccount
+	}
+	if errors.Is(err, amlibrary.ErrMediaUserTokenRequired) {
+		return zero, s.signInAgain()
+	}
+	return res, s.mapAMPError(err, token != "", false)
+}
 
 func callWithUserToken[T any](s *Source, fn func(tok string) (T, error)) (T, error) {
 	var zero T
