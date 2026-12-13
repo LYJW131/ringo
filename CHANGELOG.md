@@ -2,6 +2,24 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.3.0]
+
+[English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.2.1...v1.3.0)
+
+### English
+
+- When the next song is ready, Ringo now plays it without a gap by default. For a smoother blend, choose a 3, 6 or 9 second crossfade. Ringo shortens the overlap if there isn't enough buffered audio.
+- Pick an audio output for the current session, try an equalizer preset and see the source, decoded audio and output formats separately.
+- Choose how Ringo handles unavailable audio quality: prefer quality, favor stable playback or require the exact quality you selected. If playback is interrupted, press Play to retry from the saved position.
+- Switching accounts stops playback but keeps the queue. Songs are loaded again with the new account. Ringo also checks for incomplete or overlapping playlist pages before applying edits.
+
+### 简体中文
+
+- 下一首准备好后，默认无缝衔接。也可选择 3、6 或 9 秒交叉淡化，缓冲不足时会自动缩短重叠时间。
+- 可以为本次播放会话选择输出设备、切换均衡器预设，并分别查看音源、解码和输出格式。
+- 所选音质不可用时，可选择音质优先、稳定优先，或只播放指定音质。播放中断后，按播放键可从保留的进度重试。
+- 切换账号会停止播放并保留队列，歌曲由新账号重新加载。编辑歌单前会检查分页是否有遗漏或重叠，避免误删曲目。
+
 ## [1.2.1]
 
 [English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.2.0...v1.2.1)
