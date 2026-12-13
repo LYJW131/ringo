@@ -1,14 +1,22 @@
 package applemusic
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
+	amcore "github.com/SyngUp/amcore-hiro-go"
+	"github.com/SyngUp/amcore-hiro-go/account"
 	"github.com/SyngUp/amcore-hiro-go/amhelper"
+	"github.com/SyngUp/amcore-hiro-go/fairplay"
 	"ringo/internal/i18n"
 	"ringo/internal/music"
 )
@@ -149,5 +157,171 @@ func TestReopenRetiredPlaybackSession(t *testing.T) {
 	}
 	if next == first || first.Scope() != next.Scope() || !next.Ready() {
 		t.Fatal("retired host was reused")
+	}
+}
+
+func seedNativeTestAccount(t *testing.T, nativeDir, user, storefront, dsid string) string {
+	t.Helper()
+	id := amcore.AccountID(user)
+	ad := filepath.Join(nativeDir, "accounts", id)
+	devID, err := fairplay.IdentityFromUsername(user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prof := &account.DeviceProfile{
+		AndroidID:  devID.AndroidID,
+		GUID:       devID.GUID,
+		DeviceID:   devID.DeviceID,
+		Storefront: storefront,
+		State: account.StateBody{
+			Profile:       account.ProfileStore,
+			ProfileData:   make([]byte, 60),
+			Secondary:     make([]byte, 272),
+			EncryptedSeed: make([]byte, 32),
+			ExtraData:     make([]byte, 8),
+		},
+	}
+	sess := &account.StoreSession{
+		DSID:          dsid,
+		PasswordToken: "tok-" + dsid,
+		Storefront:    storefront,
+		GUID:          devID.GUID,
+		Cookies:       &account.CookieJar{},
+	}
+	if err := account.SaveProfile(filepath.Join(ad, "device.json"), prof); err != nil {
+		t.Fatal(err)
+	}
+	if err := account.SaveRunSession(filepath.Join(ad, "session.json"), sess); err != nil {
+		t.Fatal(err)
+	}
+	rawID, _ := json.Marshal(map[string]string{"username": user})
+	if err := os.WriteFile(filepath.Join(ad, "identity.json"), rawID, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+type testRoundTripper func(*http.Request) (*http.Response, error)
+
+func (f testRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// Playback requests stay strictly pinned to Ringo's currently active account
+// even when same-region and cross-region native logins are signed in.
+func TestPlaybackPinnedToCurrentAccountWithoutPoolingOrEAFP(t *testing.T) {
+	dataDir := t.TempDir()
+	nativeDir := filepath.Join(dataDir, "native")
+	jpA := seedNativeTestAccount(t, nativeDir, "jp-a@example.com", "143462-1,31", "20001")
+	jpB := seedNativeTestAccount(t, nativeDir, "jp-b@example.com", "143462-1,31", "20002")
+	cnA := seedNativeTestAccount(t, nativeDir, "cn-a@example.com", "143465-2,31", "30001")
+
+	var (
+		mu       sync.Mutex
+		seenDSID = map[string]int{}
+	)
+	resetSeen := func() {
+		mu.Lock()
+		clear(seenDSID)
+		mu.Unlock()
+	}
+	snapshotSeen := func() map[string]int {
+		mu.Lock()
+		defer mu.Unlock()
+		out := make(map[string]int, len(seenDSID))
+		for k, v := range seenDSID {
+			out[k] = v
+		}
+		return out
+	}
+
+	rt := testRoundTripper(func(r *http.Request) (*http.Response, error) {
+		if dsid := r.Header.Get("X-Dsid"); dsid != "" {
+			mu.Lock()
+			seenDSID[dsid]++
+			mu.Unlock()
+		}
+		// Respond with an XML plist containing a master HLS URL so M3U8 succeeds.
+		body := `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>songList</key><array><dict><key>hls-playlist-url</key><string>https://cdn.example/` + r.Header.Get("X-Dsid") + `/master.m3u8</string></dict></array></dict></plist>`
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/xml"}},
+			Body:       io.NopCloser(bytes.NewBufferString(body)),
+		}, nil
+	})
+
+	s := New(Options{DataDir: dataDir})
+	s.client = &http.Client{Transport: rt}
+	defer s.Close()
+	s.storage.set(accountsKey, []accountEntry{
+		{ID: "acct-jp-a", Method: SignInMethodBuiltin, Selector: jpA, AppleID: "jp-a@example.com", Storefront: "jp"},
+		{ID: "acct-jp-b", Method: SignInMethodBuiltin, Selector: jpB, AppleID: "jp-b@example.com", Storefront: "jp"},
+		{ID: "acct-cn-a", Method: SignInMethodBuiltin, Selector: cnA, AppleID: "cn-a@example.com", Storefront: "cn"},
+	})
+	s.storage.set(currentKey, accountPrefix+"acct-jp-a")
+	s.storage.set(storefrontKey, "jp")
+	if err := s.configureCurrentEngine(); err != nil {
+		t.Fatalf("configureCurrentEngine(jp-a): %v", err)
+	}
+
+	eng, err := s.nativeEngine()
+	if err != nil {
+		t.Fatalf("nativeEngine: %v", err)
+	}
+	ids := []string{"9701", "9702", "9703", "9704"}
+	// Even if target playability is attested, Ringo keeps CrossRegionOff and binds playback strictly.
+	eng.MarkTargetPlayable("jp", ids)
+
+	sessionA, err := s.playbackSession()
+	if err != nil {
+		t.Fatalf("playbackSession(jp-a): %v", err)
+	}
+	resAccts, err := sessionA.HTTPClient().Get(sessionA.BaseURL() + "/accounts")
+	if err != nil {
+		t.Fatalf("sessionA /accounts: %v", err)
+	}
+	var acctPayload struct {
+		Accounts []amcore.AccountInfo `json:"accounts"`
+	}
+	_ = json.NewDecoder(resAccts.Body).Decode(&acctPayload)
+	resAccts.Body.Close()
+	if len(acctPayload.Accounts) != 1 || acctPayload.Accounts[0].ID != jpA {
+		t.Fatalf("sessionA /accounts = %+v, want only %s", acctPayload.Accounts, jpA)
+	}
+	for _, id := range ids {
+		// Calling /find/{id} on the session's bound amhelper exercises FairPlayEngine.M3U8.
+		req, _ := http.NewRequest(http.MethodGet, sessionA.BaseURL()+"/find/"+id, nil)
+		res, err := sessionA.HTTPClient().Do(req)
+		if err != nil {
+			t.Fatalf("sessionA /find/%s: %v", id, err)
+		}
+		res.Body.Close()
+	}
+	gotA := snapshotSeen()
+	if gotA["20001"] != len(ids) || gotA["20002"] != 0 || gotA["30001"] != 0 {
+		t.Fatalf("active jp-a playback DSIDs = %v, want only 20001 (%d hits)", gotA, len(ids))
+	}
+
+	// Switching to cn-a revokes the old session and pins all new playback requests to cn-a.
+	resetSeen()
+	s.storage.set(currentKey, accountPrefix+"acct-cn-a")
+	s.storage.set(storefrontKey, "cn")
+	if err := s.configureCurrentEngine(); err != nil {
+		t.Fatalf("configureCurrentEngine(cn-a): %v", err)
+	}
+	sessionC, err := s.playbackSession()
+	if err != nil {
+		t.Fatalf("playbackSession(cn-a): %v", err)
+	}
+	for i := range 3 {
+		id := strconv.Itoa(9800 + i)
+		req, _ := http.NewRequest(http.MethodGet, sessionC.BaseURL()+"/find/"+id, nil)
+		res, err := sessionC.HTTPClient().Do(req)
+		if err != nil {
+			t.Fatalf("sessionC /find/%s: %v", id, err)
+		}
+		res.Body.Close()
+	}
+	gotC := snapshotSeen()
+	if gotC["30001"] != 3 || gotC["20001"] != 0 || gotC["20002"] != 0 {
+		t.Fatalf("active cn-a playback DSIDs = %v, want only 30001 (3 hits)", gotC)
 	}
 }

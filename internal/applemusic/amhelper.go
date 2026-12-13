@@ -71,6 +71,10 @@ func (s *Source) nativeEngine() (*amcore.Manager, error) {
 		KeyCacheDir: filepath.Join(s.dataDir, "lossless", "keys"),
 		HTTPClient:  nativeHTTP,
 		AMPClient:   s.sharedAMPClient(),
+		// Ringo switches one active account at a time rather than pooling
+		// multiple signed-in accounts concurrently, so cross-region EAFP stays
+		// off and playback sessions bind strictly to the active login.
+		CrossRegionMode: amcore.CrossRegionOff,
 	})
 	if err != nil {
 		return nil, err
