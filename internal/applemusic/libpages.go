@@ -23,7 +23,7 @@ func (s *Source) listenNow() (*music.Browse, error) {
 	if err := s.needAccount(); err != nil {
 		return nil, err
 	}
-	p, err := dataPage(s, "", func(data *amsdk.Data) (*ambrowse.Page, error) {
+	p, err := withMusicData(s, "", func(data *amsdk.Data) (*ambrowse.Page, error) {
 		return data.Home(s.ctx, ambrowse.ListenNowOptions{
 			Timezone: tz,
 			Language: lang,

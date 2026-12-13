@@ -139,7 +139,7 @@ func (s *Source) browseClient() *ambrowse.Client   { return ambrowse.New(s.share
 
 // Discovery also works signed out. Don't start a playback session just to
 // open a page. Keep the chosen identity across every page and any renewal.
-func dataPage[T any](s *Source, sf string, load func(*amsdk.Data) (T, error)) (T, error) {
+func withMusicData[T any](s *Source, sf string, load func(*amsdk.Data) (T, error)) (T, error) {
 	var zero T
 	scope := s.playbackScope()
 	token := s.userToken()

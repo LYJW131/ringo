@@ -12,6 +12,7 @@ import (
 
 	"github.com/SyngUp/amcore-hiro-go/ampapi"
 	amlibrary "github.com/SyngUp/amcore-hiro-go/ampapi/library"
+	"github.com/SyngUp/amcore-hiro-go/amsdk"
 
 	"ringo/internal/i18n"
 	"ringo/internal/music"
@@ -743,8 +744,8 @@ func (s *Source) saveAlbum(id string, on bool) error {
 		s.noteLibChange(music.ItemAlbum, id, boolPtr(false), nil)
 		return nil
 	}
-	_, err := callWithUserToken(s, func(tok string) (struct{}, error) {
-		return struct{}{}, s.libraryClient().RemoveLibraryAlbum(s.ctx, tok, own)
+	_, err := withMusicData(s, "", func(data *amsdk.Data) (struct{}, error) {
+		return struct{}{}, data.Library().RemoveAlbum(s.ctx, own)
 	})
 	if err != nil {
 		if errors.Is(err, amlibrary.ErrContainsUploadedTracks) {
@@ -946,8 +947,8 @@ func (s *Source) pendingCreatedPlaylists(seen map[string]bool) []music.Playlist 
 }
 
 func (s *Source) createPlaylist(name string) (*music.Playlist, error) {
-	item, err := callWithUserToken(s, func(tok string) (amlibrary.Item, error) {
-		return s.libraryClient().CreatePlaylist(s.ctx, tok, name, "")
+	item, err := withMusicData(s, "", func(data *amsdk.Data) (amlibrary.Item, error) {
+		return data.Playlists().Create(s.ctx, name, "")
 	})
 	if err != nil {
 		return nil, err
@@ -1028,8 +1029,12 @@ func (s *Source) addToPlaylist(id string, trackIDs []string) error {
 	if len(addedIDs) == 0 {
 		return nil
 	}
-	_, err := callWithUserToken(s, func(tok string) (struct{}, error) {
-		return struct{}{}, s.libraryClient().AddPlaylistTracks(s.ctx, tok, id, addedIDs)
+	_, err := withMusicData(s, "", func(data *amsdk.Data) (struct{}, error) {
+		songs := make([]amsdk.Song, len(addedIDs))
+		for i, tid := range addedIDs {
+			songs[i] = amsdk.SongFromID(tid)
+		}
+		return struct{}{}, data.Playlists().Add(s.ctx, id, songs...)
 	})
 	if err != nil {
 		return err
@@ -1041,7 +1046,7 @@ func (s *Source) addToPlaylist(id string, trackIDs []string) error {
 	// and hold any track Apple hasn't indexed yet in pendingAdd.
 	if e := s.edited(id); e != nil && e.tracks != nil {
 		var fresh []*resource
-		if all, err := s.allPages("/v1/me/library/playlists/"+id+"/tracks", params{"limit": "100"}, 5000, nil); err == nil {
+		if all, err := s.completePlaylist(id); err == nil {
 			fresh = all
 		}
 		s.noteEdit(id, func(ed *playlistEdit) {
@@ -1432,6 +1437,12 @@ func changedElsewhere() error {
 	return fail("unsupported", i18n.T("The playlist changed elsewhere. Try again in a moment."))
 }
 
+func (s *Source) completePlaylist(id string) ([]*resource, error) {
+	return withMusicData(s, "", func(data *amsdk.Data) ([]*resource, error) {
+		return data.Playlists().AllTracks(s.ctx, id)
+	})
+}
+
 // playlistTracks are all of playlist id's tracks as they are now: as the
 // listener last changed them, or else as Apple answers, asked anew.
 func (s *Source) playlistTracks(id string) ([]*resource, error) {
@@ -1440,7 +1451,7 @@ func (s *Source) playlistTracks(id string) ([]*resource, error) {
 			return e.tracks, nil
 		}
 		// Pick up any newly added songs Apple has indexed since AddToPlaylist.
-		if all, err := s.allPages("/v1/me/library/playlists/"+id+"/tracks", params{"limit": "100"}, 5000, nil); err == nil {
+		if all, err := s.completePlaylist(id); err == nil {
 			var tracks []*resource
 			s.noteEdit(id, func(ed *playlistEdit) {
 				if ed.tracks == nil {
@@ -1455,25 +1466,16 @@ func (s *Source) playlistTracks(id string) ([]*resource, error) {
 		}
 		return e.tracks, nil
 	}
-	all, err := s.allPages("/v1/me/library/playlists/"+id+"/tracks", params{"limit": "100"}, 5000, nil)
+	all, err := s.completePlaylist(id)
 	if errors.Is(err, music.ErrUnavailable) {
 		return nil, nil // an empty playlist has no tracks to find
 	}
-	if err != nil {
-		return nil, err
-	}
-	tracks := make([]*resource, 0, len(all))
-	for _, t := range all {
-		if t != nil {
-			tracks = append(tracks, t)
-		}
-	}
-	return tracks, nil
+	return all, err
 }
 
 func (s *Source) renamePlaylist(id, name string) error {
-	_, err := callWithUserToken(s, func(tok string) (struct{}, error) {
-		return struct{}{}, s.libraryClient().RenamePlaylist(s.ctx, tok, id, name)
+	_, err := withMusicData(s, "", func(data *amsdk.Data) (struct{}, error) {
+		return struct{}{}, data.Playlists().Rename(s.ctx, id, name)
 	})
 	if err != nil {
 		return err
@@ -1493,8 +1495,8 @@ func (s *Source) renamePlaylist(id, name string) error {
 }
 
 func (s *Source) deletePlaylist(id string) error {
-	_, err := callWithUserToken(s, func(tok string) (struct{}, error) {
-		return struct{}{}, s.libraryClient().DeletePlaylist(s.ctx, tok, id)
+	_, err := withMusicData(s, "", func(data *amsdk.Data) (struct{}, error) {
+		return struct{}{}, data.Playlists().Delete(s.ctx, id)
 	})
 	if err != nil {
 		return err
@@ -1558,25 +1560,17 @@ func (s *Source) movePlaylistTrack(id string, from, to int) error {
 	if err != nil {
 		return err
 	}
-	var at []int
-	for i, t := range tracks {
-		if t.Type == "songs" || t.Type == "library-songs" {
-			at = append(at, i)
+	// A full PUT would discard an accepted addition that has not appeared
+	// in the server's list yet. Keep displaying the overlay, but wait to move.
+	if e := s.edited(id); e != nil && len(e.pendingAdd) > 0 {
+		if _, left := absorbAddedTracks(nil, tracks, e.pendingAdd); e.tracks != nil || len(left) > 0 {
+			return changedElsewhere()
 		}
 	}
-	if from < 0 || to < 0 || from >= len(at) || to >= len(at) {
+	order, err := amlibrary.ReorderedTracks(tracks, from, to)
+	if err != nil {
 		s.forget("playlist:" + id)
 		return changedElsewhere()
-	}
-	songs := make([]*resource, len(at))
-	for i, j := range at {
-		songs[i] = tracks[j]
-	}
-	moving := songs[from]
-	songs = slices.Insert(slices.Delete(songs, from, from+1), to, moving)
-	order := slices.Clone(tracks)
-	for i, j := range at {
-		order[j] = songs[i]
 	}
 	data := make([]map[string]string, len(order))
 	for i, t := range order {
