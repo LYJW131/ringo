@@ -79,7 +79,13 @@ Lossless, Hi-Res Lossless, High Efficiency, and Dolby Atmos are decrypted and st
 2. Set Streaming to High Efficiency (HE-AAC, 64 kbps), Lossless (up to 24-bit/48 kHz) or Hi-Res Lossless (up to 24-bit/192 kHz) in Settings › Playback.
 3. Set Dolby Atmos to Headphones or Speakers: songs with a Dolby Atmos version then play as Apple's rendering of it for headphones (heard in space only through headphones, without head tracking), or as Dolby's mix of it down to stereo. Both are 256 kbps AAC, so those songs no longer play lossless. Ringo plays stereo only, and doesn't decode the 5.1 bed.
 
-Where a song has none of what's asked, it falls back automatically to 256 kbps AAC.
+Quality Preference tries the selected tier first and falls back when needed. The default policy can also reuse a higher-quality cached copy. Prefer Stability tries AAC and then HE-AAC before lossless or Atmos, regardless of network speed. Exact Quality skips songs missing the selected tier. These preferences update the next song without interrupting the current one.
+
+Under Settings › Playback › Audio Output, select a device for this session, refresh the list, choose an equalizer preset and inspect the source, decoder and output formats. Signal Path labels the mixer rate when the device rate is unknown. Prepared songs play back to back by default. You can choose a 3, 6 or 9 second crossfade. Late buffering can shorten the overlap.
+
+The decoder removes AAC padding only when reliable timing or edit information is available. Silence in the recording is preserved. Ringo uses shared output. Matching the hardware rate alone does not establish bit-perfect playback.
+
+Ringo automatically retries interrupted transfers. If recovery fails, the song stays selected. Press Play to retry from the last position or reconnect at the live edge for radio. Switching accounts stops playback and keeps the queue. Resume to request audio under the new account.
 
 ## Building
 
@@ -100,6 +106,16 @@ go test ./...
 The apps land in `build/`: a `.app` and a `.dmg` for macOS, an `.exe` and an installer for Windows, an executable, a `.deb`, a `.rpm` and a `.tar.gz` for Linux.
 
 Every push to `main` and every pull request runs [Test](.github/workflows/test.yml): the format, `go vet`, the build for all six platforms, and every test on Linux and macOS. Pushing a tag that starts with `v` has [Release](.github/workflows/release.yml) build the apps of the three platforms into a draft release, which is published by hand. What a coding agent should know of the project is in [AGENTS.md](AGENTS.md).
+
+### Checking native playback
+
+Point `APPLE_MUSIC_NATIVE_DIR` at an existing single-account session directory containing `device.json` and `session.json`. These tests use temporary copies with listening history off. They read audio from Apple Music without initiating login or provisioning.
+
+```bash
+go test -count=1 ./internal/applemusic -run '^TestLive(SignedIn|Lossless|QualityFallback|Qualities|SoundCheck|AlbumLoudness|Radio)$'
+```
+
+Availability varies by storefront. Use `APPLE_MUSIC_HIRES_SONG`, `APPLE_MUSIC_48K_SONG`, `APPLE_MUSIC_ATMOS_SONG` and `APPLE_MUSIC_SONG` to select a Hi-Res, 48 kHz, Atmos or general test track respectively. Keep credentials outside the repository.
 
 ## Ringo and the plugin
 

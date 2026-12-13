@@ -4,9 +4,6 @@ import (
 	"bytes"
 	"io"
 	"math"
-	"net/http"
-	"os"
-	"strings"
 	"testing"
 
 	mygomp4 "github.com/egoist/mygo/audio/mp4"
@@ -14,30 +11,11 @@ import (
 	"ringo/internal/music"
 )
 
-// Every song comes with the gain Sound Check plays it at, of the very file
-// it plays: without a wrapper the web player's AAC, and with one every
-// level and both of a Dolby Atmos version's stereo kinds, measured apart.
-// A quiet song is turned up more than a loud one, and a song's peak is the
-// one its audio has. Signed in, reading only: APPLE_MUSIC_TOKEN_FILE, and
-// APPLE_MUSIC_WRAPPER for what comes through a wrapper.
+// Sound Check should match the chosen rendition, including both stereo
+// versions of Atmos. A quiet master needs more gain than a loud one.
 func TestLiveSoundCheck(t *testing.T) {
-	file := os.Getenv("APPLE_MUSIC_TOKEN_FILE")
-	if file == "" {
-		t.Skip("APPLE_MUSIC_TOKEN_FILE names a file holding a media-user-token")
-	}
-	raw, err := os.ReadFile(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := New(Options{DataDir: t.TempDir()})
-	defer s.Close()
-	s.storage.set(userTokenKey, strings.TrimSpace(string(raw)))
-	asks := []string{"high"}
-	if w := os.Getenv("APPLE_MUSIC_WRAPPER"); w != "" {
-		s.settings.set("wrapper", w)
-		asks = append(asks, "efficient", "lossless", "hires",
-			music.Ask("high", music.AtmosHeadphones), music.Ask("high", music.AtmosSpeakers))
-	}
+	s := livePlaybackSource(t)
+	asks := []string{"high", "efficient", "lossless", "hires", music.Ask("high", music.AtmosHeadphones), music.Ask("high", music.AtmosSpeakers)}
 	const quiet, loud = "1440721398", "1440736288" // Satie by Pascal Rogé; Metallica
 	gains := map[string]float64{}
 	for _, id := range []string{"1783644604", "1472563571", "1555813962", quiet, loud} {
@@ -68,7 +46,7 @@ func TestLiveSoundCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := http.Get(st.URL)
+	res, err := s.StreamHTTPClient().Get(st.URL)
 	if err != nil {
 		t.Fatal(err)
 	}

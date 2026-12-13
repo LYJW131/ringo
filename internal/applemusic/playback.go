@@ -2,10 +2,14 @@ package applemusic
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"path/filepath"
 	"strings"
 
+	"github.com/SyngUp/amcore-hiro-go/amhelper"
+	"github.com/SyngUp/amcore-hiro-go/amsdk"
 	amplayback "github.com/SyngUp/amcore-hiro-go/playback"
 	amplayer "github.com/SyngUp/amcore-hiro-go/player"
 	"ringo/internal/i18n"
@@ -26,47 +30,107 @@ func (s *Source) wantedQuality() string {
 	return *s.quality
 }
 
-// playbackResolver is the one stream resolver, shared with the plugin's
-// helper. Ringo keeps its account, token renewal, wrapper host and API
-// transport policies; the resolver keeps what song+quality becomes playable.
-func (s *Source) playbackResolver() *amplayback.Resolver {
-	s.playbackMu.Lock()
-	defer s.playbackMu.Unlock()
-	if s.playbackR != nil {
-		return s.playbackR
-	}
-	r, err := amplayback.New(amplayback.Config{
-		HTTPClient: s.client,
-		API:        s.sharedAMPClient(),
-		MediaUserToken: func(ctx context.Context, refresh bool) (string, error) {
-			if refresh {
-				s.renewRefused(s.userToken())
-			}
-			return s.userToken(), nil
-		},
-		Storefront: func(ctx context.Context) (string, error) {
-			return s.storefront()
-		},
-		HelperBase: func(ctx context.Context) (string, error) {
-			return s.helperBase()
-		},
-		CacheDir: filepath.Join(s.dataDir, playbackKey),
-	})
-	if err != nil {
-		// Configuration is fixed by New; an error here is a programmer error.
-		panic(err)
-	}
-	s.playbackR = r
-	return r
+// SetQualityPolicy changes the constraints on future resolutions, including
+// background preparation. Already accepted streams keep their own policy.
+func (s *Source) SetQualityPolicy(policy amplayback.QualityPolicy) {
+	s.qualityMu.Lock()
+	s.qualityPolicy = policy
+	s.qualityMu.Unlock()
 }
 
-// resetPlaybackResolver drops in-memory stream plans when the active account
-// or wrapper configuration changes so a web-only account never reuses a
-// lossless plan prepared for a wrapper-backed account (and vice versa).
+func (s *Source) currentPolicy() amplayback.QualityPolicy {
+	s.qualityMu.Lock()
+	defer s.qualityMu.Unlock()
+	return s.qualityPolicy
+}
+
+// playbackScope never includes a raw token, even for a legacy sign-in.
+func (s *Source) playbackScope() amplayback.Scope {
+	a, _ := s.currentAccount()
+	id := a.ID
+	if id == "" {
+		id = "guest"
+		if token := s.storage.getString(userTokenKey); token != "" {
+			hash := sha256.Sum256([]byte(token))
+			id = "legacy-" + hex.EncodeToString(hash[:16])
+		}
+	}
+	return amplayback.Scope{AccountID: id, Storefront: firstNonEmptyString(s.storage.getString(storefrontKey), a.Storefront)}
+}
+
+// PlaybackOwner remains stable when only a quality preference changes.
+func (s *Source) PlaybackOwner() string { return s.playbackScope().Key() }
+
+// PlaybackCacheScope lets the queue probe the right files before resolving.
+func (s *Source) PlaybackCacheScope(quality string) string {
+	return s.playbackScope().AudioKey(s.currentPolicy(), quality)
+}
+
+func (s *Source) playbackSession() (*amsdk.Session, error) {
+	s.playbackMu.Lock()
+	defer s.playbackMu.Unlock()
+	if err := s.ctx.Err(); err != nil {
+		return nil, err
+	}
+	scope := s.playbackScope()
+	if old := s.playbackR; old != nil {
+		if old.Scope() == scope && old.Ready() {
+			return old, nil
+		}
+		s.playbackR = nil
+		if err := old.Close(); err != nil {
+			return nil, err
+		}
+	}
+	var eng amhelper.FairPlayEngine
+	if a, ok := s.currentAccount(); ok && a.Method == SignInMethodBuiltin {
+		m, err := s.nativeEngine()
+		if err != nil {
+			return nil, err
+		}
+		if sel := firstNonEmptyString(a.Selector, a.AppleID); sel != "" && len(m.Accounts()) > 0 {
+			bound, err := m.BindPlayback(sel)
+			if err != nil {
+				return nil, err
+			}
+			eng = bound
+		}
+	}
+	cfg := amplayback.Config{
+		Scope: scope, HTTPClient: s.client, API: s.sharedAMPClient(),
+		Storefront: func(context.Context) (string, error) {
+			if s.playbackScope() != scope {
+				return "", amsdk.ErrStaleAccount
+			}
+			return s.storefront()
+		},
+		CacheDir: filepath.Join(s.dataDir, playbackKey),
+	}
+	if eng == nil {
+		token := s.storage.getString(userTokenKey)
+		cfg.MediaUserToken = func(context.Context, bool) (string, error) { return token, nil }
+	}
+	if s.playbackScope() != scope {
+		return nil, amsdk.ErrStaleAccount
+	}
+	r, err := amsdk.NewSession(amsdk.SessionConfig{Playback: cfg, Helper: amhelper.Config{
+		Engine: eng, Cache: filepath.Join(s.dataDir, "lossless"), Covers: filepath.Join(s.dataDir, "covers"), Uploads: filepath.Join(s.dataDir, "uploads"),
+	}, Start: s.startHelper})
+	if err != nil {
+		return nil, err
+	}
+	s.playbackR = r
+	return r, nil
+}
+
 func (s *Source) resetPlaybackResolver() {
 	s.playbackMu.Lock()
+	old := s.playbackR
 	s.playbackR = nil
 	s.playbackMu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
 }
 
 func streamFailure(err error) error {
@@ -76,13 +140,17 @@ func streamFailure(err error) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
 	}
-	switch amplayback.CodeOf(err) {
+	if errors.Is(err, amplayback.ErrQualityUnavailable) {
+		return fail("unavailable", i18n.T("This song is unavailable at the selected quality"))
+	}
+	diagnosis := amplayback.Diagnose(err)
+	switch diagnosis.Code {
 	case "signIn":
 		return fail("signIn", "")
 	case "setup":
 		return fail("setup", err.Error())
 	case "unavailable":
-		if amplayback.InRegionError(err) {
+		if diagnosis.Region {
 			return fail("unavailable", i18n.T("This song isn't available in your country or region"))
 		}
 		return fail("unavailable", i18n.T("Apple Music won't play this song"))
@@ -108,7 +176,11 @@ func playbackKind(id string) amplayback.Kind {
 }
 
 func playbackRequest(id, quality string, ahead bool) amplayback.Request {
-	return amplayback.Request{ID: id, Kind: playbackKind(id), Quality: quality, Ahead: ahead}
+	kind := playbackKind(id)
+	if kind == amplayback.KindRadio {
+		quality = "live"
+	}
+	return amplayback.Request{ID: id, Kind: kind, Quality: quality, Ahead: ahead}
 }
 
 func musicStream(st *amplayback.Stream) *music.Stream {
@@ -118,6 +190,7 @@ func musicStream(st *amplayback.Stream) *music.Stream {
 	}
 	out := &music.Stream{
 		URL:        info.URL,
+		CacheScope: st.CacheScope, Codec: st.Codec, RequestedQuality: st.RequestedQuality, FallbackReason: st.FallbackReason,
 		Type:       info.Type,
 		Quality:    info.Quality,
 		NoAtmos:    info.NoAtmos,
@@ -130,7 +203,7 @@ func musicStream(st *amplayback.Stream) *music.Stream {
 	return out
 }
 
-func (s *Source) stream(id, quality string) (*music.Stream, error) {
+func (s *Source) stream(ctx context.Context, id, quality string) (*music.Stream, error) {
 	if !isCatalogID(id) && !isLibrarySong(id) && !isRadioID(id) {
 		return nil, fail("unavailable", i18n.T("Apple Music won't play this song"))
 	}
@@ -143,9 +216,19 @@ func (s *Source) stream(id, quality string) (*music.Stream, error) {
 		s.qualityMu.Unlock()
 		s.storage.set(qualityKey, quality)
 	}
-	st, err := s.playbackResolver().Resolve(s.ctx, playbackRequest(id, quality, false))
+	r, err := s.playbackSession()
 	if err != nil {
 		return nil, streamFailure(err)
 	}
-	return musicStream(st), nil
+	req := playbackRequest(id, quality, false)
+	req.Policy = s.currentPolicy()
+	st, err := r.Resolve(ctx, req)
+	if err != nil {
+		return nil, streamFailure(err)
+	}
+	stream := musicStream(st)
+	if stream != nil && !isRadioID(id) {
+		stream.Refresh = amplayer.RefreshStream(r, req, st)
+	}
+	return stream, nil
 }

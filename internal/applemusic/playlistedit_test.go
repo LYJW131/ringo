@@ -2,13 +2,46 @@ package applemusic
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/SyngUp/amcore-hiro-go/ampapi/library"
+	"github.com/SyngUp/amcore-hiro-go/amsdk"
 )
+
+func TestMoveRequiresCompleteCurrentPlaylist(t *testing.T) {
+	const rows = `{"data":[{"id":"i.a","type":"library-songs"},{"id":"i.b","type":"library-songs"}]`
+	for _, mode := range []string{"incomplete", "pending", "switched"} {
+		t.Run(mode, func(t *testing.T) {
+			var ts *testSource
+			ts = newTestSource(t, func(r *http.Request) *http.Response {
+				if r.Method != http.MethodGet {
+					t.Errorf("unsafe write: %s", r.Method)
+				}
+				switch mode {
+				case "incomplete":
+					return answer(200, rows+`,"meta":{"total":5001}}`)
+				case "switched":
+					ts.storage.set(userTokenKey, "new")
+				}
+				return answer(200, rows+`}`)
+			})
+			ts.storage.set(userTokenKey, "old")
+			if mode == "pending" {
+				ts.noteEdit("p.mine", func(e *playlistEdit) { e.pendingAdd = []string{"i.new"} })
+			}
+			err := ts.movePlaylistTrack("p.mine", 0, 1)
+			if err == nil || mode == "incomplete" && !errors.Is(err, library.ErrUnstablePage) || mode == "switched" && !errors.Is(err, amsdk.ErrStaleAccount) {
+				t.Fatalf("unsafe move: %v", err)
+			}
+		})
+	}
+}
 
 // Editing one of the listener's playlists asks Apple what the web player
 // asks: a song taken out by its library ID, a catalog song's or an upload's;

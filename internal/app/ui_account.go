@@ -97,6 +97,9 @@ func (a *app) loadAccount() {
 
 // afterAccount loads anew what's personal to who listens to a source.
 func (a *app) afterAccount() {
+	if a.pl != nil {
+		a.pl.CheckAccount()
+	}
 	if a.art != nil {
 		a.art.clearFailed()
 	}
@@ -154,6 +157,9 @@ func (a *app) promptSignInInSettings() {
 // signOut signs out of a source. One that goes on as another account the
 // listener signed in to says so as it's asked who's signed in after.
 func (a *app) signOut() {
+	if a.pl != nil {
+		a.pl.ReleaseAccount()
+	}
 	lib := a.library
 	lib.account = nil
 	a.afterAccount()

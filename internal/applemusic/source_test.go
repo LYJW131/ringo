@@ -64,8 +64,7 @@ func TestUnsupportedWebAndTokenSignIn(t *testing.T) {
 	}
 }
 
-// The real amhelper starts in-process (zero 127.0.0.1 loopback TCP listener),
-// updates its engine hot, and stops with the source.
+// A change of identity must revoke the old private URL and audio namespace.
 func TestHelperFollowsSettings(t *testing.T) {
 	s := New(Options{DataDir: t.TempDir()})
 	defer s.Close()
@@ -84,21 +83,43 @@ func TestHelperFollowsSettings(t *testing.T) {
 	if again, _ := s.helperBase(); again != base {
 		t.Error("started again with the same settings")
 	}
-	s.storage.set(accountsKey, []accountEntry{{ID: "native", Method: SignInMethodBuiltin, AppleID: "alice@example.com"}})
+	oldScope := s.PlaybackCacheScope("lossless")
+	oldSession, err := s.playbackSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.storage.set(accountsKey, []accountEntry{{ID: "native", Method: SignInMethodBuiltin, AppleID: "alice@example.com", Storefront: "jp"}})
 	s.storage.set(currentKey, accountPrefix+"native")
 	if err := s.configureCurrentEngine(); err != nil {
 		t.Fatal(err)
 	}
-	if again, _ := s.helperBase(); again != base {
-		t.Error("started again instead of reusing helper")
+	next, err := s.helperBase()
+	if err != nil || base == next || oldScope == s.PlaybackCacheScope("lossless") {
+		t.Fatalf("session was reused: %v", err)
+	}
+	if res, err := oldSession.HTTPClient().Get(base + "/status"); err == nil {
+		res.Body.Close()
+		t.Fatal("revoked session accepted a request")
 	}
 	res, err = s.StreamHTTPClient().Get(base + "/status")
 	if err != nil {
 		t.Fatal(err)
 	}
 	res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		t.Errorf("status with native engine: %d", res.StatusCode)
+	if res.StatusCode != http.StatusNotFound {
+		t.Errorf("obsolete private URL: %d", res.StatusCode)
+	}
+	res, err = s.StreamHTTPClient().Get(next + "/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusBadGateway {
+		t.Errorf("a legacy entry without a native session borrowed a different engine: %d", res.StatusCode)
+	}
+	s.storage.set(storefrontKey, "us")
+	if changed, err := s.helperBase(); err != nil || changed == next {
+		t.Fatalf("storefront change reused the session: %v", err)
 	}
 }
 
@@ -108,5 +129,25 @@ func TestSpeaksTheListenersLanguage(t *testing.T) {
 	defer i18n.SetLanguage(i18n.English)
 	if _, err := ts.Stream("pl.abc", ""); err == nil || !strings.Contains(err.Error(), "Apple Music 无法播放这首歌") {
 		t.Errorf("error %v", err)
+	}
+}
+
+// Replacing a login leaves its cache scope intact and retires the in-process host.
+func TestReopenRetiredPlaybackSession(t *testing.T) {
+	s := New(Options{DataDir: t.TempDir()})
+	defer s.Close()
+	first, err := s.playbackSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	next, err := s.playbackSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next == first || first.Scope() != next.Scope() || !next.Ready() {
+		t.Fatal("retired host was reused")
 	}
 }

@@ -91,6 +91,9 @@ type Player struct {
 
 	track      *music.Track
 	eng        *engine.Engine
+	owner      string
+	cancelLoad context.CancelFunc
+	crossfade  time.Duration
 	activation uint64        // the engine activation of the current track
 	out        *audio.Player // the active track's output, kept for fixtures and tests
 	info       *music.Stream // what the current track streams
@@ -134,6 +137,14 @@ func (p *Player) SetHTTPClient(client *http.Client) {
 func New(post func(func())) *Player {
 	p := &Player{post: post, at: -1, volume: 0.8}
 	p.eng = engine.NewEngine(engine.Events{
+		Error: func(ev engine.ErrorEvent) {
+			if ev.Token != 0 {
+				post(func() { p.interrupted(ev) })
+			}
+		},
+		Transitioned: func(ev engine.TransitionEvent) {
+			post(func() { p.transitioned(ev) })
+		},
 		Ended: func(ev engine.EndedEvent) {
 			post(func() {
 				if p.track != nil && ev.TrackID == p.track.ID && ev.Token == p.activation {
@@ -204,7 +215,28 @@ func (p *Player) announce(t *music.Track, artwork []byte) {
 	})
 }
 
+// interrupted stops at the failed song. Play retries with a new stream at
+// the last heard position, even for a queue that normally skips failures.
+func (p *Player) interrupted(ev engine.ErrorEvent) {
+	if p.track == nil || ev.Token == 0 || ev.Token != p.activation || ev.TrackID != p.track.ID || p.CheckAccount() {
+		return
+	}
+	p.stopped(music.StopOther)
+	p.pending = ev.Position
+	if isLiveStream(*p.track, p.info) {
+		p.pending = 0
+	}
+	p.playing, p.loading, p.awaiting = false, false, false
+	p.dropAhead()
+	p.stop()
+	p.err = i18n.T("Playback was interrupted. Press Play to retry.")
+	p.sync()
+}
+
 func (p *Player) ended() {
+	if p.CheckAccount() {
+		return
+	}
 	// At its end, as it ends, not as the next one starts.
 	p.stopped(music.StopEnded)
 	if p.repeat == RepeatOne {
@@ -512,6 +544,14 @@ func (p *Player) awaitMore() bool {
 // advanceAutoplay moves the first AutoPlay track onto the end of the queue and
 // plays it, if AutoPlay is active and has one ready.
 func (p *Player) advanceAutoplay() bool {
+	if !p.takeAutoplay() {
+		return false
+	}
+	p.load(len(p.order) - 1)
+	return true
+}
+
+func (p *Player) takeAutoplay() bool {
 	if !p.autoplayAllowed() || len(p.autoplay) == 0 {
 		return false
 	}
@@ -520,7 +560,6 @@ func (p *Player) advanceAutoplay() bool {
 	p.autoplayAsked = false
 	p.queue = append(slices.Clone(p.queue), tr)
 	p.order = append(slices.Clone(p.order), len(p.queue)-1)
-	p.load(len(p.order) - 1)
 	return true
 }
 
@@ -777,7 +816,7 @@ func (p *Player) refreshAhead() {
 	} else if key := p.engine().AheadKey(); key != "" {
 		// Still loading: it's asked for once the track has loaded, but what
 		// isn't next any more needn't wait there until then.
-		if t, ok := p.upNext(); !ok || key != aheadKey(t.ID, p.quality) {
+		if t, ok := p.upNext(); !ok || key != aheadKey(t.ID, p.quality, sourceScope(p.Source, p.quality)) {
 			p.dropAhead()
 		}
 	}
@@ -819,6 +858,9 @@ func (p *Player) ToggleShuffle() {
 		}
 		p.at = cur
 	}
+	// Shuffle also changes whether the next song plays at album loudness.
+	p.dropAhead()
+	p.refreshAhead()
 	p.notifyUI()
 }
 
@@ -975,7 +1017,7 @@ func (p *Player) TogglePlay() {
 	// Played again from its start, if it had ended, is a new play.
 	action := music.Resumed
 	state := p.engine().State()
-	if state.Ended || state.Duration > 0 && state.Position >= state.Duration-time.Second {
+	if state.Ended {
 		action = music.Started
 	}
 	if _, err := p.engine().Resume(); err != nil {
@@ -1047,7 +1089,15 @@ func (p *Player) Levels() ([Bands]float32, bool) { return p.engine().Levels() }
 // SetSpectrumActive toggles whether the engine captures spectrum data for visualizers.
 func (p *Player) SetSpectrumActive(active bool) { p.engine().SetSpectrumActive(active) }
 
+func (p *Player) cancelPending() {
+	if p.cancelLoad != nil {
+		p.cancelLoad()
+		p.cancelLoad = nil
+	}
+}
+
 func (p *Player) stop() {
+	p.cancelPending()
 	p.engine().Stop()
 	p.out, p.info, p.activation = nil, nil, 0
 }
@@ -1068,7 +1118,7 @@ func (p *Player) load(at int) {
 // recorder returns the source, if it wants to know what's played and a
 // track plays.
 func (p *Player) recorder() music.Recorder {
-	if p.track == nil {
+	if p.track == nil || p.owner != playbackOwner(p.Source) {
 		return nil
 	}
 	rec, _ := p.Source.(music.Recorder)
@@ -1135,6 +1185,13 @@ func (p *Player) Exit() {
 	audio.RestoreDevice()
 }
 
+// Close releases the device and decoders once the app has committed to quitting.
+func (p *Player) Close() {
+	p.gen++
+	p.cancelPending()
+	p.engine().Close()
+}
+
 // StopTelling tells the source what plays is done with, though it plays on,
 // and tells it no more of it: for a listener who turns their history off.
 // Heard is not told: it goes on hearing of the song, whose source drops
@@ -1159,6 +1216,7 @@ func (p *Player) loadSkipping(at, skipped, dir int, play bool, from time.Duratio
 	// Whatever was playing is over; those who ask for another say why first.
 	p.stopped(music.StopChanged)
 	p.stop()
+	p.owner = playbackOwner(src)
 	p.gen++
 	gen := p.gen
 	p.at = at
@@ -1173,13 +1231,19 @@ func (p *Player) loadSkipping(at, skipped, dir int, play bool, from time.Duratio
 
 	p.loadCover(gen, &t)
 	p.loadLyrics(gen, src, t)
-	quality := "high"
-	if p.Quality != nil {
-		quality = p.Quality()
-	}
+	quality := p.selectedQuality()
 	p.quality = quality
+	eng, scope := p.engine(), sourceScope(src, quality)
+	eng.SetCache(p.Cache)
+	ctx, cancel := context.WithCancel(context.Background())
+	p.cancelLoad = cancel
 	go func() {
-		info, h, err := p.open(src, t, quality)
+		key := aheadKey(t.ID, quality, scope)
+		h := eng.ClaimAhead(ctx, key)
+		var err error
+		if h == nil {
+			h, err = prepare(ctx, eng, src, t, quality, key, scope)
+		}
 		p.post(func() {
 			if gen != p.gen {
 				if h != nil {
@@ -1188,15 +1252,25 @@ func (p *Player) loadSkipping(at, skipped, dir int, play bool, from time.Duratio
 				return
 			}
 			p.loading = false
+			if p.owner != playbackOwner(p.Source) {
+				h.Close()
+				p.ReleaseAccount()
+				return
+			}
+			if quality != p.quality || scope != sourceScope(p.Source, p.quality) {
+				h.Close()
+				p.loadSkipping(at, skipped, dir, p.playing, p.pending)
+				return
+			}
 			if err != nil {
 				p.loadFailed(err, at, skipped, dir)
 				return
 			}
-			p.info = info
+			p.info = musicInfo(h.Info)
 			// Chosen as the song starts, and kept to its end: shuffle
 			// switched meanwhile changes the next song's, not this one's
 			// loudness.
-			h.AlbumLoudness = albumLoudness(t, p.shuffle, info)
+			h.AlbumLoudness = albumLoudness(t, p.shuffle, p.info)
 			from := p.pending
 			act, err := p.engine().Activate(h, engine.ActivationRequest{Position: p.pending, Paused: !p.playing})
 			if err != nil {
@@ -1298,50 +1372,6 @@ func errorText(err error) string {
 }
 
 var errNoSource = errors.New("player: no such source")
-
-// open opens track t's audio at quality through the engine: what was asked
-// for ahead of it, if that worked; what the cache keeps, without asking the
-// source again; or the stream the source resolves, which the cache keeps once
-// it has all come in. What failed ahead is asked for again: it may have been
-// a moment's.
-func (p *Player) open(src music.Source, t music.Track, quality string) (*music.Stream, *engine.TrackHandle, error) {
-	if src == nil {
-		return nil, nil, errNoSource
-	}
-	ctx := context.Background()
-	key := aheadKey(t.ID, quality)
-	p.engine().SetCache(p.Cache)
-	if h := p.engine().ClaimAhead(ctx, key); h != nil {
-		return musicInfo(h.Info), h, nil
-	}
-
-	// A cache probe has no URL: kept songs play without resolving them again,
-	// which is what lets them start at once and play offline. Live radio
-	// streams are never cached.
-	if !isLiveStream(t, nil) {
-		probe := trackRequest(t, quality, nil, key)
-		h, err := p.engine().OpenTrack(ctx, probe)
-		if err == nil {
-			return musicInfo(h.Info), h, nil
-		}
-		if !errors.Is(err, engine.ErrCacheMiss) {
-			return nil, nil, err
-		}
-	}
-
-	info, err := src.Stream(t.ID, quality)
-	if err != nil {
-		return nil, nil, err
-	}
-	if info == nil {
-		return nil, nil, music.ErrUnavailable
-	}
-	h, err := p.openResolved(ctx, t, quality, info)
-	if err != nil {
-		return nil, nil, err
-	}
-	return musicInfo(h.Info), h, nil
-}
 
 // Session is where playback was left, to pick up again.
 type Session struct {

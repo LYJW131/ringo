@@ -420,3 +420,18 @@ func shapeDiff(path string, a, b map[string]any) string {
 	}
 	return ""
 }
+
+// After an account change the previous listener's open play cannot be closed on the new token.
+func TestPlayHistoryIsBoundToTheListener(t *testing.T) {
+	ts, log := activitySource(t)
+	song := music.Track{ID: "1440763351", Duration: 300000}
+	ts.Played(music.PlayEvent{Action: music.Started, Track: song})
+	if got := log.take(t, ts); len(got) != 1 {
+		t.Fatal("missing start")
+	}
+	ts.storage.set(userTokenKey, "another")
+	ts.Played(music.PlayEvent{Action: music.Stopped, Track: song, Why: music.StopEnded, Position: time.Minute})
+	if got := log.take(t, ts); len(got) != 0 {
+		t.Fatal("previous play attributed to another listener")
+	}
+}

@@ -2,6 +2,7 @@ package applemusic
 
 import (
 	ambrowse "github.com/SyngUp/amcore-hiro-go/ampapi/browse"
+	"github.com/SyngUp/amcore-hiro-go/amsdk"
 
 	"ringo/internal/i18n"
 	"ringo/internal/music"
@@ -32,12 +33,8 @@ func (s *Source) charts(genre string) (*music.Browse, error) {
 		return nil, err
 	}
 	lang := s.language()
-	p, err := callBrowse(s, func(tok string) (*ambrowse.Page, error) {
-		return s.browseClient().Charts(s.ctx, sf, ambrowse.ChartsOptions{
-			Genre:          genre,
-			Language:       lang,
-			MediaUserToken: tok,
-		})
+	p, err := withMusicData(s, sf, func(data *amsdk.Data) (*ambrowse.Page, error) {
+		return data.Catalog().Charts(s.ctx, ambrowse.ChartsOptions{Genre: genre, Language: lang})
 	})
 	if err != nil {
 		return nil, err
@@ -105,12 +102,11 @@ func (s *Source) searchPage(term string) (*music.Browse, error) {
 		return nil, err
 	}
 	lang := s.language()
-	res, err := callBrowse(s, func(tok string) (ambrowse.SearchResult, error) {
-		return s.browseClient().Search(s.ctx, sf, term, ambrowse.SearchOptions{
-			ServerBubbles:  true,
-			Limit:          21,
-			Language:       lang,
-			MediaUserToken: tok,
+	res, err := withMusicData(s, sf, func(data *amsdk.Data) (ambrowse.SearchResult, error) {
+		return data.Catalog().Search(s.ctx, term, ambrowse.SearchOptions{
+			ServerBubbles: true,
+			Limit:         21,
+			Language:      lang,
 		})
 	})
 	if err != nil {
@@ -147,13 +143,12 @@ func (s *Source) searchMore(key, term, next string) (*music.Browse, error) {
 			return nil, err
 		}
 		lang := s.language()
-		res, err := callBrowse(s, func(tok string) (ambrowse.SearchResult, error) {
-			return s.browseClient().Search(s.ctx, sf, term, ambrowse.SearchOptions{
-				ServerBubbles:  true,
-				Groups:         []string{key},
-				Limit:          25,
-				Language:       lang,
-				MediaUserToken: tok,
+		res, err := withMusicData(s, sf, func(data *amsdk.Data) (ambrowse.SearchResult, error) {
+			return data.Catalog().Search(s.ctx, term, ambrowse.SearchOptions{
+				ServerBubbles: true,
+				Groups:        []string{key},
+				Limit:         25,
+				Language:      lang,
 			})
 		})
 		if err != nil {

@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SyngUp/amcore-hiro-go/amhelper"
 	_ "github.com/egoist/mygo/audio/aac" // AAC in MP4, as the player has it
 	"github.com/egoist/mygo/audio/mp4"
 
@@ -137,8 +138,8 @@ func TestLiveUploads(t *testing.T) {
 	if err != nil {
 		t.Fatalf("an uploaded song: %v", clean(err))
 	}
-	t.Logf("stream: %s, quality %s, %d bit/s, %.1f MB, through amhelper: %v", st.Type, st.Quality, st.BitRate, float64(st.Size)/1e6, strings.HasPrefix(st.URL, "http://127.0.0.1:"))
-	res, err := http.Get(st.URL)
+	t.Logf("stream: %s, quality %s, %d bit/s, %.1f MB, through amhelper: %v", st.Type, st.Quality, st.BitRate, float64(st.Size)/1e6, strings.HasPrefix(st.URL, "http://"+amhelper.InProcessHost+"/"))
+	res, err := s.StreamHTTPClient().Get(st.URL)
 	if err != nil {
 		t.Fatalf("its file: %v", clean(err))
 	}
@@ -171,7 +172,7 @@ func TestLiveUploads(t *testing.T) {
 	// Asked for again, it's kept.
 	t0 = time.Now()
 	if st, err = s.Stream(songs[0].ID, "high"); err == nil {
-		if res, err := http.Get(st.URL); err == nil {
+		if res, err := s.StreamHTTPClient().Get(st.URL); err == nil {
 			n, _ := io.Copy(io.Discard, res.Body)
 			res.Body.Close()
 			t.Logf("again: %.1f MB in %.1f s", float64(n)/1e6, time.Since(t0).Seconds())
@@ -184,7 +185,9 @@ func TestLiveUploads(t *testing.T) {
 	if err != nil {
 		t.Fatalf("another uploaded song: %v", clean(err))
 	}
-	r := &rangeFile{url: st.URL}
+	client := s.StreamHTTPClient()
+	client.Timeout = 2 * time.Minute
+	r := &rangeFile{url: st.URL, client: client}
 	head := make([]byte, 64<<10)
 	if _, err := r.ReadAt(head, 0); err != nil {
 		t.Fatalf("its start: %v", clean(err))
@@ -266,8 +269,8 @@ func clean(err error) string {
 	}
 	words := strings.Fields(err.Error())
 	for i, w := range words {
-		if j := strings.Index(w, "?"); j >= 0 && strings.Contains(w, "://") {
-			words[i] = w[:j] + "?…"
+		if strings.Contains(w, "://") {
+			words[i] = "<URL>"
 		}
 	}
 	return strings.Join(words, " ")
@@ -290,6 +293,7 @@ func topBoxes(b []byte) string {
 // rangeFile reads a file on the web by ranges, a quarter of a megabyte at a
 // time, as a file the decoder can seek in.
 type rangeFile struct {
+	client *http.Client
 	url    string
 	size   int64
 	pos    int64
@@ -305,7 +309,7 @@ func (r *rangeFile) chunk(i int64) ([]byte, error) {
 	}
 	req, _ := http.NewRequest("GET", r.url, nil)
 	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", i*rangeChunk, (i+1)*rangeChunk-1))
-	res, err := (&http.Client{Timeout: 2 * time.Minute}).Do(req)
+	res, err := r.client.Do(req)
 	if err != nil {
 		return nil, err
 	}

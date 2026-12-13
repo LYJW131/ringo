@@ -22,12 +22,14 @@ import (
 	"github.com/SyngUp/amcore-hiro-go/activity"
 	"github.com/SyngUp/amcore-hiro-go/amhelper"
 	"github.com/SyngUp/amcore-hiro-go/ampapi"
+	"github.com/SyngUp/amcore-hiro-go/amsdk"
 	amplayback "github.com/SyngUp/amcore-hiro-go/playback"
 	"ringo/internal/music"
 )
 
 // Options are what the app gives the source.
 type Options struct {
+	QualityPolicy amplayback.QualityPolicy
 	// DataDir is the source's own folder: storage.json, settings.json, the
 	// lossless/ cache and playlist covers.
 	DataDir string
@@ -90,9 +92,6 @@ type Source struct {
 	engineMu sync.Mutex
 	engine   *amcore.Manager
 
-	helperMu sync.Mutex
-	helper   helperServer
-
 	askMu     sync.Mutex
 	asking    int
 	lastAsked time.Time
@@ -136,8 +135,9 @@ type Source struct {
 	coverSem         chan struct{}
 	coverSaved       int
 
-	playbackMu sync.Mutex
-	playbackR  *amplayback.Resolver
+	playbackMu    sync.Mutex
+	playbackR     *amsdk.Session
+	qualityPolicy amplayback.QualityPolicy
 
 	qualityMu sync.Mutex
 	quality   *string
@@ -158,7 +158,9 @@ type Source struct {
 	subscribed *bool
 
 	// reporter is the shared play-activity state machine and sender.
-	reporter *activity.Reporter
+	reporterMu    sync.Mutex
+	reporterOwner string
+	reporter      *activity.Reporter
 }
 
 var (
@@ -176,6 +178,7 @@ func New(o Options) *Source {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Source{
 		dataDir:       o.DataDir,
+		qualityPolicy: o.QualityPolicy,
 		openURL:       o.OpenURL,
 		onCoversReady: o.OnCoversReady,
 		region:        o.Region,
@@ -204,7 +207,6 @@ func New(o Options) *Source {
 	s.client = &http.Client{
 		Transport: s.newHelperTransport(nil),
 	}
-	s.reporter = s.newReporter()
 	return s
 }
 
@@ -440,10 +442,15 @@ func (s *Source) Lyrics(id string) (*music.Lyrics, error) {
 }
 
 func (s *Source) Stream(id, quality string) (*music.Stream, error) {
+	return s.StreamContext(s.ctx, id, quality)
+}
+
+// StreamContext lets a queue change cancel a speculative resolution.
+func (s *Source) StreamContext(ctx context.Context, id, quality string) (*music.Stream, error) {
 	defer s.asked(false)()
 	// After the quality asked for is noted, which says how the songs coming up play.
 	defer s.playing(id)
-	return s.stream(id, quality)
+	return s.stream(ctx, id, quality)
 }
 
 func (s *Source) RenamePlaylist(id, name string) error {

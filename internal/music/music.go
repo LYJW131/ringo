@@ -4,6 +4,7 @@
 package music
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"time"
@@ -446,8 +447,13 @@ type Link struct {
 // Stream is audio the app plays itself: what a source of PlaybackStream
 // answers for a track.
 type Stream struct {
-	URL  string `json:"url"`
-	Type string `json:"type"` // m4a: ALAC or AAC in an MP4
+	CacheScope       string                                          `json:"-"`
+	Codec            string                                          `json:"codec,omitempty"`
+	RequestedQuality string                                          `json:"requestedQuality,omitempty"`
+	FallbackReason   playback.FallbackReason                         `json:"fallbackReason,omitempty"`
+	Refresh          func(context.Context) (*playback.Stream, error) `json:"-"`
+	URL              string                                          `json:"url"`
+	Type             string                                          `json:"type"` // m4a: ALAC or AAC in an MP4
 	// Quality says what the stream is. Played as a level of Qualities, it's
 	// the level it satisfies: the one asked for when it plays as that, or
 	// "high" where it fell back to AAC, so that a song asked for at Hi-Res

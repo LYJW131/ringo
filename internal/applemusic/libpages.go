@@ -7,6 +7,7 @@ import (
 
 	"github.com/SyngUp/amcore-hiro-go/ampapi"
 	ambrowse "github.com/SyngUp/amcore-hiro-go/ampapi/browse"
+	"github.com/SyngUp/amcore-hiro-go/amsdk"
 
 	"ringo/internal/i18n"
 	"ringo/internal/music"
@@ -19,8 +20,11 @@ import (
 func (s *Source) listenNow() (*music.Browse, error) {
 	tz := s.timezone()
 	lang := s.language()
-	p, err := callWithUserToken(s, func(tok string) (*ambrowse.Page, error) {
-		return s.browseClient().ListenNow(s.ctx, tok, ambrowse.ListenNowOptions{
+	if err := s.needAccount(); err != nil {
+		return nil, err
+	}
+	p, err := withMusicData(s, "", func(data *amsdk.Data) (*ambrowse.Page, error) {
+		return data.Home(s.ctx, ambrowse.ListenNowOptions{
 			Timezone: tz,
 			Language: lang,
 		})

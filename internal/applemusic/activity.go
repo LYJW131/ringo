@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/SyngUp/amcore-hiro-go/activity"
+	"github.com/SyngUp/amcore-hiro-go/amsdk"
 	"ringo/internal/music"
 )
 
@@ -28,9 +29,17 @@ func (s *Source) reporting() bool {
 // noteDuration notes a song's length, from the pages it was listed on, as
 // the app's word that it plays may come without one.
 func (s *Source) noteDuration(id string, ms int64) {
-	if s.reporter != nil {
-		s.reporter.NoteDuration(id, time.Duration(ms)*time.Millisecond)
+	if s.storage == nil || ms <= 0 || id == "" {
+		return
 	}
+	s.reporterMu.Lock()
+	if s.reporter == nil {
+		s.reporterOwner = s.PlaybackOwner()
+		s.reporter = s.newReporter(s.reporterOwner)
+	}
+	r := s.reporter
+	s.reporterMu.Unlock()
+	r.NoteDuration(id, time.Duration(ms)*time.Millisecond)
 }
 
 // uuid makes an account's stable local ID. It lived beside the old play
@@ -101,10 +110,15 @@ func activityRepeat(r music.RepeatMode) int {
 // Played is the player's word of what happens to the song that plays. It
 // answers at once: Apple is told in the background, in order.
 func (s *Source) Played(ev music.PlayEvent) {
-	if s.reporter == nil {
-		return
+	owner := s.PlaybackOwner()
+	s.reporterMu.Lock()
+	if s.reporter == nil || owner != s.reporterOwner {
+		s.reporterOwner = owner
+		s.reporter = s.newReporter(owner)
 	}
-	s.noteDuration(ev.Track.ID, ev.Track.Duration)
+	r := s.reporter
+	s.reporterMu.Unlock()
+	r.NoteDuration(ev.Track.ID, time.Duration(ev.Track.Duration)*time.Millisecond)
 	song := activity.Song{
 		ID:        ev.Track.ID,
 		Duration:  time.Duration(ev.Track.Duration) * time.Millisecond,
@@ -117,15 +131,15 @@ func (s *Source) Played(ev music.PlayEvent) {
 	}
 	switch ev.Action {
 	case music.Started:
-		s.reporter.Start(song, ev.Position, false)
+		r.Start(song, ev.Position, false)
 		s.ensurePlaybackLeaseAsync(ev.Track.ID)
 	case music.Resumed:
-		s.reporter.Resume(song, ev.Position)
+		r.Resume(song, ev.Position)
 		s.ensurePlaybackLeaseAsync(ev.Track.ID)
 	case music.Stopped:
-		s.reporter.End(ev.Track.ID, ev.Position, stopReason(ev.Why), song.Duration)
+		r.End(ev.Track.ID, ev.Position, stopReason(ev.Why), song.Duration)
 	case music.Sought:
-		s.reporter.Seek(ev.Track.ID, ev.From, ev.Position, song.Duration)
+		r.Seek(ev.Track.ID, ev.From, ev.Position, song.Duration)
 	}
 }
 
@@ -159,8 +173,11 @@ func (s *Source) ensurePlaybackLeaseAsync(trackID string) {
 // Flush waits, up to d, for what the player has said to be sent, for the
 // app to quit without losing the end of what plays.
 func (s *Source) Flush(d time.Duration) {
-	if s.reporter != nil {
-		s.reporter.Flush(d)
+	s.reporterMu.Lock()
+	r := s.reporter
+	s.reporterMu.Unlock()
+	if r != nil {
+		r.Flush(d)
 	}
 }
 
@@ -182,7 +199,7 @@ func (s *Source) lengthOf(id string) int64 {
 
 // newReporter makes the shared reporter. It is a method so tests can replace
 // the source's transport, endpoints and clock before the first event.
-func (s *Source) newReporter() *activity.Reporter {
+func (s *Source) newReporter(owner string) *activity.Reporter {
 	return activity.New(activity.Config{
 		HTTPClient:   s.client,
 		UserAgent:    userAgent,
@@ -192,12 +209,22 @@ func (s *Source) newReporter() *activity.Reporter {
 			return s.developerToken(false)
 		},
 		MediaUserToken: func(context.Context) (string, error) {
-			return s.userToken(), nil
+			if s.PlaybackOwner() != owner {
+				return "", amsdk.ErrStaleAccount
+			}
+			token := s.userToken()
+			if s.PlaybackOwner() != owner {
+				return "", amsdk.ErrStaleAccount
+			}
+			return token, nil
 		},
 		Storefront: func(context.Context) (string, error) {
+			if s.PlaybackOwner() != owner {
+				return "", amsdk.ErrStaleAccount
+			}
 			return s.storefront()
 		},
-		Enabled: s.reporting,
+		Enabled: func() bool { return s.reporting() && s.PlaybackOwner() == owner },
 		Duration: func(_ context.Context, id string) time.Duration {
 			return time.Duration(s.lengthOf(id)) * time.Millisecond
 		},
