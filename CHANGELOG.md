@@ -2,6 +2,22 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.3.2]
+
+[English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.3.1...v1.3.2)
+
+### English
+
+- Eliminated multi-second buffering on uncached tracks by restoring the catalog `enhancedHls` fast path (skipping `subPlaybackDispatch` whenever the catalog manifest already satisfies the requested quality), warming Apple's global FairPlay prefetch key on session start, and streaming the opening audio segment immediately while per-song FairPlay keys finish in parallel (`amcore-hiro-go v1.5.3`).
+- Fixed a cache regression introduced in `v1.3.0` where 44.1/48 kHz lossless tracks re-downloaded on every replay when Hi-Res Lossless was selected (`amcore-hiro-go/player v1.3.1`), automatically reusing and backfilling existing cached lossless files as well.
+- Prevented background browse-ahead warming from delaying manual track selection: speculative requests now run at background priority, cancel promptly when superseded by a foreground play, never leak `ahead=1` into cached stream URLs, and share Ringo's warmed CDN edge transport.
+
+### 简体中文
+
+- 彻底解决未命中缓存歌曲起播慢、反复卡在「正在缓冲…」的问题：恢复目录 `enhancedHls` 快路径（目录清单满足所选音质时直接跳过 `subPlaybackDispatch`），在会话初始化时异步预热全局 FairPlay 预取密钥，并允许首段音频立即流式起播、单曲密钥在后台并行补齐（升级至 `amcore-hiro-go v1.5.3`）。
+- 修复 `v1.3.0` 引入的缓存失效回归：偏好设为高解析度无损时，44.1/48 kHz 普通无损曲目重播将直接命中本地磁盘缓存而不再重复下载，并自动复用与回填旧版已有缓存（升级至 `amcore-hiro-go/player v1.3.1`）。
+- 消除后台预热拖慢前台点播的问题：后台预热统一降为低优先级，前台点播同一首歌时立即取消并接管慢速预热，不再将 `ahead=1` 写入缓存流 URL，同时复用 Ringo 已预热的 CDN 连接池。
+
 ## [1.3.1]
 
 [English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.3.0...v1.3.1)
