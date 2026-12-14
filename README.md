@@ -109,6 +109,8 @@ go test ./...
 
 ### 原生播放实测
 
+[冷缓存起播回归报告](docs/performance/2026-12-14-cold-start/README.md) 对比了 v0.3.11 至 v1.3.2 的九个正式版，附五个关键版本的 600 次交错实测记录和离线复算方法。
+
 将环境变量 `APPLE_MUSIC_NATIVE_DIR` 指向一个已有的单账户会话目录，里面应包含 `device.json` 和 `session.json`。以下用例只读取这两份文件的临时副本，关闭收听历史，不登录或置备设备。测试会访问 Apple Music 并读取音频。
 
 ```bash

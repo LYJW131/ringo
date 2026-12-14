@@ -109,6 +109,8 @@ Every push to `main` and every pull request runs [Test](.github/workflows/test.y
 
 ### Checking native playback
 
+The [cold-cache playback report (in Chinese)](docs/performance/2026-12-14-cold-start/README.md) compares nine releases from v0.3.11 through v1.3.2. It includes timings for 600 interleaved starts across five releases and an offline tool to reproduce the results.
+
 Point `APPLE_MUSIC_NATIVE_DIR` at an existing single-account session directory containing `device.json` and `session.json`. These tests use temporary copies with listening history off. They read audio from Apple Music without initiating login or provisioning.
 
 ```bash

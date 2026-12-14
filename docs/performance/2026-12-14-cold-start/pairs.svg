@@ -1,0 +1,286 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="787" viewBox="0 0 960 787" role="img" aria-labelledby="title desc" font-family="Arial, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" fill="#172739">
+<title id="title">逐曲比较 v1.3.1 和 v1.3.2 的起播时间</title>
+<desc id="desc">每个点是同一首歌同一轮两版的起播时间差。以秒为单位，零线右侧是新版更快。右边列出两个版本各自的中位数及新版更快的次数。</desc>
+<rect width="960" height="787" fill="#ffffff"/>
+<text x="26" y="40" font-size="25" font-weight="700">换到 v1.3.2，每首歌少等多久？</text>
+<text x="933" y="39" font-size="16" text-anchor="end" fill="#516478">120 组配对   /   秒</text>
+<text x="27" y="77" font-size="16" fill="#516478">每点一组，差值 = v1.3.1 − v1.3.2</text>
+<circle cx="365" cy="72" r="4.5" fill="#b2530f"/>
+<text x="378" y="77" font-size="16" fill="#516478">新版更慢</text>
+<circle cx="485" cy="72" r="4.5" fill="#008378"/>
+<text x="498" y="77" font-size="16" fill="#516478">新版更快</text>
+<text x="933" y="77" font-size="16" text-anchor="end" fill="#516478">右侧两列时间均为中位数</text>
+<text x="26" y="112" font-size="16" font-weight="700" fill="#516478">曲目</text>
+<text x="757" y="112" font-size="16" font-weight="700" text-anchor="end" fill="#516478">v1.3.1</text>
+<text x="840" y="112" font-size="16" font-weight="700" text-anchor="end" fill="#516478">v1.3.2</text>
+<text x="932" y="112" font-size="16" font-weight="700" text-anchor="end" fill="#516478">新版更快</text>
+<text x="247" y="112" font-size="15" text-anchor="middle" fill="#516478">−5</text>
+<text x="287.9" y="112" font-size="15" text-anchor="middle" fill="#516478">−4</text>
+<text x="328.8" y="112" font-size="15" text-anchor="middle" fill="#516478">−3</text>
+<text x="369.7" y="112" font-size="15" text-anchor="middle" fill="#516478">−2</text>
+<text x="410.6" y="112" font-size="15" text-anchor="middle" fill="#516478">−1</text>
+<text x="451.5" y="112" font-size="15" font-weight="700" text-anchor="middle">0</text>
+<text x="492.4" y="112" font-size="15" text-anchor="middle" fill="#516478">+1</text>
+<text x="533.3" y="112" font-size="15" text-anchor="middle" fill="#516478">+2</text>
+<text x="574.2" y="112" font-size="15" text-anchor="middle" fill="#516478">+3</text>
+<text x="615.1" y="112" font-size="15" text-anchor="middle" fill="#516478">+4</text>
+<text x="656" y="112" font-size="15" text-anchor="middle" fill="#516478">+5</text>
+<path d="M25 124L935 124" fill="none" stroke="#d9e2eb" stroke-width="1"/>
+<rect x="15" y="125" width="930" height="31" rx="3" fill="#f1f5f9"/>
+<text x="26" y="146" font-size="15" font-weight="700" fill="#516478">44.1 kHz  /  16 bit</text>
+<path d="M247 156L247 328" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M287.9 156L287.9 328" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M328.8 156L328.8 328" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M369.7 156L369.7 328" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M410.6 156L410.6 328" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M451.5 156L451.5 328" fill="none" stroke="#8295a5" stroke-width="1.7"/>
+<path d="M492.4 156L492.4 328" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M533.3 156L533.3 328" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M574.2 156L574.2 328" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M615.1 156L615.1 328" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M656 156L656 328" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<g id="track-1490256995">
+<title>夜に駆ける · 8/10 组更快 · 配对差值中位数 0.75 秒</title>
+<text x="26" y="183.5" font-size="17">夜に駆ける</text>
+<text x="757" y="183.5" font-size="18" text-anchor="end" fill="#516478">1.96</text>
+<text x="840" y="183.5" font-size="18" font-weight="700" text-anchor="end">1.62</text>
+<text x="932" y="183.5" font-size="17" text-anchor="end">8 / 10</text>
+<circle cx="376.24" cy="177.5" r="4.2" fill="#b2530f" opacity=".82"/>
+<circle cx="445.49" cy="177.5" r="4.2" fill="#b2530f" opacity=".82"/>
+<circle cx="453.91" cy="173.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="474.4" cy="177.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="480.05" cy="169.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="484.02" cy="181.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="490.76" cy="173.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="499.68" cy="177.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="542.09" cy="177.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="555.35" cy="177.5" r="4.2" fill="#008378" opacity=".82"/>
+<path d="M24 199L935 199" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+</g>
+<g id="track-1446781787">
+<title>マリーゴールド · 10/10 组更快 · 配对差值中位数 0.74 秒</title>
+<text x="26" y="226.5" font-size="17">マリーゴールド</text>
+<text x="757" y="226.5" font-size="18" text-anchor="end" fill="#516478">2.16</text>
+<text x="840" y="226.5" font-size="18" font-weight="700" text-anchor="end">1.48</text>
+<text x="932" y="226.5" font-size="17" text-anchor="end">10 / 10</text>
+<circle cx="451.79" cy="220.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="452.4" cy="208.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="475.22" cy="220.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="476.41" cy="208.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="480.7" cy="228.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="483.16" cy="216.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="491.91" cy="220.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="497.31" cy="212.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="497.92" cy="228.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="508.6" cy="220.5" r="4.2" fill="#008378" opacity=".82"/>
+<path d="M24 242L935 242" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+</g>
+<g id="track-1626392364">
+<title>新時代 · 10/10 组更快 · 配对差值中位数 1.18 秒</title>
+<text x="26" y="269.5" font-size="17">新時代</text>
+<text x="757" y="269.5" font-size="18" text-anchor="end" fill="#516478">2.57</text>
+<text x="840" y="269.5" font-size="18" font-weight="700" text-anchor="end">1.28</text>
+<text x="932" y="269.5" font-size="17" text-anchor="end">10 / 10</text>
+<circle cx="457.43" cy="263.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="470.85" cy="263.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="483.73" cy="263.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="491.83" cy="259.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="495.84" cy="271.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="503.57" cy="263.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="508.11" cy="255.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="509.33" cy="271.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="509.41" cy="263.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="510.81" cy="251.5" r="4.2" fill="#008378" opacity=".82"/>
+<path d="M24 285L935 285" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+</g>
+<g id="track-1648876333">
+<title>ただ君に晴れ · 7/10 组更快 · 配对差值中位数 0.86 秒</title>
+<text x="26" y="312.5" font-size="17">ただ君に晴れ</text>
+<text x="757" y="312.5" font-size="18" text-anchor="end" fill="#516478">2.60</text>
+<text x="840" y="312.5" font-size="18" font-weight="700" text-anchor="end">1.53</text>
+<text x="932" y="312.5" font-size="17" text-anchor="end">7 / 10</text>
+<circle cx="277.1" cy="306.5" r="4.2" fill="#b2530f" opacity=".82"/>
+<circle cx="344.26" cy="306.5" r="4.2" fill="#b2530f" opacity=".82"/>
+<circle cx="391.25" cy="306.5" r="4.2" fill="#b2530f" opacity=".82"/>
+<circle cx="452.36" cy="306.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="484.34" cy="306.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="488.8" cy="298.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="491.21" cy="314.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="521.23" cy="306.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="531.79" cy="306.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="605.86" cy="306.5" r="4.2" fill="#008378" opacity=".82"/>
+<path d="M24 328L935 328" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+</g>
+<rect x="15" y="329" width="930" height="31" rx="3" fill="#f1f5f9"/>
+<text x="26" y="350" font-size="15" font-weight="700" fill="#516478">48 kHz  /  24 bit</text>
+<path d="M247 360L247 532" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M287.9 360L287.9 532" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M328.8 360L328.8 532" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M369.7 360L369.7 532" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M410.6 360L410.6 532" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M451.5 360L451.5 532" fill="none" stroke="#8295a5" stroke-width="1.7"/>
+<path d="M492.4 360L492.4 532" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M533.3 360L533.3 532" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M574.2 360L574.2 532" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M615.1 360L615.1 532" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M656 360L656 532" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<g id="track-1756682518">
+<title>つよがるガール (feat. もっさ) · 9/10 组更快 · 配对差值中位数 1.18 秒</title>
+<text x="26" y="387.5" font-size="17" font-weight="700">つよがるガール</text>
+<text x="757" y="387.5" font-size="18" text-anchor="end" fill="#516478">2.96</text>
+<text x="840" y="387.5" font-size="18" font-weight="700" text-anchor="end">1.49</text>
+<text x="932" y="387.5" font-size="17" text-anchor="end">9 / 10</text>
+<circle cx="434.4" cy="381.5" r="4.2" fill="#b2530f" opacity=".82"/>
+<circle cx="458.04" cy="381.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="473.75" cy="381.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="476.98" cy="369.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="495.06" cy="381.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="504.26" cy="381.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="508.02" cy="369.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="519.43" cy="381.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="520.01" cy="369.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="531.09" cy="381.5" r="4.2" fill="#008378" opacity=".82"/>
+<path d="M24 403L935 403" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+</g>
+<g id="track-1657318882">
+<title>忘れてやらない · 9/10 组更快 · 配对差值中位数 1.18 秒</title>
+<text x="26" y="430.5" font-size="17">忘れてやらない</text>
+<text x="757" y="430.5" font-size="18" text-anchor="end" fill="#516478">2.61</text>
+<text x="840" y="430.5" font-size="18" font-weight="700" text-anchor="end">1.25</text>
+<text x="932" y="430.5" font-size="17" text-anchor="end">9 / 10</text>
+<circle cx="441.23" cy="424.5" r="4.2" fill="#b2530f" opacity=".82"/>
+<circle cx="466.14" cy="424.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="482.67" cy="424.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="483.77" cy="412.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="496.45" cy="424.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="502.99" cy="416.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="509.01" cy="424.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="524.34" cy="424.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="525.77" cy="412.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="630.15" cy="424.5" r="4.2" fill="#008378" opacity=".82"/>
+<path d="M24 446L935 446" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+</g>
+<g id="track-1711411579">
+<title>花になって - Be a flower · 9/10 组更快 · 配对差值中位数 1.38 秒</title>
+<text x="26" y="473.5" font-size="17">花になって</text>
+<text x="757" y="473.5" font-size="18" text-anchor="end" fill="#516478">2.99</text>
+<text x="840" y="473.5" font-size="18" font-weight="700" text-anchor="end">1.30</text>
+<text x="932" y="473.5" font-size="17" text-anchor="end">9 / 10</text>
+<circle cx="439.76" cy="467.5" r="4.2" fill="#b2530f" opacity=".82"/>
+<circle cx="452.24" cy="467.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="462.13" cy="467.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="481.6" cy="467.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="495.14" cy="467.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="520.99" cy="467.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="521.15" cy="455.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="543.36" cy="467.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="544.59" cy="455.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="548.8" cy="475.5" r="4.2" fill="#008378" opacity=".82"/>
+<path d="M24 489L935 489" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+</g>
+<g id="track-1628261505">
+<title>ミックスナッツ · 10/10 组更快 · 配对差值中位数 1.12 秒</title>
+<text x="26" y="516.5" font-size="17">ミックスナッツ</text>
+<text x="757" y="516.5" font-size="18" text-anchor="end" fill="#516478">2.86</text>
+<text x="840" y="516.5" font-size="18" font-weight="700" text-anchor="end">1.64</text>
+<text x="932" y="516.5" font-size="17" text-anchor="end">10 / 10</text>
+<circle cx="459.97" cy="510.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="460.87" cy="498.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="482.13" cy="510.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="490.44" cy="506.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="495.55" cy="514.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="499.23" cy="502.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="525.86" cy="510.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="528.11" cy="498.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="575.18" cy="510.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="589.78" cy="510.5" r="4.2" fill="#008378" opacity=".82"/>
+<path d="M24 532L935 532" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+</g>
+<rect x="15" y="533" width="930" height="31" rx="3" fill="#f1f5f9"/>
+<text x="26" y="554" font-size="15" font-weight="700" fill="#516478">96 kHz  /  24 bit</text>
+<path d="M247 564L247 736" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M287.9 564L287.9 736" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M328.8 564L328.8 736" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M369.7 564L369.7 736" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M410.6 564L410.6 736" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M451.5 564L451.5 736" fill="none" stroke="#8295a5" stroke-width="1.7"/>
+<path d="M492.4 564L492.4 736" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M533.3 564L533.3 736" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M574.2 564L574.2 736" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M615.1 564L615.1 736" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<path d="M656 564L656 736" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<g id="track-1679278167">
+<title>アイドル · 10/10 组更快 · 配对差值中位数 0.96 秒</title>
+<text x="26" y="591.5" font-size="17">アイドル</text>
+<text x="757" y="591.5" font-size="18" text-anchor="end" fill="#516478">3.11</text>
+<text x="840" y="591.5" font-size="18" font-weight="700" text-anchor="end">1.59</text>
+<text x="932" y="591.5" font-size="17" text-anchor="end">10 / 10</text>
+<circle cx="472.73" cy="585.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="479.76" cy="577.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="483.36" cy="589.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="487.9" cy="581.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="489.21" cy="597.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="492.11" cy="573.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="492.32" cy="589.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="524.14" cy="585.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="539.88" cy="585.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="587.37" cy="585.5" r="4.2" fill="#008378" opacity=".82"/>
+<path d="M24 607L935 607" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+</g>
+<g id="track-1795905600">
+<title>怪獣 · 9/10 组更快 · 配对差值中位数 0.83 秒</title>
+<text x="26" y="634.5" font-size="17">怪獣</text>
+<text x="757" y="634.5" font-size="18" text-anchor="end" fill="#516478">2.67</text>
+<text x="840" y="634.5" font-size="18" font-weight="700" text-anchor="end">1.84</text>
+<text x="932" y="634.5" font-size="17" text-anchor="end">9 / 10</text>
+<circle cx="430.68" cy="628.5" r="4.2" fill="#b2530f" opacity=".82"/>
+<circle cx="464.1" cy="628.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="465.73" cy="616.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="473.83" cy="628.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="480.95" cy="620.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="489.86" cy="628.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="514.57" cy="628.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="523.44" cy="624.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="527.16" cy="636.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="529.13" cy="616.5" r="4.2" fill="#008378" opacity=".82"/>
+<path d="M24 650L935 650" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+</g>
+<g id="track-1739088799">
+<title>ライラック · 7/10 组更快 · 配对差值中位数 0.73 秒</title>
+<text x="26" y="677.5" font-size="17">ライラック</text>
+<text x="757" y="677.5" font-size="18" text-anchor="end" fill="#516478">2.21</text>
+<text x="840" y="677.5" font-size="18" font-weight="700" text-anchor="end">1.61</text>
+<text x="932" y="677.5" font-size="17" text-anchor="end">7 / 10</text>
+<circle cx="423.52" cy="671.5" r="4.2" fill="#b2530f" opacity=".82"/>
+<circle cx="439.56" cy="671.5" r="4.2" fill="#b2530f" opacity=".82"/>
+<circle cx="446.96" cy="663.5" r="4.2" fill="#b2530f" opacity=".82"/>
+<circle cx="461.81" cy="671.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="468.96" cy="663.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="493.87" cy="671.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="499.68" cy="663.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="501.52" cy="679.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="506.06" cy="671.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="509.5" cy="659.5" r="4.2" fill="#008378" opacity=".82"/>
+<path d="M24 693L935 693" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+</g>
+<g id="track-1692289314">
+<title>青のすみか · 9/10 组更快 · 配对差值中位数 0.77 秒</title>
+<text x="26" y="720.5" font-size="17">青のすみか</text>
+<text x="757" y="720.5" font-size="18" text-anchor="end" fill="#516478">3.04</text>
+<text x="840" y="720.5" font-size="18" font-weight="700" text-anchor="end">1.76</text>
+<text x="932" y="720.5" font-size="17" text-anchor="end">9 / 10</text>
+<circle cx="436.78" cy="714.5" r="4.2" fill="#b2530f" opacity=".82"/>
+<circle cx="470.64" cy="714.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="471.99" cy="702.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="474.49" cy="726.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="474.81" cy="710.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="491.17" cy="714.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="499.23" cy="706.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="507.08" cy="714.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="509.99" cy="702.5" r="4.2" fill="#008378" opacity=".82"/>
+<circle cx="601.32" cy="714.5" r="4.2" fill="#008378" opacity=".82"/>
+<path d="M24 736L935 736" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+</g>
+<text x="26" y="768" font-size="16" fill="#516478">同一组内用同一首歌、同一音质，零线右侧表示节省的秒数。</text>
+<text x="932" y="768" font-size="15" text-anchor="end" fill="#516478">Linux  /  JP  /  ALAC</text>
+</svg>

@@ -1,0 +1,448 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="946" viewBox="0 0 960 946" role="img" aria-labelledby="title desc" font-family="Arial, 'PingFang SC', 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif" fill="#172739">
+<title id="title">九个正式版的冷缓存起播耗时</title>
+<desc id="desc">每个点是一次从切歌指令到输出首个信号块的实测，横轴为秒。点从上到下按 44.1、48、96 kHz 排列。竖线是该行中位数，耗时越短越好。每版 12 次。v0.3.11 中位数 1.73 秒，v1.0.0 中位数 2.71 秒，v1.0.1 中位数 2.66 秒，v1.1.0 中位数 3.05 秒，v1.2.0 中位数 3.42 秒，v1.2.1 中位数 2.93 秒，v1.3.0 中位数 2.91 秒，v1.3.1 中位数 2.88 秒，v1.3.2 中位数 1.72 秒。下方另列同期三版交错复测，v1.3.2 的 12 次在两处展示。</desc>
+<rect width="960" height="946" fill="#ffffff"/>
+<text x="26" y="41" font-size="25" font-weight="700">九个正式版的冷缓存起播耗时</text>
+<text x="931" y="40" font-size="16" text-anchor="end" fill="#516478">每版 12 次   /   108 次实测   /   秒</text>
+<circle cx="32" cy="73" r="5" fill="#215fbc"/>
+<text x="46" y="79" font-size="16" fill="#516478">夜に駆ける</text>
+<circle cx="164" cy="73" r="5" fill="#b2530f"/>
+<text x="178" y="79" font-size="16" fill="#516478">つよがるガール</text>
+<circle cx="330" cy="73" r="5" fill="#008378"/>
+<text x="344" y="79" font-size="16" fill="#516478">アイドル</text>
+<path d="M615 64L615 81" fill="none" stroke="#172739" stroke-width="3.8"/>
+<text x="627" y="79" font-size="16" fill="#516478">中位数</text>
+<text x="931" y="79" font-size="16" text-anchor="end" fill="#516478">每点一次，越靠左越快</text>
+<g id="overview">
+<text x="27" y="118" font-size="16" font-weight="700" fill="#516478">版本</text>
+<text x="758" y="118" font-size="16" font-weight="700" text-anchor="end" fill="#516478">中位数</text>
+<text x="838" y="118" font-size="16" font-weight="700" text-anchor="end" fill="#516478">P90</text>
+<text x="925" y="118" font-size="16" font-weight="700" text-anchor="end" fill="#516478">最慢</text>
+<rect x="12" y="578" width="936" height="56" rx="6" fill="#edf8f6"/>
+<path d="M163 130L163 634" fill="none" stroke="#d9e2eb" stroke-width="1"/>
+<text x="163" y="118" font-size="15" text-anchor="middle" fill="#516478">0</text>
+<path d="M220.56 130L220.56 634" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="220.56" y="118" font-size="15" text-anchor="middle" fill="#516478">1</text>
+<path d="M278.11 130L278.11 634" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="278.11" y="118" font-size="15" text-anchor="middle" fill="#516478">2</text>
+<path d="M335.67 130L335.67 634" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="335.67" y="118" font-size="15" text-anchor="middle" fill="#516478">3</text>
+<path d="M393.22 130L393.22 634" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="393.22" y="118" font-size="15" text-anchor="middle" fill="#516478">4</text>
+<path d="M450.78 130L450.78 634" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="450.78" y="118" font-size="15" text-anchor="middle" fill="#516478">5</text>
+<path d="M508.33 130L508.33 634" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="508.33" y="118" font-size="15" text-anchor="middle" fill="#516478">6</text>
+<path d="M565.89 130L565.89 634" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="565.89" y="118" font-size="15" text-anchor="middle" fill="#516478">7</text>
+<path d="M623.44 130L623.44 634" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="623.44" y="118" font-size="15" text-anchor="middle" fill="#516478">8</text>
+<path d="M681 130L681 634" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="681" y="118" font-size="15" text-anchor="middle" fill="#516478">9</text>
+<g id="overview-v0-3-11">
+<title>v0.3.11 · 12 次 · 中位数 1.73 秒 · P90 2.19 秒</title>
+<path d="M23 130L935 130" fill="none" stroke="#d9e2eb" stroke-width="1"/>
+<text x="27" y="164" font-size="18" font-weight="700">v0.3.11</text>
+<text x="758" y="165" font-size="21" font-weight="700" text-anchor="end">1.73</text>
+<text x="838" y="165" font-size="18" text-anchor="end" fill="#516478">2.19</text>
+<text x="925" y="165" font-size="18" text-anchor="end" fill="#516478">3.08</text>
+<path d="M211.52 145L289.16 145" fill="none" stroke="#215fbc" stroke-width="1.3" opacity=".25"/>
+<g fill="#215fbc" fill-opacity="0.82">
+<circle cx="211.52" cy="145" r="4.1"/>
+<circle cx="220.15" cy="145" r="4.1"/>
+<circle cx="281.91" cy="145" r="4.1"/>
+<circle cx="289.16" cy="145" r="4.1"/>
+</g>
+<path d="M227.17 158L289.16 158" fill="none" stroke="#b2530f" stroke-width="1.3" opacity=".25"/>
+<g fill="#b2530f" fill-opacity="0.82">
+<circle cx="227.17" cy="158" r="4.1"/>
+<circle cx="256.93" cy="158" r="4.1"/>
+<circle cx="267.98" cy="158" r="4.1"/>
+<circle cx="289.16" cy="158" r="4.1"/>
+</g>
+<path d="M233.28 171L340.44 171" fill="none" stroke="#008378" stroke-width="1.3" opacity=".25"/>
+<g fill="#008378" fill-opacity="0.82">
+<circle cx="233.28" cy="171" r="4.1"/>
+<circle cx="256.3" cy="171" r="4.1"/>
+<circle cx="287.95" cy="171" r="4.1"/>
+<circle cx="340.44" cy="171" r="4.1"/>
+</g>
+<path d="M262.46 136.5L262.46 179.5" fill="none" stroke="#ffffff" stroke-width="6.5" stroke-linecap="round"/>
+<path d="M262.46 136.5L262.46 179.5" fill="none" stroke="#172739" stroke-width="3.5" stroke-linecap="round"/>
+</g>
+<g id="overview-v1-0-0">
+<title>v1.0.0 · 12 次 · 中位数 2.71 秒 · P90 4.20 秒</title>
+<path d="M23 186L935 186" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="27" y="220" font-size="18" font-weight="700">v1.0.0</text>
+<text x="758" y="221" font-size="21" font-weight="700" text-anchor="end">2.71</text>
+<text x="838" y="221" font-size="18" text-anchor="end" fill="#516478">4.20</text>
+<text x="925" y="221" font-size="18" text-anchor="end" fill="#516478">4.47</text>
+<path d="M283.29 201L420.5 201" fill="none" stroke="#215fbc" stroke-width="1.3" opacity=".25"/>
+<g fill="#215fbc" fill-opacity="0.82">
+<circle cx="283.29" cy="201" r="4.1"/>
+<circle cx="314.03" cy="201" r="4.1"/>
+<circle cx="349.19" cy="201" r="4.1"/>
+<circle cx="420.5" cy="201" r="4.1"/>
+</g>
+<path d="M268.61 214L347.18 214" fill="none" stroke="#b2530f" stroke-width="1.3" opacity=".25"/>
+<g fill="#b2530f" fill-opacity="0.82">
+<circle cx="268.61" cy="214" r="4.1"/>
+<circle cx="302.34" cy="214" r="4.1"/>
+<circle cx="324.1" cy="214" r="4.1"/>
+<circle cx="347.18" cy="214" r="4.1"/>
+</g>
+<path d="M264.82 227L404.85 227" fill="none" stroke="#008378" stroke-width="1.3" opacity=".25"/>
+<g fill="#008378" fill-opacity="0.82">
+<circle cx="264.82" cy="227" r="4.1"/>
+<circle cx="298.37" cy="227" r="4.1"/>
+<circle cx="348.39" cy="227" r="4.1"/>
+<circle cx="404.85" cy="227" r="4.1"/>
+</g>
+<path d="M319.06 192.5L319.06 235.5" fill="none" stroke="#ffffff" stroke-width="6.5" stroke-linecap="round"/>
+<path d="M319.06 192.5L319.06 235.5" fill="none" stroke="#172739" stroke-width="3.5" stroke-linecap="round"/>
+</g>
+<g id="overview-v1-0-1">
+<title>v1.0.1 · 12 次 · 中位数 2.66 秒 · P90 3.65 秒</title>
+<path d="M23 242L935 242" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="27" y="276" font-size="18" font-weight="700">v1.0.1</text>
+<text x="758" y="277" font-size="21" font-weight="700" text-anchor="end">2.66</text>
+<text x="838" y="277" font-size="18" text-anchor="end" fill="#516478">3.65</text>
+<text x="925" y="277" font-size="18" text-anchor="end" fill="#516478">4.57</text>
+<path d="M257.51 257L373.19 257" fill="none" stroke="#215fbc" stroke-width="1.3" opacity=".25"/>
+<g fill="#215fbc" fill-opacity="0.82">
+<circle cx="257.51" cy="257" r="4.1"/>
+<circle cx="304.13" cy="257" r="4.1"/>
+<circle cx="328.41" cy="257" r="4.1"/>
+<circle cx="373.19" cy="257" r="4.1"/>
+</g>
+<path d="M259.69 270L352.93 270" fill="none" stroke="#b2530f" stroke-width="1.3" opacity=".25"/>
+<g fill="#b2530f" fill-opacity="0.82">
+<circle cx="259.69" cy="270" r="4.1"/>
+<circle cx="262.74" cy="266.7" r="4.1"/>
+<circle cx="296.18" cy="270" r="4.1"/>
+<circle cx="352.93" cy="270" r="4.1"/>
+</g>
+<path d="M281.1 283L426.2 283" fill="none" stroke="#008378" stroke-width="1.3" opacity=".25"/>
+<g fill="#008378" fill-opacity="0.82">
+<circle cx="281.1" cy="283" r="4.1"/>
+<circle cx="332.33" cy="283" r="4.1"/>
+<circle cx="358.8" cy="283" r="4.1"/>
+<circle cx="426.2" cy="283" r="4.1"/>
+</g>
+<path d="M316.27 248.5L316.27 291.5" fill="none" stroke="#ffffff" stroke-width="6.5" stroke-linecap="round"/>
+<path d="M316.27 248.5L316.27 291.5" fill="none" stroke="#172739" stroke-width="3.5" stroke-linecap="round"/>
+</g>
+<g id="overview-v1-1-0">
+<title>v1.1.0 · 12 次 · 中位数 3.05 秒 · P90 3.96 秒</title>
+<path d="M23 298L935 298" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="27" y="332" font-size="18" font-weight="700">v1.1.0</text>
+<text x="758" y="333" font-size="21" font-weight="700" text-anchor="end">3.05</text>
+<text x="838" y="333" font-size="18" text-anchor="end" fill="#516478">3.96</text>
+<text x="925" y="333" font-size="18" text-anchor="end" fill="#516478">4.86</text>
+<path d="M316.16 313L342.52 313" fill="none" stroke="#215fbc" stroke-width="1.3" opacity=".25"/>
+<g fill="#215fbc" fill-opacity="0.82">
+<circle cx="316.16" cy="313" r="4.1"/>
+<circle cx="317.31" cy="309.7" r="4.1"/>
+<circle cx="335.15" cy="313" r="4.1"/>
+<circle cx="342.52" cy="313" r="4.1"/>
+</g>
+<path d="M278.11 326L391.09 326" fill="none" stroke="#b2530f" stroke-width="1.3" opacity=".25"/>
+<g fill="#b2530f" fill-opacity="0.82">
+<circle cx="278.11" cy="326" r="4.1"/>
+<circle cx="297.74" cy="326" r="4.1"/>
+<circle cx="341.65" cy="326" r="4.1"/>
+<circle cx="391.09" cy="326" r="4.1"/>
+</g>
+<path d="M300.15 339L442.89 339" fill="none" stroke="#008378" stroke-width="1.3" opacity=".25"/>
+<g fill="#008378" fill-opacity="0.82">
+<circle cx="300.15" cy="339" r="4.1"/>
+<circle cx="350.17" cy="339" r="4.1"/>
+<circle cx="380.68" cy="339" r="4.1"/>
+<circle cx="442.89" cy="339" r="4.1"/>
+</g>
+<path d="M338.4 304.5L338.4 347.5" fill="none" stroke="#ffffff" stroke-width="6.5" stroke-linecap="round"/>
+<path d="M338.4 304.5L338.4 347.5" fill="none" stroke="#172739" stroke-width="3.5" stroke-linecap="round"/>
+</g>
+<g id="overview-v1-2-0">
+<title>v1.2.0 · 12 次 · 中位数 3.42 秒 · P90 4.20 秒</title>
+<path d="M23 354L935 354" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="27" y="388" font-size="18" font-weight="700">v1.2.0</text>
+<text x="758" y="389" font-size="21" font-weight="700" text-anchor="end">3.42</text>
+<text x="838" y="389" font-size="18" text-anchor="end" fill="#516478">4.20</text>
+<text x="925" y="389" font-size="18" text-anchor="end" fill="#516478">6.29</text>
+<path d="M301.19 369L404.96 369" fill="none" stroke="#215fbc" stroke-width="1.3" opacity=".25"/>
+<g fill="#215fbc" fill-opacity="0.82">
+<circle cx="301.19" cy="369" r="4.1"/>
+<circle cx="342.52" cy="369" r="4.1"/>
+<circle cx="362.78" cy="369" r="4.1"/>
+<circle cx="404.96" cy="369" r="4.1"/>
+</g>
+<path d="M313.97 382L382.46 382" fill="none" stroke="#b2530f" stroke-width="1.3" opacity=".25"/>
+<g fill="#b2530f" fill-opacity="0.82">
+<circle cx="313.97" cy="382" r="4.1"/>
+<circle cx="364.67" cy="382" r="4.1"/>
+<circle cx="377.74" cy="382" r="4.1"/>
+<circle cx="382.46" cy="378.7" r="4.1"/>
+</g>
+<path d="M248.47 395L525.14 395" fill="none" stroke="#008378" stroke-width="1.3" opacity=".25"/>
+<g fill="#008378" fill-opacity="0.82">
+<circle cx="248.47" cy="395" r="4.1"/>
+<circle cx="343.15" cy="395" r="4.1"/>
+<circle cx="356.9" cy="395" r="4.1"/>
+<circle cx="525.14" cy="395" r="4.1"/>
+</g>
+<path d="M359.84 360.5L359.84 403.5" fill="none" stroke="#ffffff" stroke-width="6.5" stroke-linecap="round"/>
+<path d="M359.84 360.5L359.84 403.5" fill="none" stroke="#172739" stroke-width="3.5" stroke-linecap="round"/>
+</g>
+<g id="overview-v1-2-1">
+<title>v1.2.1 · 12 次 · 中位数 2.93 秒 · P90 4.07 秒</title>
+<path d="M23 410L935 410" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="27" y="444" font-size="18" font-weight="700">v1.2.1</text>
+<text x="758" y="445" font-size="21" font-weight="700" text-anchor="end">2.93</text>
+<text x="838" y="445" font-size="18" text-anchor="end" fill="#516478">4.07</text>
+<text x="925" y="445" font-size="18" text-anchor="end" fill="#516478">4.96</text>
+<path d="M236.33 425L350.23 425" fill="none" stroke="#215fbc" stroke-width="1.3" opacity=".25"/>
+<g fill="#215fbc" fill-opacity="0.82">
+<circle cx="236.33" cy="425" r="4.1"/>
+<circle cx="255.66" cy="425" r="4.1"/>
+<circle cx="335.15" cy="425" r="4.1"/>
+<circle cx="350.23" cy="425" r="4.1"/>
+</g>
+<path d="M300.79 438L397.48 438" fill="none" stroke="#b2530f" stroke-width="1.3" opacity=".25"/>
+<g fill="#b2530f" fill-opacity="0.82">
+<circle cx="300.79" cy="438" r="4.1"/>
+<circle cx="323.81" cy="438" r="4.1"/>
+<circle cx="342.29" cy="438" r="4.1"/>
+<circle cx="397.48" cy="438" r="4.1"/>
+</g>
+<path d="M319.26 451L448.48 451" fill="none" stroke="#008378" stroke-width="1.3" opacity=".25"/>
+<g fill="#008378" fill-opacity="0.82">
+<circle cx="319.26" cy="451" r="4.1"/>
+<circle cx="328.13" cy="451" r="4.1"/>
+<circle cx="381.19" cy="451" r="4.1"/>
+<circle cx="448.48" cy="451" r="4.1"/>
+</g>
+<path d="M331.64 416.5L331.64 459.5" fill="none" stroke="#ffffff" stroke-width="6.5" stroke-linecap="round"/>
+<path d="M331.64 416.5L331.64 459.5" fill="none" stroke="#172739" stroke-width="3.5" stroke-linecap="round"/>
+</g>
+<g id="overview-v1-3-0">
+<title>v1.3.0 · 12 次 · 中位数 2.91 秒 · P90 3.48 秒</title>
+<path d="M23 466L935 466" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="27" y="500" font-size="18" font-weight="700">v1.3.0</text>
+<text x="758" y="501" font-size="21" font-weight="700" text-anchor="end">2.91</text>
+<text x="838" y="501" font-size="18" text-anchor="end" fill="#516478">3.48</text>
+<text x="925" y="501" font-size="18" text-anchor="end" fill="#516478">4.33</text>
+<path d="M302.28 481L363.35 481" fill="none" stroke="#215fbc" stroke-width="1.3" opacity=".25"/>
+<g fill="#215fbc" fill-opacity="0.82">
+<circle cx="302.28" cy="481" r="4.1"/>
+<circle cx="332.39" cy="481" r="4.1"/>
+<circle cx="340.39" cy="481" r="4.1"/>
+<circle cx="363.35" cy="481" r="4.1"/>
+</g>
+<path d="M285.19 494L353.05 494" fill="none" stroke="#b2530f" stroke-width="1.3" opacity=".25"/>
+<g fill="#b2530f" fill-opacity="0.82">
+<circle cx="285.19" cy="494" r="4.1"/>
+<circle cx="306.89" cy="494" r="4.1"/>
+<circle cx="330.54" cy="494" r="4.1"/>
+<circle cx="353.05" cy="494" r="4.1"/>
+</g>
+<path d="M274.72 507L412.27 507" fill="none" stroke="#008378" stroke-width="1.3" opacity=".25"/>
+<g fill="#008378" fill-opacity="0.82">
+<circle cx="274.72" cy="507" r="4.1"/>
+<circle cx="314.54" cy="507" r="4.1"/>
+<circle cx="330.54" cy="507" r="4.1"/>
+<circle cx="412.27" cy="507" r="4.1"/>
+</g>
+<path d="M330.54 472.5L330.54 515.5" fill="none" stroke="#ffffff" stroke-width="6.5" stroke-linecap="round"/>
+<path d="M330.54 472.5L330.54 515.5" fill="none" stroke="#172739" stroke-width="3.5" stroke-linecap="round"/>
+</g>
+<g id="overview-v1-3-1">
+<title>v1.3.1 · 12 次 · 中位数 2.88 秒 · P90 3.43 秒</title>
+<path d="M23 522L935 522" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="27" y="556" font-size="18" font-weight="700">v1.3.1</text>
+<text x="758" y="557" font-size="21" font-weight="700" text-anchor="end">2.88</text>
+<text x="838" y="557" font-size="18" text-anchor="end" fill="#516478">3.43</text>
+<text x="925" y="557" font-size="18" text-anchor="end" fill="#516478">5.01</text>
+<path d="M269.54 537L343.09 537" fill="none" stroke="#215fbc" stroke-width="1.3" opacity=".25"/>
+<g fill="#215fbc" fill-opacity="0.82">
+<circle cx="269.54" cy="537" r="4.1"/>
+<circle cx="330.54" cy="537" r="4.1"/>
+<circle cx="334.63" cy="533.7" r="4.1"/>
+<circle cx="343.09" cy="537" r="4.1"/>
+</g>
+<path d="M250.08 550L334.57 550" fill="none" stroke="#b2530f" stroke-width="1.3" opacity=".25"/>
+<g fill="#b2530f" fill-opacity="0.82">
+<circle cx="250.08" cy="550" r="4.1"/>
+<circle cx="274.66" cy="550" r="4.1"/>
+<circle cx="327.26" cy="550" r="4.1"/>
+<circle cx="334.57" cy="550" r="4.1"/>
+</g>
+<path d="M256.93 563L451.47 563" fill="none" stroke="#008378" stroke-width="1.3" opacity=".25"/>
+<g fill="#008378" fill-opacity="0.82">
+<circle cx="256.93" cy="563" r="4.1"/>
+<circle cx="272.01" cy="563" r="4.1"/>
+<circle cx="360.59" cy="563" r="4.1"/>
+<circle cx="451.47" cy="563" r="4.1"/>
+</g>
+<path d="M328.9 528.5L328.9 571.5" fill="none" stroke="#ffffff" stroke-width="6.5" stroke-linecap="round"/>
+<path d="M328.9 528.5L328.9 571.5" fill="none" stroke="#172739" stroke-width="3.5" stroke-linecap="round"/>
+</g>
+<g id="overview-v1-3-2">
+<title>v1.3.2 · 12 次 · 中位数 1.72 秒 · P90 3.08 秒</title>
+<path d="M23 578L935 578" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="27" y="612" font-size="18" font-weight="700" fill="#006c63">v1.3.2</text>
+<text x="758" y="613" font-size="21" font-weight="700" text-anchor="end" fill="#006c63">1.72</text>
+<text x="838" y="613" font-size="18" text-anchor="end" fill="#516478">3.08</text>
+<text x="925" y="613" font-size="18" text-anchor="end" fill="#516478">3.56</text>
+<path d="M230.51 593L274.02 593" fill="none" stroke="#215fbc" stroke-width="1.3" opacity=".25"/>
+<g fill="#215fbc" fill-opacity="0.82">
+<circle cx="230.51" cy="593" r="4.1"/>
+<circle cx="245.76" cy="593" r="4.1"/>
+<circle cx="264.01" cy="593" r="4.1"/>
+<circle cx="274.02" cy="593" r="4.1"/>
+</g>
+<path d="M255.61 606L283.29 606" fill="none" stroke="#b2530f" stroke-width="1.3" opacity=".25"/>
+<g fill="#b2530f" fill-opacity="0.82">
+<circle cx="255.61" cy="606" r="4.1"/>
+<circle cx="256.24" cy="602.7" r="4.1"/>
+<circle cx="260.33" cy="609.3" r="4.1"/>
+<circle cx="283.29" cy="606" r="4.1"/>
+</g>
+<path d="M257.51 619L367.96 619" fill="none" stroke="#008378" stroke-width="1.3" opacity=".25"/>
+<g fill="#008378" fill-opacity="0.82">
+<circle cx="257.51" cy="619" r="4.1"/>
+<circle cx="326.57" cy="619" r="4.1"/>
+<circle cx="340.39" cy="619" r="4.1"/>
+<circle cx="367.96" cy="619" r="4.1"/>
+</g>
+<path d="M262.17 584.5L262.17 627.5" fill="none" stroke="#ffffff" stroke-width="6.5" stroke-linecap="round"/>
+<path d="M262.17 584.5L262.17 627.5" fill="none" stroke="#172739" stroke-width="3.5" stroke-linecap="round"/>
+</g>
+<path d="M23 634L935 634" fill="none" stroke="#d9e2eb" stroke-width="1"/>
+</g>
+<text x="26" y="674" font-size="21" font-weight="700">同期交错复测</text>
+<text x="931" y="673" font-size="16" text-anchor="end" fill="#516478">每版 12 次   /   共 36 次，含上方 v1.3.2 的 12 次</text>
+<g id="supplement">
+<text x="27" y="711" font-size="16" font-weight="700" fill="#516478">版本</text>
+<text x="758" y="711" font-size="16" font-weight="700" text-anchor="end" fill="#516478">中位数</text>
+<text x="838" y="711" font-size="16" font-weight="700" text-anchor="end" fill="#516478">P90</text>
+<text x="925" y="711" font-size="16" font-weight="700" text-anchor="end" fill="#516478">最慢</text>
+<rect x="12" y="835" width="936" height="56" rx="6" fill="#edf8f6"/>
+<path d="M163 723L163 891" fill="none" stroke="#d9e2eb" stroke-width="1"/>
+<text x="163" y="711" font-size="15" text-anchor="middle" fill="#516478">0</text>
+<path d="M220.56 723L220.56 891" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="220.56" y="711" font-size="15" text-anchor="middle" fill="#516478">1</text>
+<path d="M278.11 723L278.11 891" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="278.11" y="711" font-size="15" text-anchor="middle" fill="#516478">2</text>
+<path d="M335.67 723L335.67 891" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="335.67" y="711" font-size="15" text-anchor="middle" fill="#516478">3</text>
+<path d="M393.22 723L393.22 891" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="393.22" y="711" font-size="15" text-anchor="middle" fill="#516478">4</text>
+<path d="M450.78 723L450.78 891" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="450.78" y="711" font-size="15" text-anchor="middle" fill="#516478">5</text>
+<path d="M508.33 723L508.33 891" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="508.33" y="711" font-size="15" text-anchor="middle" fill="#516478">6</text>
+<path d="M565.89 723L565.89 891" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="565.89" y="711" font-size="15" text-anchor="middle" fill="#516478">7</text>
+<path d="M623.44 723L623.44 891" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="623.44" y="711" font-size="15" text-anchor="middle" fill="#516478">8</text>
+<path d="M681 723L681 891" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="681" y="711" font-size="15" text-anchor="middle" fill="#516478">9</text>
+<g id="supplement-v0-3-11">
+<title>v0.3.11 · 12 次 · 中位数 3.60 秒 · P90 5.92 秒</title>
+<path d="M23 723L935 723" fill="none" stroke="#d9e2eb" stroke-width="1"/>
+<text x="27" y="757" font-size="18" font-weight="700">v0.3.11</text>
+<text x="758" y="758" font-size="21" font-weight="700" text-anchor="end">3.60</text>
+<text x="838" y="758" font-size="18" text-anchor="end" fill="#516478">5.92</text>
+<text x="925" y="758" font-size="18" text-anchor="end" fill="#516478">8.09</text>
+<path d="M342.57 738L628.62 738" fill="none" stroke="#215fbc" stroke-width="1.3" opacity=".25"/>
+<g fill="#215fbc" fill-opacity="0.82">
+<circle cx="342.57" cy="738" r="4.1"/>
+<circle cx="350.23" cy="738" r="4.1"/>
+<circle cx="503.44" cy="738" r="4.1"/>
+<circle cx="628.62" cy="738" r="4.1"/>
+</g>
+<path d="M254.8 751L375.44 751" fill="none" stroke="#b2530f" stroke-width="1.3" opacity=".25"/>
+<g fill="#b2530f" fill-opacity="0.82">
+<circle cx="254.8" cy="751" r="4.1"/>
+<circle cx="320.13" cy="751" r="4.1"/>
+<circle cx="360.65" cy="751" r="4.1"/>
+<circle cx="375.44" cy="751" r="4.1"/>
+</g>
+<path d="M366.17 764L398.17 764" fill="none" stroke="#008378" stroke-width="1.3" opacity=".25"/>
+<g fill="#008378" fill-opacity="0.82">
+<circle cx="366.17" cy="764" r="4.1"/>
+<circle cx="373.88" cy="764" r="4.1"/>
+<circle cx="385.16" cy="764" r="4.1"/>
+<circle cx="398.17" cy="764" r="4.1"/>
+</g>
+<path d="M370.03 729.5L370.03 772.5" fill="none" stroke="#ffffff" stroke-width="6.5" stroke-linecap="round"/>
+<path d="M370.03 729.5L370.03 772.5" fill="none" stroke="#172739" stroke-width="3.5" stroke-linecap="round"/>
+</g>
+<g id="supplement-v1-3-1">
+<title>v1.3.1 · 12 次 · 中位数 3.03 秒 · P90 3.68 秒</title>
+<path d="M23 779L935 779" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="27" y="813" font-size="18" font-weight="700">v1.3.1</text>
+<text x="758" y="814" font-size="21" font-weight="700" text-anchor="end">3.03</text>
+<text x="838" y="814" font-size="18" text-anchor="end" fill="#516478">3.68</text>
+<text x="925" y="814" font-size="18" text-anchor="end" fill="#516478">4.17</text>
+<path d="M329.34 794L351.38 794" fill="none" stroke="#215fbc" stroke-width="1.3" opacity=".25"/>
+<g fill="#215fbc" fill-opacity="0.82">
+<circle cx="329.34" cy="794" r="4.1"/>
+<circle cx="331.81" cy="790.7" r="4.1"/>
+<circle cx="332.39" cy="797.3" r="4.1"/>
+<circle cx="351.38" cy="794" r="4.1"/>
+</g>
+<path d="M331.75 807L345.57 807" fill="none" stroke="#b2530f" stroke-width="1.3" opacity=".25"/>
+<g fill="#b2530f" fill-opacity="0.82">
+<circle cx="331.75" cy="807" r="4.1"/>
+<circle cx="335.15" cy="803.7" r="4.1"/>
+<circle cx="335.84" cy="810.3" r="4.1"/>
+<circle cx="345.57" cy="807" r="4.1"/>
+</g>
+<path d="M339.18 820L403.01 820" fill="none" stroke="#008378" stroke-width="1.3" opacity=".25"/>
+<g fill="#008378" fill-opacity="0.82">
+<circle cx="339.18" cy="820" r="4.1"/>
+<circle cx="356.04" cy="820" r="4.1"/>
+<circle cx="374.75" cy="820" r="4.1"/>
+<circle cx="403.01" cy="820" r="4.1"/>
+</g>
+<path d="M337.51 785.5L337.51 828.5" fill="none" stroke="#ffffff" stroke-width="6.5" stroke-linecap="round"/>
+<path d="M337.51 785.5L337.51 828.5" fill="none" stroke="#172739" stroke-width="3.5" stroke-linecap="round"/>
+</g>
+<g id="supplement-v1-3-2">
+<title>v1.3.2 · 12 次 · 中位数 1.72 秒 · P90 3.08 秒</title>
+<path d="M23 835L935 835" fill="none" stroke="#e4eaf0" stroke-width="1"/>
+<text x="27" y="869" font-size="18" font-weight="700" fill="#006c63">v1.3.2</text>
+<text x="758" y="870" font-size="21" font-weight="700" text-anchor="end" fill="#006c63">1.72</text>
+<text x="838" y="870" font-size="18" text-anchor="end" fill="#516478">3.08</text>
+<text x="925" y="870" font-size="18" text-anchor="end" fill="#516478">3.56</text>
+<path d="M230.51 850L274.02 850" fill="none" stroke="#215fbc" stroke-width="1.3" opacity=".25"/>
+<g fill="#215fbc" fill-opacity="0.82">
+<circle cx="230.51" cy="850" r="4.1"/>
+<circle cx="245.76" cy="850" r="4.1"/>
+<circle cx="264.01" cy="850" r="4.1"/>
+<circle cx="274.02" cy="850" r="4.1"/>
+</g>
+<path d="M255.61 863L283.29 863" fill="none" stroke="#b2530f" stroke-width="1.3" opacity=".25"/>
+<g fill="#b2530f" fill-opacity="0.82">
+<circle cx="255.61" cy="863" r="4.1"/>
+<circle cx="256.24" cy="859.7" r="4.1"/>
+<circle cx="260.33" cy="866.3" r="4.1"/>
+<circle cx="283.29" cy="863" r="4.1"/>
+</g>
+<path d="M257.51 876L367.96 876" fill="none" stroke="#008378" stroke-width="1.3" opacity=".25"/>
+<g fill="#008378" fill-opacity="0.82">
+<circle cx="257.51" cy="876" r="4.1"/>
+<circle cx="326.57" cy="876" r="4.1"/>
+<circle cx="340.39" cy="876" r="4.1"/>
+<circle cx="367.96" cy="876" r="4.1"/>
+</g>
+<path d="M262.17 841.5L262.17 884.5" fill="none" stroke="#ffffff" stroke-width="6.5" stroke-linecap="round"/>
+<path d="M262.17 841.5L262.17 884.5" fill="none" stroke="#172739" stroke-width="3.5" stroke-linecap="round"/>
+</g>
+<path d="M23 891L935 891" fill="none" stroke="#d9e2eb" stroke-width="1"/>
+</g>
+<text x="26" y="925" font-size="16" fill="#516478">上方前八版在 16:02–16:24 测量，v1.3.2 与下方两版在 16:35–16:43 同测。</text>
+<text x="931" y="925" font-size="15" text-anchor="end" fill="#516478">Linux  /  JP  /  ALAC</text>
+</svg>
