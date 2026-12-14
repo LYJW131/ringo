@@ -120,6 +120,12 @@ func (s *Source) playbackSession() (*amsdk.Session, error) {
 		return nil, err
 	}
 	s.playbackR = r
+	if len(s.pendingAudio) > 0 {
+		for id, traits := range s.pendingAudio {
+			r.NoteAudio(id, traits)
+		}
+		clear(s.pendingAudio)
+	}
 	return r, nil
 }
 
@@ -127,6 +133,7 @@ func (s *Source) resetPlaybackResolver() {
 	s.playbackMu.Lock()
 	old := s.playbackR
 	s.playbackR = nil
+	clear(s.pendingAudio)
 	s.playbackMu.Unlock()
 	if old != nil {
 		_ = old.Close()

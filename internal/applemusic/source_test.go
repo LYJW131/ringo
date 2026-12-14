@@ -11,11 +11,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	amcore "github.com/SyngUp/amcore-hiro-go"
 	"github.com/SyngUp/amcore-hiro-go/account"
 	"github.com/SyngUp/amcore-hiro-go/amhelper"
+	"github.com/SyngUp/amcore-hiro-go/ampapi"
 	"github.com/SyngUp/amcore-hiro-go/fairplay"
 	"ringo/internal/i18n"
 	"ringo/internal/music"
@@ -323,5 +325,88 @@ func TestPlaybackPinnedToCurrentAccountWithoutPoolingOrEAFP(t *testing.T) {
 	gotC := snapshotSeen()
 	if gotC["30001"] != 3 || gotC["20001"] != 0 || gotC["20002"] != 0 {
 		t.Fatalf("active cn-a playback DSIDs = %v, want only 30001 (3 hits)", gotC)
+	}
+}
+
+// Audio traits seen on catalog songs or library songs with included catalog
+// data before the playback session opens must survive until playback starts so
+// uncached lossless plays don't stall on a redundant catalog metadata lookup.
+func TestPendingAudioTraitsAvoidCatalogLookup(t *testing.T) {
+	var catalogCalls atomic.Int32
+	var prepareCalls atomic.Int32
+
+	ts := newTestSource(t, func(r *http.Request) *http.Response {
+		switch {
+		case strings.Contains(r.URL.Path, "/v1/catalog/") && strings.Contains(r.URL.Path, "/songs/"):
+			catalogCalls.Add(1)
+			return answer(404, `{"errors":[]}`)
+		case strings.Contains(r.URL.Path, "/prepare/"):
+			prepareCalls.Add(1)
+			return answer(200, `{"codec":"alac","sampleRate":48000,"bitDepth":24,"bandwidth":1200000,"seconds":189.5}`)
+		default:
+			return answer(404, `{}`)
+		}
+	})
+	ts.storage.set(accountsKey, []accountEntry{{ID: "native", Method: SignInMethodBuiltin, AppleID: "alice@example.com"}})
+	ts.storage.set(currentKey, accountPrefix+"native")
+	ts.storage.set(userTokenKey, "tok")
+	ts.storage.set(storefrontKey, "jp")
+
+	// Production New() wires a bounded EdgeTransport instead of bare http.DefaultTransport.
+	if ts.edge == nil {
+		t.Fatal("expected Source to initialize an EdgeTransport")
+	}
+
+	// 1. Learn traits for a catalog song and a library song with included catalog
+	// data while playbackR is still nil.
+	if ts.playbackR != nil {
+		t.Fatal("expected playback session to be lazily initialized")
+	}
+	ts.toTrack(&resource{
+		ID:         "1001",
+		Type:       "songs",
+		Attributes: &attributes{Name: "Catalog Song", AudioTraits: []string{"lossless"}},
+	})
+	ts.toTrack(&resource{
+		ID:   "i.lib1002",
+		Type: "library-songs",
+		Attributes: &attributes{
+			Name:       "Library Song",
+			PlayParams: &playParams{ID: "i.lib1002", CatalogID: "1002"},
+		},
+		Relationships: map[string]*ampapi.Relationship{
+			"catalog": {Data: []*resource{{
+				ID:         "1002",
+				Type:       "songs",
+				Attributes: &attributes{Name: "Library Song", AudioTraits: []string{"lossless"}},
+			}}},
+		},
+	})
+
+	for _, id := range []string{"1001", "1002"} {
+		st, err := ts.Stream(id, "hires")
+		if err != nil {
+			t.Fatalf("Stream(%s, hires): %v", id, err)
+		}
+		if st.Codec != "alac" || st.SampleRate != 48000 {
+			t.Fatalf("Stream(%s) = %+v", id, st)
+		}
+	}
+	if catalogCalls.Load() != 0 {
+		t.Fatalf("expected 0 catalog metadata lookups for noted songs, got %d", catalogCalls.Load())
+	}
+	if prepareCalls.Load() != 2 {
+		t.Fatalf("expected 2 prepare calls, got %d", prepareCalls.Load())
+	}
+
+	// 2. Switching accounts drops buffered traits from the previous account.
+	ts.resetPlaybackResolver()
+	ts.noteAudioTraits("2001", []string{"lossless"})
+	ts.resetPlaybackResolver()
+	ts.playbackMu.Lock()
+	remaining := len(ts.pendingAudio)
+	ts.playbackMu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("expected resetPlaybackResolver to clear pendingAudio, left %d entries", remaining)
 	}
 }

@@ -1,6 +1,7 @@
 package applemusic
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"time"
@@ -180,9 +181,10 @@ func (s *Source) warm() {
 // search, paced to at most perMinute songs a minute, one at a time, so
 // speculative warming stays gentle on Apple's Store/FPS endpoints.
 const (
-	firstFew   = 2
-	perMinute  = 12
-	queuedMost = 10
+	firstFew    = 2
+	perMinute   = 12
+	queuedMost  = 10
+	warmTimeout = 30 * time.Second
 )
 
 func (s *Source) ready(id string) bool {
@@ -310,7 +312,9 @@ func (s *Source) pump() {
 			if r, err := s.playbackSession(); err == nil {
 				req := playbackRequest(id, quality, true)
 				req.Policy = s.currentPolicy()
-				_ = r.Warm(s.ctx, req)
+				warmCtx, cancel := context.WithTimeout(s.ctx, warmTimeout)
+				_ = r.Warm(warmCtx, req)
+				cancel()
 			}
 		}
 	}

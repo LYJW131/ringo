@@ -23,6 +23,7 @@ import (
 	"github.com/SyngUp/amcore-hiro-go/amhelper"
 	"github.com/SyngUp/amcore-hiro-go/ampapi"
 	"github.com/SyngUp/amcore-hiro-go/amsdk"
+	"github.com/SyngUp/amcore-hiro-go/cdnhttp"
 	amplayback "github.com/SyngUp/amcore-hiro-go/playback"
 	"ringo/internal/music"
 )
@@ -56,6 +57,7 @@ type Source struct {
 
 	// Where Apple is, and how it's reached; tests put stand-ins here.
 	client                         *http.Client
+	edge                           *cdnhttp.EdgeTransport
 	gate                           *ampapi.RequestGate
 	retryDelay                     func(http.Header) time.Duration
 	allowInsecureHTTP              bool
@@ -137,6 +139,7 @@ type Source struct {
 
 	playbackMu    sync.Mutex
 	playbackR     *amsdk.Session
+	pendingAudio  map[string][]string
 	qualityPolicy amplayback.QualityPolicy
 
 	qualityMu sync.Mutex
@@ -204,8 +207,13 @@ func New(o Options) *Source {
 		runs:          newOmap[[]string](),
 		stationAt:     newOmap[time.Time](),
 	}
+	s.edge = cdnhttp.NewEdgeTransport(cdnhttp.EdgeTransportOptions{
+		DialTimeout:           10 * time.Second,
+		TLSHandshakeTimeout:   8 * time.Second,
+		ResponseHeaderTimeout: 15 * time.Second,
+	})
 	s.client = &http.Client{
-		Transport: s.newHelperTransport(nil),
+		Transport: s.newHelperTransport(s.edge),
 	}
 	return s
 }
@@ -235,6 +243,9 @@ func (s *Source) Close() {
 	case <-time.After(5 * time.Second):
 	}
 	s.stopHelper()
+	if s.edge != nil {
+		s.edge.CloseIdleConnections()
+	}
 }
 
 func (s *Source) Setting(key string) string { return s.settings.getString(key) }

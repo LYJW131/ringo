@@ -40,7 +40,7 @@ func (s *Source) newHelperTransport(base http.RoundTripper) http.RoundTripper {
 // StreamHTTPClient returns an http.Client for the audio player that routes
 // in-process amhelper URLs directly without opening a 127.0.0.1 loopback socket.
 func (s *Source) StreamHTTPClient() *http.Client {
-	return &http.Client{Transport: s.newHelperTransport(nil)}
+	return &http.Client{Transport: s.newHelperTransport(s.edge)}
 }
 
 // nativeEngine returns the lazily-opened in-process *amcore.Manager storing

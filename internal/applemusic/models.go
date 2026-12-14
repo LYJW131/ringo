@@ -177,6 +177,10 @@ func (s *Source) toTrack(item *resource) music.Track {
 	id := songID(item)
 	if item.Type == "songs" {
 		s.noteAudio(id, a)
+	} else if item.Type == "library-songs" && isCatalogID(id) {
+		if d := item.Related("catalog").Data; len(d) > 0 && d[0] != nil && d[0].Attributes != nil {
+			s.noteAudio(id, d[0].Attrs())
+		}
 	}
 	s.noteDuration(id, a.DurationInMillis)
 	artists := []music.Artist{artistOf("songs", id, a.ArtistName)}
