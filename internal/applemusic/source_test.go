@@ -496,7 +496,29 @@ func TestPendingAudioTraitsAvoidCatalogLookup(t *testing.T) {
 		}
 	}
 
-	// 3. Switching accounts clears shared hints from the previous account.
+	// 3. Fresh shared hints override older stereo traits cached on disk.
+	// Song 1005 was resolved above as stereo lossless and saved in playback.json.
+	// Closing the session leaves that disk entry intact while clearing in-memory
+	// hints; a fresh browse advertising Atmos must attempt binaural Atmos.
+	ts.resetPlaybackResolver()
+	ts.browseTrack(ambrowse.Item{
+		ID:          "1005",
+		RawType:     "songs",
+		Title:       "Data Song (Now With Atmos)",
+		AudioTraits: []string{"lossless", "atmos"},
+		EnhancedHLS: hls5,
+	})
+	if _, err := ts.Stream("1005", "hires+headphones"); err != nil {
+		t.Fatalf("Stream(1005, hires+headphones): %v", err)
+	}
+	mu.Lock()
+	atmosKind := gotKind["1005"]
+	mu.Unlock()
+	if atmosKind != "binaural" {
+		t.Fatalf("expected fresh Atmos hint to override disk stereo cache, got prepare kind=%q", atmosKind)
+	}
+
+	// 4. Switching accounts clears shared hints from the previous account.
 	ts.resetPlaybackResolver()
 	ts.noteAudioTraits("2001", []string{"lossless"})
 	if _, ok := ts.audioHints.Lookup("jp", "2001"); !ok {

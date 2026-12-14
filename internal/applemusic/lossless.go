@@ -46,7 +46,6 @@ func (s *Source) noteAudioHints(id string, hints amplayback.AudioHints) {
 	}
 	if sf := s.hintStorefront(); sf != "" {
 		s.audioHints.Note(sf, id, hints)
-		return
 	}
 	s.playbackMu.Lock()
 	r := s.playbackR
