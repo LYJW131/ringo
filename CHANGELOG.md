@@ -2,6 +2,22 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.3.1]
+
+[English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.3.0...v1.3.1)
+
+### English
+
+- Sped up playback start for uncached tracks by removing the extra catalog metadata lookup before FairPlay stream preparation, preserving audio traits learned before the playback session opens, and upgrading to `amcore-hiro-go v1.5.2` (with background media token refresh after long uptime).
+- Prevented playback and background prefetch from stalling indefinitely on degraded Apple CDN or Store edges by switching Ringo's HTTP transport to `cdnhttp.EdgeTransport` with bounded timeouts and bad-IP deprioritization, capping per-track background warming, and adding active-read stall recovery for audio streams.
+- Pinned playback requests strictly to the active signed-in account without pooling or cross-region failover across inactive accounts.
+
+### 简体中文
+
+- 显著加快未命中缓存曲目的起播速度：移除了 FairPlay 起播准备前的同步目录元数据查询、保留播放会话懒初始化前已获取的音质信息，并升级至 `amcore-hiro-go v1.5.2`（支持长驻运行后后台无感续期媒体令牌）。
+- 修复网络命中慢速或停滞的 Apple CDN / Store 节点时长期卡在「正在缓冲…」的问题：将 Ringo 的 HTTP 传输层切换为带超时上限与坏 IP 降权的 `cdnhttp.EdgeTransport`，为后台预热增加单曲超时，并为音频流分段拉取加入活跃读停滞恢复。
+- 将播放请求严格绑定至当前激活账号，不再在未激活的已登录账号之间跨区轮询或负载均衡。
+
 ## [1.3.0]
 
 [English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.2.1...v1.3.0)
