@@ -39,6 +39,7 @@ What only Apple can answer is tested live, and skipped without its variable:
 | `LIVE=1` | The catalog's pages, signed out, in two storefronts |
 | `APPLE_MUSIC_TOKEN_FILE` | Signed in, reading only: the account, a song decrypted, lyrics, Home, the library's pages |
 | `APPLE_MUSIC_WRITE_TOKEN_FILE` | Favorites, the library, pins and autoplay, and an album and a playlist reported as played, on an account kept for testing |
+| `LIVE_BENCH=1` + `APPLE_MUSIC_NATIVE_DIR` | Pre-release live playback startup smoke (`TestLivePlaybackStart`, read-only copy of a test native account) |
 
 To look at the app with what Apple really answers, build it and run it with `MM_SHOTS` set to a directory: it walks its pages, saves a picture of each there, plays a song without sound and quits (`internal/app/debug_shots.go`). The sidebar is transparent in those pictures, as the window's material shows through it: lay them over a dark color before judging them.
 
