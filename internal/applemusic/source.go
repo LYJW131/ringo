@@ -139,7 +139,7 @@ type Source struct {
 
 	playbackMu    sync.Mutex
 	playbackR     *amsdk.Session
-	pendingAudio  map[string]pendingAudioHint
+	audioHints    amplayback.HintStore
 	qualityPolicy amplayback.QualityPolicy
 
 	qualityMu sync.Mutex

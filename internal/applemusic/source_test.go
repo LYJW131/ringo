@@ -19,6 +19,7 @@ import (
 	"github.com/SyngUp/amcore-hiro-go/amhelper"
 	"github.com/SyngUp/amcore-hiro-go/ampapi"
 	ambrowse "github.com/SyngUp/amcore-hiro-go/ampapi/browse"
+	"github.com/SyngUp/amcore-hiro-go/amsdk"
 	"github.com/SyngUp/amcore-hiro-go/fairplay"
 	"ringo/internal/i18n"
 	"ringo/internal/music"
@@ -329,17 +330,28 @@ func TestPlaybackPinnedToCurrentAccountWithoutPoolingOrEAFP(t *testing.T) {
 	}
 }
 
-// Audio traits seen on catalog songs or library songs with included catalog
-// data before the playback session opens must survive until playback starts so
-// uncached lossless plays don't stall on a redundant catalog metadata lookup.
+// Catalog and browsing audio hints collected before the playback session opens
+// must feed the shared HintStore so uncached lossless plays hit enhancedHls
+// without extra catalog lookups, while unexpanded items never poison the store.
 func TestPendingAudioTraitsAvoidCatalogLookup(t *testing.T) {
 	var catalogCalls atomic.Int32
 	var prepareCalls atomic.Int32
 	var mu sync.Mutex
 	gotMaster := map[string]string{}
+	gotKind := map[string]string{}
+
+	const (
+		hls1 = "https://aod-ssl.itunes.apple.com/1001/master.m3u8"
+		hls2 = "https://aod-ssl.itunes.apple.com/1002/master.m3u8"
+		hls3 = "https://aod-ssl.itunes.apple.com/1003/master.m3u8"
+		hls4 = "https://aod-ssl.itunes.apple.com/1004/master.m3u8"
+		hls5 = "https://aod-ssl.itunes.apple.com/1005/master.m3u8"
+	)
 
 	ts := newTestSource(t, func(r *http.Request) *http.Response {
 		switch {
+		case strings.Contains(r.URL.Path, "/v1/catalog/") && strings.Contains(r.URL.Path, "/albums/5001"):
+			return answer(200, `{"data":[{"id":"5001","type":"albums","attributes":{"name":"Album"},"relationships":{"tracks":{"data":[{"id":"1005","type":"songs","attributes":{"name":"Data Song","audioTraits":["lossless"],"extendedAssetUrls":{"enhancedHls":"`+hls5+`"}}}]}}}]}`)
 		case strings.Contains(r.URL.Path, "/v1/catalog/") && strings.Contains(r.URL.Path, "/songs/"):
 			catalogCalls.Add(1)
 			return answer(404, `{"errors":[]}`)
@@ -348,6 +360,7 @@ func TestPendingAudioTraitsAvoidCatalogLookup(t *testing.T) {
 			id := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
 			mu.Lock()
 			gotMaster[id] = r.URL.Query().Get("master")
+			gotKind[id] = r.URL.Query().Get("kind")
 			mu.Unlock()
 			return answer(200, `{"codec":"alac","sampleRate":48000,"bitDepth":24,"bandwidth":1200000,"seconds":189.5}`)
 		default:
@@ -364,15 +377,8 @@ func TestPendingAudioTraitsAvoidCatalogLookup(t *testing.T) {
 		t.Fatal("expected Source to initialize an EdgeTransport")
 	}
 
-	const (
-		hls1 = "https://aod-ssl.itunes.apple.com/1001/master.m3u8"
-		hls2 = "https://aod-ssl.itunes.apple.com/1002/master.m3u8"
-		hls3 = "https://aod-ssl.itunes.apple.com/1003/master.m3u8"
-		hls4 = "https://aod-ssl.itunes.apple.com/1004/master.m3u8"
-	)
-
 	// 1. Learn traits + enhancedHls for catalog songs, library songs, browse items,
-	// and station tracks while playbackR is still nil.
+	// station tracks, and amsdk.Data catalog pages while playbackR is still nil.
 	if ts.playbackR != nil {
 		t.Fatal("expected playback session to be lazily initialized")
 	}
@@ -421,9 +427,14 @@ func TestPendingAudioTraitsAvoidCatalogLookup(t *testing.T) {
 		AudioTraits: []string{"lossless"},
 		EnhancedHLS: hls4,
 	})
+	if _, err := withMusicData(ts.Source, "jp", func(data *amsdk.Data) (ampapi.Collection, error) {
+		return data.Catalog().Album(ts.ctx, "5001")
+	}); err != nil {
+		t.Fatalf("withMusicData Album(5001): %v", err)
+	}
 
-	wantMasters := map[string]string{"1001": hls1, "1002": hls2, "1003": hls3, "1004": hls4}
-	for _, id := range []string{"1001", "1002", "1003", "1004"} {
+	wantMasters := map[string]string{"1001": hls1, "1002": hls2, "1003": hls3, "1004": hls4, "1005": hls5}
+	for _, id := range []string{"1001", "1002", "1003", "1004", "1005"} {
 		st, err := ts.Stream(id, "hires")
 		if err != nil {
 			t.Fatalf("Stream(%s, hires): %v", id, err)
@@ -441,18 +452,58 @@ func TestPendingAudioTraitsAvoidCatalogLookup(t *testing.T) {
 	if catalogCalls.Load() != 0 {
 		t.Fatalf("expected 0 catalog metadata lookups for noted songs, got %d", catalogCalls.Load())
 	}
-	if prepareCalls.Load() != 4 {
-		t.Fatalf("expected 4 prepare calls, got %d", prepareCalls.Load())
+	if prepareCalls.Load() != 5 {
+		t.Fatalf("expected 5 prepare calls, got %d", prepareCalls.Load())
 	}
 
-	// 2. Switching accounts drops buffered traits from the previous account.
+	// 2. Lightweight nodes and unexpanded library songs must not populate
+	// HintStore with empty known traits that would skip lossless playback.
+	ts.toTrack(&resource{
+		ID:         "3001",
+		Type:       "songs",
+		Attributes: &attributes{Name: "Lightweight Catalog Song"},
+	})
+	ts.browseTrack(ambrowse.Item{
+		ID:          "3002",
+		RawType:     "library-songs",
+		Title:       "Unexpanded Library Song",
+		AudioTraits: []string{},
+	})
+	ts.browseTrack(ambrowse.Item{
+		ID:      "3003",
+		RawType: "songs",
+		Title:   "Lightweight Browse Song",
+	})
+	ts.trackFromAMPSong(ampapi.Song{
+		ID:   "3004",
+		Name: "Lightweight AMP Song",
+	})
+	for _, id := range []string{"3001", "3002", "3003", "3004"} {
+		if h, ok := ts.audioHints.Lookup("jp", id); ok {
+			t.Fatalf("lightweight item %s unexpectedly populated audioHints: %+v", id, h)
+		}
+	}
+	for _, id := range []string{"3001", "3002"} {
+		st, err := ts.Stream(id, "hires")
+		if err != nil {
+			t.Fatalf("Stream(%s, hires): %v", id, err)
+		}
+		mu.Lock()
+		kind := gotKind[id]
+		mu.Unlock()
+		if kind != "" || st.Codec != "alac" {
+			t.Fatalf("Stream(%s, hires) skipped lossless: kind=%q stream=%+v", id, kind, st)
+		}
+	}
+
+	// 3. Switching accounts clears shared hints from the previous account.
 	ts.resetPlaybackResolver()
 	ts.noteAudioTraits("2001", []string{"lossless"})
+	if _, ok := ts.audioHints.Lookup("jp", "2001"); !ok {
+		t.Fatal("expected noteAudioTraits to record into audioHints before reset")
+	}
 	ts.resetPlaybackResolver()
-	ts.playbackMu.Lock()
-	remaining := len(ts.pendingAudio)
-	ts.playbackMu.Unlock()
-	if remaining != 0 {
-		t.Fatalf("expected resetPlaybackResolver to clear pendingAudio, left %d entries", remaining)
+	if _, ok := ts.audioHints.Lookup("jp", "2001"); ok {
+		t.Fatal("expected resetPlaybackResolver to clear audioHints")
 	}
 }

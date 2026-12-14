@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/SyngUp/amcore-hiro-go/ampapi"
+	amplayback "github.com/SyngUp/amcore-hiro-go/playback"
 
 	"ringo/internal/music"
 )
@@ -30,7 +31,12 @@ func (s *Source) stationNext(id string) ([]music.Track, error) {
 
 func (s *Source) trackFromAMPSong(song ampapi.Song) music.Track {
 	if isCatalogID(song.ID) {
-		s.noteAudioMaster(song.ID, song.AudioTraits, song.EnhancedHLS)
+		s.noteAudioHints(song.ID, amplayback.AudioHints{
+			TraitsKnown: song.AudioTraits != nil,
+			Traits:      song.AudioTraits,
+			MasterKnown: song.ExtendedAssetURLsKnown || strings.TrimSpace(song.EnhancedHLS) != "",
+			MasterURL:   song.EnhancedHLS,
+		})
 	}
 	s.noteDuration(song.ID, int64(song.DurationInMillis))
 	artists := []music.Artist{artistOf("songs", song.ID, song.ArtistName)}

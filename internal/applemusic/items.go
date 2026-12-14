@@ -5,6 +5,7 @@ import (
 	"time"
 
 	ambrowse "github.com/SyngUp/amcore-hiro-go/ampapi/browse"
+	amplayback "github.com/SyngUp/amcore-hiro-go/playback"
 
 	"ringo/internal/music"
 )
@@ -237,8 +238,13 @@ func linkPage(raw string) string {
 
 func (s *Source) browseTrack(item ambrowse.Item) music.Track {
 	if item.RawType == "songs" {
-		s.noteAudioMaster(item.ID, item.AudioTraits, item.EnhancedHLS)
-	} else if item.RawType == "library-songs" && isCatalogID(item.ID) && (len(item.AudioTraits) > 0 || item.EnhancedHLS != "") {
+		s.noteAudioHints(item.ID, amplayback.AudioHints{
+			TraitsKnown: item.AudioTraits != nil,
+			Traits:      item.AudioTraits,
+			MasterKnown: item.ExtendedAssetURLsKnown || strings.TrimSpace(item.EnhancedHLS) != "",
+			MasterURL:   item.EnhancedHLS,
+		})
+	} else if item.RawType == "library-songs" && !item.Uploaded && isCatalogID(item.ID) {
 		s.noteAudioMaster(item.ID, item.AudioTraits, item.EnhancedHLS)
 	}
 	s.noteDuration(item.ID, item.DurationMS)
