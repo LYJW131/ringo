@@ -30,7 +30,7 @@ func (s *Source) stationNext(id string) ([]music.Track, error) {
 
 func (s *Source) trackFromAMPSong(song ampapi.Song) music.Track {
 	if isCatalogID(song.ID) {
-		s.noteAudioTraits(song.ID, song.AudioTraits)
+		s.noteAudioMaster(song.ID, song.AudioTraits, song.EnhancedHLS)
 	}
 	s.noteDuration(song.ID, int64(song.DurationInMillis))
 	artists := []music.Artist{artistOf("songs", song.ID, song.ArtistName)}

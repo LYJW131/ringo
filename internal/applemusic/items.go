@@ -237,7 +237,9 @@ func linkPage(raw string) string {
 
 func (s *Source) browseTrack(item ambrowse.Item) music.Track {
 	if item.RawType == "songs" {
-		s.noteAudioTraits(item.ID, item.AudioTraits)
+		s.noteAudioMaster(item.ID, item.AudioTraits, item.EnhancedHLS)
+	} else if item.RawType == "library-songs" && isCatalogID(item.ID) && (len(item.AudioTraits) > 0 || item.EnhancedHLS != "") {
+		s.noteAudioMaster(item.ID, item.AudioTraits, item.EnhancedHLS)
 	}
 	s.noteDuration(item.ID, item.DurationMS)
 	artists := []music.Artist{artistOf("songs", item.ID, item.Subtitle)}

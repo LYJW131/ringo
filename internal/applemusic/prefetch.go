@@ -32,8 +32,8 @@ func (s *Source) throughWrapper() bool {
 // in small batches so playback starts seamlessly without issuing oversized
 // bursts of native subPlaybackDispatch or /music/fps requests.
 const (
-	soon     = 2
-	comingUp = 4
+	soon     = 3
+	comingUp = 8
 )
 
 // songList is the songs of a page opened, in their order. aside marks a
@@ -181,9 +181,9 @@ func (s *Source) warm() {
 // search, paced to at most perMinute songs a minute, one at a time, so
 // speculative warming stays gentle on Apple's Store/FPS endpoints.
 const (
-	firstFew    = 2
-	perMinute   = 12
-	queuedMost  = 10
+	firstFew    = 3
+	perMinute   = 18
+	queuedMost  = 12
 	warmTimeout = 30 * time.Second
 )
 

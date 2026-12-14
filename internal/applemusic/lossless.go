@@ -9,6 +9,11 @@ import "slices"
 
 const maxPendingAudioTraits = 2048
 
+type pendingAudioHint struct {
+	traits []string
+	master string
+}
+
 func (s *Source) warmLossless() {
 	if s.throughWrapper() {
 		s.warmHelper()
@@ -19,10 +24,18 @@ func (s *Source) noteAudio(id string, a *attributes) {
 	if a == nil {
 		return
 	}
-	s.noteAudioTraits(id, a.AudioTraits)
+	var master string
+	if a.ExtendedAssetURLs != nil {
+		master = a.ExtendedAssetURLs.EnhancedHLS
+	}
+	s.noteAudioMaster(id, a.AudioTraits, master)
 }
 
 func (s *Source) noteAudioTraits(id string, audioTraits []string) {
+	s.noteAudioMaster(id, audioTraits, "")
+}
+
+func (s *Source) noteAudioMaster(id string, audioTraits []string, masterURL string) {
 	if s == nil || id == "" {
 		return
 	}
@@ -30,14 +43,21 @@ func (s *Source) noteAudioTraits(id string, audioTraits []string) {
 	r := s.playbackR
 	if r == nil {
 		if s.pendingAudio == nil {
-			s.pendingAudio = make(map[string][]string)
+			s.pendingAudio = make(map[string]pendingAudioHint)
 		}
-		if _, ok := s.pendingAudio[id]; ok || len(s.pendingAudio) < maxPendingAudioTraits {
-			s.pendingAudio[id] = slices.Clone(audioTraits)
+		if prev, ok := s.pendingAudio[id]; ok || len(s.pendingAudio) < maxPendingAudioTraits {
+			master := masterURL
+			if master == "" {
+				master = prev.master
+			}
+			s.pendingAudio[id] = pendingAudioHint{
+				traits: slices.Clone(audioTraits),
+				master: master,
+			}
 		}
 		s.playbackMu.Unlock()
 		return
 	}
 	s.playbackMu.Unlock()
-	r.NoteAudio(id, audioTraits)
+	r.NoteAudioMaster(id, audioTraits, masterURL)
 }

@@ -8,8 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 
+	amcore "github.com/SyngUp/amcore-hiro-go"
 	"github.com/SyngUp/amcore-hiro-go/amhelper"
+	"github.com/SyngUp/amcore-hiro-go/ampapi"
 	"github.com/SyngUp/amcore-hiro-go/amsdk"
+	"github.com/SyngUp/amcore-hiro-go/hls"
 	amplayback "github.com/SyngUp/amcore-hiro-go/playback"
 	amplayer "github.com/SyngUp/amcore-hiro-go/player"
 	"ringo/internal/i18n"
@@ -115,16 +118,28 @@ func (s *Source) playbackSession() (*amsdk.Session, error) {
 	}
 	r, err := amsdk.NewSession(amsdk.SessionConfig{Playback: cfg, Helper: amhelper.Config{
 		Engine: eng, Cache: filepath.Join(s.dataDir, "lossless"), Covers: filepath.Join(s.dataDir, "covers"), Uploads: filepath.Join(s.dataDir, "uploads"),
+		CDNTransport: s.edge,
 	}, Start: s.startHelper})
 	if err != nil {
 		return nil, err
 	}
 	s.playbackR = r
 	if len(s.pendingAudio) > 0 {
-		for id, traits := range s.pendingAudio {
-			r.NoteAudio(id, traits)
+		for id, hint := range s.pendingAudio {
+			r.NoteAudioMaster(id, hint.traits, hint.master)
 		}
 		clear(s.pendingAudio)
+	}
+	// Warm the global FairPlay prefetch key (and play.itunes.apple.com HTTP/2 TLS
+	// + FPS certificate) once per native session so the first uncached play can
+	// stream moof #0 without blocking on /music/fps.
+	if eng != nil {
+		warmEng := eng
+		s.spawn(func() {
+			warmCtx, cancel := context.WithTimeout(ampapi.WithPriority(s.ctx, ampapi.BackgroundPriority), warmTimeout)
+			defer cancel()
+			_, _ = warmEng.Key(warmCtx, amcore.PrefetchAdamID, hls.PrefetchKey)
+		})
 	}
 	return r, nil
 }

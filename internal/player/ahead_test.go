@@ -211,6 +211,50 @@ func TestScopedAheadCache(t *testing.T) {
 	}
 }
 
+type losslessFallbackSource struct {
+	*served
+	scope string
+}
+
+func (s *losslessFallbackSource) PlaybackCacheScope(string) string { return s.scope }
+func (s *losslessFallbackSource) PlaybackOwner() string            { return s.scope }
+func (s *losslessFallbackSource) Stream(id, q string) (*music.Stream, error) {
+	st, err := s.served.Stream(id, q)
+	if err != nil {
+		return nil, err
+	}
+	st.CacheScope = s.scope
+	st.RequestedQuality = q
+	st.Quality = "lossless"
+	if q == "hires" {
+		st.FallbackReason = playback.FallbackUnavailable
+	}
+	return st, nil
+}
+
+// Replaying a 44.1/48 kHz track when Hi-Res Lossless is preferred must reuse
+// the cached lossless file without re-resolving or re-downloading it.
+func TestHiResReusesCachedLosslessWhenNoHiRes(t *testing.T) {
+	p, _, src, q := servedQueue(t, "a", "b")
+	p.Cache = NewCache(t.TempDir(), 4<<20)
+	p.engine().SetCache(p.Cache)
+	p.queue, p.order, p.at, p.track = q, []int{0, 1}, 0, &q[0]
+	p.Source = &losslessFallbackSource{src, "acct-1"}
+
+	for round := range 2 {
+		h, err := prepare(t.Context(), p.engine(), p.Source, q[1], "hires", "b-"+strconv.Itoa(round), "acct-1")
+		if err != nil {
+			t.Fatalf("round %d prepare: %v", round, err)
+		}
+		eventually(t, "not cached", func() bool { return p.Cache.Has(playback.ScopedID("acct-1", "b"), "hires") })
+		h.Close()
+		if src.count(src.asked, "b") != 1 || src.count(src.fetched, "/b") != 1 {
+			t.Fatalf("round %d re-resolved (%d) or re-downloaded (%d) a cached non-Hi-Res track",
+				round, src.count(src.asked, "b"), src.count(src.fetched, "/b"))
+		}
+	}
+}
+
 func (s *scopedSource) PlaybackOwner() string { return s.scope }
 
 // Switching listeners stops even fully decoded audio and asks again only on explicit resume.

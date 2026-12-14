@@ -18,6 +18,7 @@ import (
 	"github.com/SyngUp/amcore-hiro-go/account"
 	"github.com/SyngUp/amcore-hiro-go/amhelper"
 	"github.com/SyngUp/amcore-hiro-go/ampapi"
+	ambrowse "github.com/SyngUp/amcore-hiro-go/ampapi/browse"
 	"github.com/SyngUp/amcore-hiro-go/fairplay"
 	"ringo/internal/i18n"
 	"ringo/internal/music"
@@ -334,6 +335,8 @@ func TestPlaybackPinnedToCurrentAccountWithoutPoolingOrEAFP(t *testing.T) {
 func TestPendingAudioTraitsAvoidCatalogLookup(t *testing.T) {
 	var catalogCalls atomic.Int32
 	var prepareCalls atomic.Int32
+	var mu sync.Mutex
+	gotMaster := map[string]string{}
 
 	ts := newTestSource(t, func(r *http.Request) *http.Response {
 		switch {
@@ -342,6 +345,10 @@ func TestPendingAudioTraitsAvoidCatalogLookup(t *testing.T) {
 			return answer(404, `{"errors":[]}`)
 		case strings.Contains(r.URL.Path, "/prepare/"):
 			prepareCalls.Add(1)
+			id := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+			mu.Lock()
+			gotMaster[id] = r.URL.Query().Get("master")
+			mu.Unlock()
 			return answer(200, `{"codec":"alac","sampleRate":48000,"bitDepth":24,"bandwidth":1200000,"seconds":189.5}`)
 		default:
 			return answer(404, `{}`)
@@ -357,15 +364,28 @@ func TestPendingAudioTraitsAvoidCatalogLookup(t *testing.T) {
 		t.Fatal("expected Source to initialize an EdgeTransport")
 	}
 
-	// 1. Learn traits for a catalog song and a library song with included catalog
-	// data while playbackR is still nil.
+	const (
+		hls1 = "https://aod-ssl.itunes.apple.com/1001/master.m3u8"
+		hls2 = "https://aod-ssl.itunes.apple.com/1002/master.m3u8"
+		hls3 = "https://aod-ssl.itunes.apple.com/1003/master.m3u8"
+		hls4 = "https://aod-ssl.itunes.apple.com/1004/master.m3u8"
+	)
+
+	// 1. Learn traits + enhancedHls for catalog songs, library songs, browse items,
+	// and station tracks while playbackR is still nil.
 	if ts.playbackR != nil {
 		t.Fatal("expected playback session to be lazily initialized")
 	}
 	ts.toTrack(&resource{
-		ID:         "1001",
-		Type:       "songs",
-		Attributes: &attributes{Name: "Catalog Song", AudioTraits: []string{"lossless"}},
+		ID:   "1001",
+		Type: "songs",
+		Attributes: &attributes{
+			Name:        "Catalog Song",
+			AudioTraits: []string{"lossless"},
+			ExtendedAssetURLs: &struct {
+				EnhancedHLS string `json:"enhancedHls"`
+			}{EnhancedHLS: hls1},
+		},
 	})
 	ts.toTrack(&resource{
 		ID:   "i.lib1002",
@@ -376,14 +396,34 @@ func TestPendingAudioTraitsAvoidCatalogLookup(t *testing.T) {
 		},
 		Relationships: map[string]*ampapi.Relationship{
 			"catalog": {Data: []*resource{{
-				ID:         "1002",
-				Type:       "songs",
-				Attributes: &attributes{Name: "Library Song", AudioTraits: []string{"lossless"}},
+				ID:   "1002",
+				Type: "songs",
+				Attributes: &attributes{
+					Name:        "Library Song",
+					AudioTraits: []string{"lossless"},
+					ExtendedAssetURLs: &struct {
+						EnhancedHLS string `json:"enhancedHls"`
+					}{EnhancedHLS: hls2},
+				},
 			}}},
 		},
 	})
+	ts.browseTrack(ambrowse.Item{
+		ID:          "1003",
+		RawType:     "library-songs",
+		Title:       "Browse Library Song",
+		AudioTraits: []string{"lossless"},
+		EnhancedHLS: hls3,
+	})
+	ts.trackFromAMPSong(ampapi.Song{
+		ID:          "1004",
+		Name:        "Station Song",
+		AudioTraits: []string{"lossless"},
+		EnhancedHLS: hls4,
+	})
 
-	for _, id := range []string{"1001", "1002"} {
+	wantMasters := map[string]string{"1001": hls1, "1002": hls2, "1003": hls3, "1004": hls4}
+	for _, id := range []string{"1001", "1002", "1003", "1004"} {
 		st, err := ts.Stream(id, "hires")
 		if err != nil {
 			t.Fatalf("Stream(%s, hires): %v", id, err)
@@ -391,12 +431,18 @@ func TestPendingAudioTraitsAvoidCatalogLookup(t *testing.T) {
 		if st.Codec != "alac" || st.SampleRate != 48000 {
 			t.Fatalf("Stream(%s) = %+v", id, st)
 		}
+		mu.Lock()
+		got := gotMaster[id]
+		mu.Unlock()
+		if got != wantMasters[id] {
+			t.Fatalf("Stream(%s) prepare master = %q, want %q", id, got, wantMasters[id])
+		}
 	}
 	if catalogCalls.Load() != 0 {
 		t.Fatalf("expected 0 catalog metadata lookups for noted songs, got %d", catalogCalls.Load())
 	}
-	if prepareCalls.Load() != 2 {
-		t.Fatalf("expected 2 prepare calls, got %d", prepareCalls.Load())
+	if prepareCalls.Load() != 4 {
+		t.Fatalf("expected 4 prepare calls, got %d", prepareCalls.Load())
 	}
 
 	// 2. Switching accounts drops buffered traits from the previous account.
