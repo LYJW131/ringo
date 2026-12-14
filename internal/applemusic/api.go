@@ -148,7 +148,7 @@ func withMusicData[T any](s *Source, sf string, load func(*amsdk.Data) (T, error
 		identity.Storefront = sf
 	}
 	data := amsdk.NewData(amsdk.DataConfig{
-		API: s.sharedAMPClient(), Scope: identity,
+		API: s.sharedAMPClient(), Hints: &s.audioHints, Scope: identity,
 		Current: func() bool { return s.playbackScope() == scope },
 		MediaUserToken: func(_ context.Context, refresh bool) (string, error) {
 			if !refresh {

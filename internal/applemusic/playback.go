@@ -100,7 +100,7 @@ func (s *Source) playbackSession() (*amsdk.Session, error) {
 		}
 	}
 	cfg := amplayback.Config{
-		Scope: scope, HTTPClient: s.client, API: s.sharedAMPClient(),
+		Scope: scope, Hints: &s.audioHints, HTTPClient: s.client, API: s.sharedAMPClient(),
 		Storefront: func(context.Context) (string, error) {
 			if s.playbackScope() != scope {
 				return "", amsdk.ErrStaleAccount
@@ -124,12 +124,6 @@ func (s *Source) playbackSession() (*amsdk.Session, error) {
 		return nil, err
 	}
 	s.playbackR = r
-	if len(s.pendingAudio) > 0 {
-		for id, hint := range s.pendingAudio {
-			r.NoteAudioMaster(id, hint.traits, hint.master)
-		}
-		clear(s.pendingAudio)
-	}
 	// Warm the global FairPlay prefetch key (and play.itunes.apple.com HTTP/2 TLS
 	// + FPS certificate) once per native session so the first uncached play can
 	// stream moof #0 without blocking on /music/fps.
@@ -148,7 +142,7 @@ func (s *Source) resetPlaybackResolver() {
 	s.playbackMu.Lock()
 	old := s.playbackR
 	s.playbackR = nil
-	clear(s.pendingAudio)
+	s.audioHints.Clear()
 	s.playbackMu.Unlock()
 	if old != nil {
 		_ = old.Close()
