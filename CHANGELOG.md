@@ -2,6 +2,22 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.3.3]
+
+[English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.3.2...v1.3.3)
+
+### English
+
+- Added automatic Classic `.m4p` AAC playback fallback via `amcore-hiro-go v1.8.0`: catalog tracks that lack both Enhanced HLS and legacy WebPlayback HLS streams now play seamlessly using pure-Go streaming decryption with native `ludt` Sound Check loudness, backed by the simplified pure-Go crypto and protocol stack (SPC v3, GrandSlam ADI, mono ALAC, CBCS, and radio alignment).
+- Shared `playback.HintStore` across browsing and playback (`amcore-hiro-go v1.7.0`, `player v1.3.2`) with monotonic freshness over cached disk entries, chunk-0 startup Range concurrency ramp-up, and 50% active-download prefetch watermark gating for faster cold starts.
+- Improved storefront and CDN resilience under degraded networks (`amcore-hiro-go v1.7.1–v1.7.3`) with header-RTT adaptive `RequestGate` pacing, slower-route baseline re-anchoring, unpaced CDN `429` cooldown isolation, failed-chunk retry telemetry preservation, and `StoreClient.WaitSAP` draining during cold storefront discovery.
+
+### 简体中文
+
+- 新增 Classic `.m4p` AAC 自动兜底播放能力（升级至 `amcore-hiro-go v1.8.0`）：缺少 Enhanced HLS 且无 WebPlayback HLS 流的老曲目，现自动回退走纯 Go 流式解密播放并读取原生 `ludt` 音量平衡响度，同时合入简化后的纯 Go 密码学与协议栈对齐（SPC v3、GrandSlam ADI、单声道 ALAC、CBCS 与广播流）。
+- 浏览与播放流程共享 `playback.HintStore`（`amcore-hiro-go v1.7.0`、`player v1.3.2`），引入单调新鲜度控制、首分片（chunk-0）并发梯度拉升与 50% 活跃下载预取水位门控，进一步缩短冷启动起播耗时。
+- 强化弱网与限流场景下的稳定性（`amcore-hiro-go v1.7.1–v1.7.3`）：引入基于响应头 RTT 的自适应 `RequestGate` 节流与慢路由基线重锚定、独立隔离 CDN `429` 冷却、保留失败分片重试观测数据，并修复冷启动商店区发现期间的 `StoreClient.WaitSAP` 排空。
+
 ## [1.3.2]
 
 [English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.3.1...v1.3.2)
