@@ -25,7 +25,7 @@ func TestWrites(t *testing.T) {
 	)
 	inLibrary := regexp.MustCompile(`^/v1/catalog/us/(songs|albums)/(\d+)$`)
 	ts := newTestSource(t, func(r *http.Request) *http.Response {
-		if r.Method == "HEAD" || r.URL.Hostname() != "amp-api.music.apple.com" {
+		if r.Method == "HEAD" || !isAMPHost(r.URL.Hostname()) {
 			return answer(404, "")
 		}
 		mu.Lock()
@@ -138,7 +138,7 @@ func TestInLibraryOf(t *testing.T) {
 		queries []string
 	)
 	ts := newTestSource(t, func(r *http.Request) *http.Response {
-		if r.URL.Hostname() != "amp-api.music.apple.com" || r.URL.Path != "/v1/catalog/us" {
+		if !isAMPHost(r.URL.Hostname()) || r.URL.Path != "/v1/catalog/us" {
 			return answer(404, "")
 		}
 		q := r.URL.Query()
