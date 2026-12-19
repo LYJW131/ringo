@@ -6,10 +6,10 @@ tool github.com/egoist/mygo/cmd/mygo
 
 require (
 	github.com/Eyevinn/mp4ff v0.64.0
-	github.com/SyngUp/amcore-hiro-go v1.8.0
-	github.com/SyngUp/amcore-hiro-go/player v1.3.2
+	github.com/SyngUp/amcore-hiro-go v1.13.0
+	github.com/SyngUp/amcore-hiro-go/player v1.7.0
 	github.com/ebitengine/purego v0.11.1
-	github.com/egoist/mygo v1.0.0-beta.9
+	github.com/egoist/mygo v1.0.0-beta.14.0.20261218055436-803ebeeab94e
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp v0.23.0
 	go.opentelemetry.io/otel/log v1.47.0
@@ -31,9 +31,9 @@ require (
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.30.0 // indirect
 	github.com/klauspost/compress v1.18.6 // indirect
-	github.com/tetratelabs/wazero v1.12.0 // indirect
 	github.com/tphakala/go-aac v0.7.1 // indirect
-	github.com/tphakala/simd v1.11.0 // indirect
+	github.com/tphakala/go-flac v1.5.0 // indirect
+	github.com/tphakala/simd v1.16.0 // indirect
 	github.com/ulikunitz/xz v0.5.15 // indirect
 	go.digitalxero.dev/rpm v0.3.4 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
@@ -48,3 +48,5 @@ require (
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260928230214-8a89bd6388cc // indirect
 	google.golang.org/grpc v1.83.2 // indirect
 )
+
+replace github.com/egoist/mygo => github.com/LYJW131/mygo v0.0.0-20261219035934-c62117e5bcf0

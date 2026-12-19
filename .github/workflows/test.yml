@@ -128,6 +128,11 @@ jobs:
             fi
           done
           exit "$failed"
+      - name: Install GStreamer for AAC playback tests
+        if: matrix.platform == 'Linux'
+        run: |
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends gstreamer1.0-plugins-base gstreamer1.0-libav
       - name: Test packages
         if: matrix.primary
         run: |

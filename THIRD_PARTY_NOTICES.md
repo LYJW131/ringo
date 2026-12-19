@@ -11,19 +11,6 @@ this says where its source is and how that form is rebuilt.
 | [MyGo Music](https://github.com/egoist/mygo-music), by EGOIST | AGPL-3.0 | Ringo is a fork of it: the player, the windows and the views it keeps are MyGo Music's, and its commits are in Ringo's history. |
 | [mygo-music-apple-music](https://github.com/LYJW131/mygo-music-apple-music) | AGPL-3.0 | The Apple Music source (`internal/applemusic`) is this plugin, ported to Go. |
 
-## Built forms that ship in the app
-
-| Work | License | In Ringo |
-| --- | --- | --- |
-| [FFmpeg](https://ffmpeg.org) 8.1.3, its AAC decoder | LGPL-2.1 or later ([text](licenses/LGPL-2.1.txt)) | `heaac/wasm/aac.wasm` in `github.com/SyngUp/amcore-hiro-go/player`: libavcodec's AAC decoder and libavutil alone, as WebAssembly, which decodes High Efficiency (HE-AAC). |
-
-It is not built with FFmpeg's GPL or nonfree parts. Its source is FFmpeg's release 8.1.3
-(`https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz`, SHA-256
-`7138d28c96d9d3e3af4ee3d8cad72741f8ffb40da90c1112235dea3ecd3178a3`), unchanged. `player/heaac/wasm/build.sh` in
-`amcore-hiro-go` downloads that release and the compiler at pinned versions and rebuilds the file as it is, with the small
-C wrapper beside it (`aac.c`, under the project's license) around the decoder. The file can be replaced by one built
-from a changed FFmpeg, and the app rebuilt with `go build`.
-
 ## Code translated or copied into Ringo
 
 | Work | License | In Ringo |
@@ -35,18 +22,16 @@ from a changed FFmpeg, and the app rebuilt with `go build`.
 | Module | License |
 | --- | --- |
 | [github.com/SyngUp/amcore-hiro-go](https://github.com/SyngUp/amcore-hiro-go), [github.com/SyngUp/amcore-hiro-go/player](https://github.com/SyngUp/amcore-hiro-go/tree/main/player) | AGPL-3.0 |
-| [github.com/egoist/mygo](https://github.com/egoist/mygo) | MIT |
+| [github.com/egoist/mygo](https://github.com/egoist/mygo) via [github.com/LYJW131/mygo](https://github.com/LYJW131/mygo) | MIT |
 | [github.com/Eyevinn/mp4ff](https://github.com/Eyevinn/mp4ff) | MIT |
 | [github.com/ebitengine/purego](https://github.com/ebitengine/purego) | Apache-2.0 |
 | [github.com/go-text/typesetting](https://github.com/go-text/typesetting) | Unlicense or BSD-3-Clause |
-| [github.com/tetratelabs/wazero](https://github.com/tetratelabs/wazero) | Apache-2.0 |
-| [github.com/tphakala/go-aac](https://github.com/tphakala/go-aac) | LGPL-2.1 or later ([text](licenses/LGPL-2.1.txt)) |
+| [github.com/tphakala/go-flac](https://github.com/tphakala/go-flac) | MIT |
 | [github.com/tphakala/simd](https://github.com/tphakala/simd) | MIT |
 | [golang.org/x/image](https://pkg.go.dev/golang.org/x/image), [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys), [golang.org/x/text](https://pkg.go.dev/golang.org/x/text), [golang.org/x/time](https://pkg.go.dev/golang.org/x/time) | BSD-3-Clause |
 
 The list is what `go list -deps .` names; `go.mod` pins each module's version, and each module carries its license's
-text. go-aac is linked into the app as Go source, which `go build` relinks from a changed copy
-(`go mod edit -replace`).
+text. AAC decoding uses the platform's installed media libraries, not a decoder bundled with Ringo.
 
 ## Names and marks
 

@@ -52,7 +52,8 @@ Get the package for your platform from [Releases](https://github.com/LYJW131/rin
   ```powershell
   irm https://github.com/LYJW131/ringo/releases/latest/download/install.ps1 | iex
   ```
-- **Linux** (requires GTK 4.14+; animated covers use GStreamer when installed):
+- **Linux** (requires GTK 4.14+; animated covers and AAC playback use GStreamer):
+  - For AAC playback, including High Efficiency, install `gstreamer1.0-plugins-base` and `gstreamer1.0-libav` on Debian/Ubuntu, or `gst-plugins-base` and `gst-libav` on Arch.
   - **Recommended (supports in-app auto-updates)**: install into `~/.local/ringo.app` (or extract the `.tar.gz` into a user-writable folder):
     ```sh
     curl -fsSL https://github.com/LYJW131/ringo/releases/latest/download/install.sh | sh
@@ -136,5 +137,5 @@ Ringo's Apple Music code began as a MyGo Music plugin, [mygo-music-apple-music](
 
 - The player and the base of the interface come from [MyGo Music](https://github.com/egoist/mygo-music) (AGPL-3.0); the UI framework is [MyGo](https://github.com/egoist/mygo).
 - The Apple Music code is a port of [mygo-music-apple-music](https://github.com/LYJW131/mygo-music-apple-music); playback, native protocol, and lossless decryption are powered by [amcore-hiro-go](https://github.com/SyngUp/amcore-hiro-go), whose original implementation comes from [Hiro](https://github.com/SyngUp/Hiro) (named after [Hiro Shinosawa (篠澤広)](https://bangumi.tv/character/153582)).
-- High Efficiency's HE-AAC is decoded by [FFmpeg](https://ffmpeg.org)'s AAC decoder (LGPL-2.1 or later), built as WebAssembly and run by [wazero](https://wazero.io) (Apache-2.0); `heaac/wasm/build.sh` in `github.com/SyngUp/amcore-hiro-go/player` rebuilds it from sources at pinned versions.
+- For High Efficiency playback, the [MyGo fork](https://github.com/LYJW131/mygo) decodes HE-AAC using AudioToolbox on macOS, Media Foundation on Windows and GStreamer on Linux.
 - The brand is described in [brand/README.md](brand/README.md). Ringo's name and mark use none of Apple's trademarks; Apple Music is a trademark of Apple Inc.
