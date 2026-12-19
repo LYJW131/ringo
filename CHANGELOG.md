@@ -2,6 +2,20 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.3.4]
+
+[English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.3.3...v1.3.4)
+
+### English
+
+- Fixed a crash on macOS when starting High Efficiency playback. Ringo now uses the system AAC decoder for songs and live radio, including HE-AAC and HE-AAC v2.
+- **Linux:** AAC playback requires GStreamer with an AAC decoder. Install `gstreamer1.0-plugins-base` and `gstreamer1.0-libav` on Debian/Ubuntu, or `gst-plugins-base` and `gst-libav` on Arch.
+
+### 简体中文
+
+- 修复 macOS 上开始播放「高效」音质时可能闪退的问题。歌曲和直播电台现在统一使用系统 AAC 解码器，支持 HE-AAC 和 HE-AAC v2。
+- **Linux：** 播放 AAC 需要 GStreamer 和 AAC 解码插件。Debian/Ubuntu 请安装 `gstreamer1.0-plugins-base` 和 `gstreamer1.0-libav`，Arch 请安装 `gst-plugins-base` 和 `gst-libav`。
+
 ## [1.3.3]
 
 [English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.3.2...v1.3.3)
