@@ -52,7 +52,8 @@
   ```powershell
   irm https://github.com/LYJW131/ringo/releases/latest/download/install.ps1 | iex
   ```
-- **Linux**（需要 GTK 4.14 及以上；动态封面需系统装有 GStreamer）：
+- **Linux**（需要 GTK 4.14 及以上；动态封面和 AAC 播放使用 GStreamer）：
+  - 播放 AAC（含高效档）需要 AAC 解码插件。Debian/Ubuntu 安装 `gstreamer1.0-plugins-base` 和 `gstreamer1.0-libav`，Arch 安装 `gst-plugins-base` 和 `gst-libav`。
   - **推荐（支持应用内自动更新）**：一键安装到 `~/.local/ringo.app`（或手动解压 `.tar.gz` 到用户可写目录运行）：
     ```sh
     curl -fsSL https://github.com/LYJW131/ringo/releases/latest/download/install.sh | sh
@@ -136,5 +137,5 @@ Ringo 的 Apple Music 部分最初是 MyGo Music 的插件 [mygo-music-apple-mus
 
 - 播放器和界面基础来自 [MyGo Music](https://github.com/egoist/mygo-music)（AGPL-3.0），界面框架是 [MyGo](https://github.com/egoist/mygo)。
 - Apple Music 部分移植自 [mygo-music-apple-music](https://github.com/LYJW131/mygo-music-apple-music)；播放、原生协议与无损解密由纯 Go 库 [amcore-hiro-go](https://github.com/SyngUp/amcore-hiro-go) 提供，其原始实现来自 [Hiro](https://github.com/SyngUp/Hiro)（项目名来自 [Hiro Shinosawa (篠澤広)](https://bangumi.tv/character/153582)）。
-- 高效档的 HE-AAC 用 [FFmpeg](https://ffmpeg.org) 的 AAC 解码器解码（LGPL-2.1 或更高版本），编译成 WebAssembly 后由 [wazero](https://wazero.io)（Apache-2.0）运行；`github.com/SyngUp/amcore-hiro-go/player` 的 `heaac/wasm/build.sh` 用固定版本的源码重建它。
+- 高效档的 HE-AAC 由 [MyGo 分支](https://github.com/LYJW131/mygo) 调用系统解码器播放：macOS 使用 AudioToolbox，Windows 使用 Media Foundation，Linux 使用 GStreamer。
 - 品牌资产的说明见 [brand/README.md](brand/README.md)。Ringo 的名称与图形不使用 Apple 的商标；Apple Music 是 Apple Inc. 的商标。

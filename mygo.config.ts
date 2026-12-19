@@ -15,7 +15,7 @@ export default () => {
       publicKey: "M8wZ5hMXEhU7I2fkgaMrEFDoV8TF+xHphCzV4HfH7Q0=",
       github: "LYJW131/ringo",
     },
-    resources: ["LICENSE", "THIRD_PARTY_NOTICES.md", "licenses/LGPL-2.1.txt"],
+    resources: ["LICENSE", "THIRD_PARTY_NOTICES.md"],
     macos: {
       icon: "icon/AppIcon.icon",
       minimumSystemVersion: "13.0",
