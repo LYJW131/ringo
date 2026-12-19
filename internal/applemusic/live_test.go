@@ -16,7 +16,6 @@ import (
 	"github.com/SyngUp/amcore-hiro-go/playback"
 	mygomp4 "github.com/egoist/mygo/audio/mp4"
 
-	_ "github.com/SyngUp/amcore-hiro-go/player/heaac"
 	"ringo/internal/music"
 )
 
