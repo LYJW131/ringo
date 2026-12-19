@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"ringo/internal/music"
 	"ringo/internal/player"
 )
 
@@ -66,8 +67,20 @@ func (a *app) scrubber(st *scrubState, look barLook, height float32, smokeFn fun
 	hovered := ui.NewSignal(false)
 	pressed := ui.NewSignal(false)
 	var smokeCur style.Color
+	var track *music.Track // even two plays of the same song are distinct
+	current := func() bool { return track != nil && track == pl.Current() }
+	target := func() time.Duration {
+		return secs(min(st.v.Peek(), max(0, pl.Duration().Seconds()-1)))
+	}
+	cancel := func() {
+		if current() {
+			pl.PrepareSeek(-1)
+		}
+		track = nil
+	}
 
 	ui.OnCleanup(func() {
+		cancel()
 		if st.held || st.active {
 			st.held = false
 			st.active = false
@@ -116,12 +129,16 @@ func (a *app) scrubber(st *scrubState, look barLook, height float32, smokeFn fun
 		w := max(s.Bounds().W, 1)
 		f := float64(max(0, min(1, x/w)))
 		st.v.Set(f * dur)
+		if current() {
+			pl.PrepareSeek(target())
+		}
 		bump(st.rev)
 	}
 	s.OnPointer(func(ev ui.PointerEvent) {
 		switch ev.Kind {
 		case ui.PointerPress:
 			if ev.Button == 0 {
+				track = pl.Current()
 				st.held = true
 				st.active = true
 				pressed.Set(true)
@@ -135,11 +152,14 @@ func (a *app) scrubber(st *scrubState, look barLook, height float32, smokeFn fun
 			if st.held {
 				st.held = false
 				pressed.Set(false)
-				if st.active {
-					st.active = false
-					dur := pl.Duration().Seconds()
-					pl.Seek(secs(min(st.v.Peek(), max(0, dur-1))))
+				st.active = false
+				if ev.Kind == ui.PointerRelease && current() {
+					track = nil
+					pl.Seek(target())
 					a.bumpPlayPos()
+				} else {
+					cancel()
+					syncPos()
 				}
 				bump(st.rev)
 			}
@@ -147,8 +167,7 @@ func (a *app) scrubber(st *scrubState, look barLook, height float32, smokeFn fun
 	})
 	s.OnChange(func() {
 		if !st.held {
-			dur := pl.Duration().Seconds()
-			pl.Seek(secs(min(st.v.Peek(), max(0, dur-1))))
+			pl.Seek(target())
 			a.bumpPlayPos()
 		} else {
 			bump(st.rev)
