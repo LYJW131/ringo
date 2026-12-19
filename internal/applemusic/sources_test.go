@@ -133,7 +133,7 @@ func TestSourcesPlayOn(t *testing.T) {
 				return answer(200, map[string]any{})
 			}
 		}
-		if u.Hostname() == "amp-api.music.apple.com" {
+		if isAMPHost(u.Hostname()) {
 			for _, rt := range apple {
 				if rt.path.MatchString(u.Path) {
 					return answer(200, rt.answer(u))

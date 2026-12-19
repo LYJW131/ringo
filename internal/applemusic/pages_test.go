@@ -44,8 +44,12 @@ func fixture(t *testing.T, name string) []byte {
 	return b
 }
 
+func isAMPHost(host string) bool {
+	return host == "amp-api.music.apple.com" || host == "amp-api-edge.music.apple.com"
+}
+
 func (a *apple) serve(r *http.Request) *http.Response {
-	if r.Method == "HEAD" || r.URL.Hostname() != "amp-api.music.apple.com" {
+	if r.Method == "HEAD" || !isAMPHost(r.URL.Hostname()) {
 		return answer(404, "")
 	}
 	a.mu.Lock()
