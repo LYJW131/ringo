@@ -55,6 +55,43 @@ func TestScrubSeeksOnRelease(t *testing.T) {
 	}
 }
 
+// Neither a canceled drag nor one held over a new play of the same song seeks.
+func TestScrubCancelAndReplacement(t *testing.T) {
+	a := newTestApp()
+	cue := func() {
+		a.pl.Cue([]music.Track{song("7", "Track")})
+		a.pl.Hold(10 * time.Second)
+	}
+	cue()
+	tt := ui.NewTester(func() {
+		a.scrubber(&a.barScrub, glassBar(4, 7), 20, nil)
+	}, 300, 100)
+	defer tt.Close()
+	tt.Frame()
+	bar, ok := tt.Find(T("Playback Progress"))
+	if !ok || bar.W <= 0 {
+		t.Fatal("no progress bar")
+	}
+	rev, posRev := a.playRev.Peek(), a.playPosRev.Peek()
+	tt.Press(bar.Center(), 0)
+	tt.CancelPress()
+	if a.pl.Position() != 10*time.Second || a.playRev.Peek() != rev || a.playPosRev.Peek() != posRev {
+		t.Fatal("canceled drag moved the playhead or published playback changes")
+	}
+	tt.Press(bar.Center(), 0)
+	cue()
+	tt.Frame()
+	tt.MoveTo(ui.Point{X: bar.X + bar.W*0.75, Y: bar.Center().Y})
+	tt.Release(bar.Center())
+	if pos := a.pl.Position(); pos != 10*time.Second {
+		t.Fatalf("old drag sought the new play to %v", pos)
+	}
+	tt.ClickAt(bar.Center())
+	if pos := a.pl.Position(); pos != a.pl.Duration()/2 {
+		t.Fatalf("next click sought to %v, want half the song", pos)
+	}
+}
+
 // Pressing Right or Left on a focused scrubber steps from the live playhead
 // position, not from zero or a previous manual drag.
 func TestScrubArrowKeysSeekFromPlayhead(t *testing.T) {

@@ -109,6 +109,12 @@ func TestSourceToldWhatHappens(t *testing.T) {
 		t.Errorf("the start: %+v", got[0])
 	}
 
+	// A drag is not a jump until the listener lets go.
+	p.PrepareSeek(2 * time.Second)
+	p.PrepareSeek(-1)
+	p.PrepareSeek(time.Second)
+	told(t, src)
+
 	// A jump says where from and to.
 	p.Seek(time.Second)
 	got = told(t, src, [3]any{music.Sought, nil, "a"})

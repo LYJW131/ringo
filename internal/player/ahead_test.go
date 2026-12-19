@@ -154,6 +154,13 @@ func TestScheduledHandoffCommitsQueueOnce(t *testing.T) {
 		if _, err := p.engine().Resume(); err != nil {
 			t.Fatal(err)
 		}
+		// The mixer has moved on, but the UI still shows a. Releasing a
+		// drag now must neither seek b nor report a seek against a.
+		eventually(t, "no engine handoff", func() bool { return p.engine().State().Token != act.Token })
+		p.Seek(time.Second)
+		if p.Position() >= time.Second || len(events) != 1 {
+			t.Fatalf("stale drag moved the successor or reported a seek: %v, %v", p.Position(), events)
+		}
 		deadline := time.After(3 * time.Second)
 		for p.at == 0 {
 			select {

@@ -1029,19 +1029,28 @@ func (p *Player) TogglePlay() {
 	p.sync()
 }
 
-// Seek moves to t. Playing, the engine pauses and plays again around the
-// jump rather than cutting from one sound to the other with a click.
+// PrepareSeek hints where a drag may end, or cancels the hint for t < 0.
+// Unlike Seek it never queues a jump while a song is loading.
+func (p *Player) PrepareSeek(t time.Duration) {
+	if p.eng != nil && p.out != nil {
+		p.eng.PrepareSeek(p.activation, t)
+	}
+}
+
+// Seek moves to t unless the engine has already handed off to another song.
 func (p *Player) Seek(t time.Duration) {
 	if p.out == nil {
 		p.pending = t
 		p.notifyUI()
 		return
 	}
-	if p.told {
-		// From where it is, which a seek still on its way has moved.
-		p.tell(music.PlayEvent{Action: music.Sought, From: p.Position(), Position: t})
+	st, err := p.engine().SeekFor(p.activation, t)
+	if err != nil {
+		return
 	}
-	_, _ = p.engine().Seek(t)
+	if p.told {
+		p.tell(music.PlayEvent{Action: music.Sought, From: st.From, Position: st.Position})
+	}
 	p.sync()
 }
 
