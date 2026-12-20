@@ -14,7 +14,7 @@ Ringo is a desktop client for Apple Music: one Go program, its windows drawn by 
 ## Rules
 
 - One source, in Go. No plugin host, no JavaScript runtime, no cgo.
-- `github.com/SyngUp/amcore-hiro-go` (and its `player` submodule) is the single source of truth for Apple Music protocol, FairPlay DRM, HLS, TTML lyrics, AMP API, `mp4`, `amhelper`, `playback`, `player`, and `activity`. Do not duplicate those state machines here; land cohesive APIs in `amcore-hiro-go` first, tag them, and consume released semver tags (use an untracked `GOWORK` for simultaneous local cross-repo work).
+- `github.com/SyngUp/amcore-hiro-go` (and its `player` submodule) is the single source of truth for Apple Music protocol, FairPlay DRM, HLS, TTML lyrics, AMP API, `mp4`, `amhelper`, `playback`, `player`, and `activity`. Whenever adding, fixing, or removing those behaviors, inspect `amcore-hiro-go` first instead of duplicating or unilaterally retiring them here; as a first-party internal SDK, proceed cross-repo directly to land or retire cohesive APIs in `amcore-hiro-go`, verify upstream and downstream contracts, tag the Go module semver release, and consume it here (use an untracked `GOWORK` for simultaneous local cross-repo work).
 - The app plays; it doesn't save decrypted audio as files of the listener's.
 - Text a listener reads goes through `T`, `Tf`, `N` or `TC` with the English as a string literal, and its Simplified Chinese in `internal/i18n`. Where Apple Music has a word for a thing, use Apple Music's word in both languages. Section titles that Apple's API sends are shown as sent.
 - A media-user-token or a developer token is never logged, printed, committed or passed as an argument. Tests that sign in read the token from a file an environment variable names.
