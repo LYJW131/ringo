@@ -6,8 +6,8 @@ tool github.com/egoist/mygo/cmd/mygo
 
 require (
 	github.com/Eyevinn/mp4ff v0.64.0
-	github.com/SyngUp/amcore-hiro-go v1.18.0
-	github.com/SyngUp/amcore-hiro-go/player v1.9.0
+	github.com/SyngUp/amcore-hiro-go v1.30.0
+	github.com/SyngUp/amcore-hiro-go/player v1.11.5
 	github.com/ebitengine/purego v0.11.1
 	github.com/egoist/mygo v1.0.0-beta.14.0.20261218055436-803ebeeab94e
 	go.opentelemetry.io/otel v1.47.0
@@ -49,4 +49,4 @@ require (
 	google.golang.org/grpc v1.83.2 // indirect
 )
 
-replace github.com/egoist/mygo => github.com/LYJW131/mygo v0.0.0-20261219035934-c62117e5bcf0
+replace github.com/egoist/mygo => github.com/LYJW131/mygo v0.0.0-20261222195509-9d12374b245b

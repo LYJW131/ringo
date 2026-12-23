@@ -1,6 +1,9 @@
 // The configuration of the app, which `mygo dev` and `mygo build` evaluate with
 // Bun.
 export default () => {
+  const macosEntitlements = process.env.MACOS_ENTITLEMENTS?.trim() || "";
+  const macosProvisioningProfile =
+    process.env.MACOS_PROVISIONING_PROFILE?.trim() || "";
   const macosSigningIdentity = process.env.MACOS_SIGNING_IDENTITY?.trim() || "";
   const macosNotaryProfile = process.env.MACOS_NOTARY_PROFILE?.trim() || "";
   const macosNotaryKeychain = process.env.NOTARY_KEYCHAIN?.trim() || "";
@@ -19,6 +22,10 @@ export default () => {
     macos: {
       icon: "icon/AppIcon.icon",
       minimumSystemVersion: "13.0",
+      ...(macosEntitlements ? { entitlements: macosEntitlements } : {}),
+      ...(macosProvisioningProfile
+        ? { provisioningProfile: macosProvisioningProfile }
+        : {}),
       ...(macosSigningIdentity ? { signingIdentity: macosSigningIdentity } : {}),
       ...(macosNotaryProfile
         ? {
