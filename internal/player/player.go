@@ -59,6 +59,11 @@ type Player struct {
 	// OnUI, if set, hears any change to player state that views display
 	// (playback, queue, lyrics, shuffle, repeat, stream, errors).
 	OnUI func()
+	// OnMediaCommand, if set, intercepts OS media keys / Control Center
+	// commands before the audio player acts on them (for example while the
+	// cinema Music Video overlay owns active playback). Returning true
+	// consumes the command.
+	OnMediaCommand func(cmd mygo.MediaCommand, pos time.Duration) bool
 	// More, if set, is asked for what to play after the queue, once it
 	// nears its end, with no radio playing and repeat off: AutoPlay. It
 	// answers false at once if it has nothing to give, or true and then
@@ -157,6 +162,10 @@ func New(post func(func())) *Player {
 	p.engine().SetVolume(p.volume)
 	// The media keys, and the controls of Control Center.
 	mygo.NowPlaying.OnCommand(func(cmd mygo.MediaCommand, pos time.Duration) {
+		if p.OnMediaCommand != nil && p.OnMediaCommand(cmd, pos) {
+			p.post(func() {})
+			return
+		}
 		switch cmd {
 		case mygo.MediaPlay, mygo.MediaPause:
 			if (cmd == mygo.MediaPlay) != p.playing {

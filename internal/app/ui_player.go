@@ -684,16 +684,20 @@ func (a *app) playerBar() {
 							})
 							// What it is waiting on shows in place of the artists.
 							type subKey struct {
-								sub   string
-								isErr bool
+								sub     string
+								isErr   bool
+								stalled bool
 							}
 							ui.DynamicOn(func() subKey {
 								a.playRev.Get()
+								stalled := a.playStalled != nil && a.playStalled.Get()
 								switch {
-								case pl.Loading():
-									return subKey{sub: T("Buffering…")}
 								case pl.Err() != "":
 									return subKey{sub: pl.Err(), isErr: true}
+								case pl.Loading() && stalled:
+									return subKey{sub: T("Slow connection…"), stalled: true}
+								case pl.Loading():
+									return subKey{sub: T("Buffering…")}
 								default:
 									return subKey{}
 								}
@@ -704,6 +708,8 @@ func (a *app) playerBar() {
 									color := p.muted
 									if k.isErr {
 										color = p.accent
+									} else if k.stalled {
+										color = style.LightDark(style.Hex("#b45309"), style.Hex("#fbbf24"))
 									}
 									ui.Text(k.sub).Style(style.FontSize(12), style.TextColor(color), style.SingleLine(true))
 								}

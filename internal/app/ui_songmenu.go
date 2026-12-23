@@ -20,7 +20,7 @@ func (a *app) playRow(tracks []music.Track, i int) {
 		a.showToast(T("This song isn't available in your country or region"))
 		return
 	}
-	a.pl.PlayTrack(tracks, i, a.pageOrigin())
+	a.playTrackOrVideo(tracks, i, a.pageOrigin())
 }
 
 // songMenu is three dots that open the menu of tr.

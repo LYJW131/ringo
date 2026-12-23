@@ -167,11 +167,26 @@ func (s *Source) hasNativeAccount(a accountEntry) bool {
 		return false
 	}
 	for _, info := range eng.Accounts() {
+		if info.Locked {
+			continue
+		}
 		if strings.EqualFold(info.ID, sel) || strings.EqualFold(info.Name, sel) || (a.AppleID != "" && strings.EqualFold(info.Name, a.AppleID)) {
 			return true
 		}
 	}
 	return false
+}
+
+func (s *Source) isNativeAccountLocked(a accountEntry) bool {
+	if a.Method != SignInMethodBuiltin {
+		return false
+	}
+	sel := firstNonEmptyString(a.Selector, a.AppleID)
+	if sel == "" {
+		return false
+	}
+	locked := s.lockedNativeSelectors()
+	return locked[strings.ToLower(sel)] || (a.AppleID != "" && locked[strings.ToLower(a.AppleID)])
 }
 
 func (s *Source) userToken() string {
@@ -195,6 +210,9 @@ func (s *Source) userToken() string {
 
 func (s *Source) signedIn() bool {
 	if a, ok := s.currentAccount(); ok && a.Method == SignInMethodBuiltin {
+		if s.isNativeAccountLocked(a) {
+			return false
+		}
 		if s.cachedNativeToken(a.ID) != "" || s.hasNativeAccount(a) {
 			return true
 		}

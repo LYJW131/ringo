@@ -195,6 +195,7 @@ type app struct {
 	npArt                 *artwork      // the cover whose colors Now Playing shows
 	npCoverState          coverState    // the cover of Now Playing, as it is tilted and flicked
 	wallState             wallState     // the wall of the queue's covers, as it is dragged
+	video                 videoState    // the music video player overlay
 	sig                   playerSig
 	quitting              bool
 
@@ -371,6 +372,7 @@ func Run() error {
 		a.pl.Cache = newSongCache(a.settings.CacheMB)
 		a.pl.Changed = a.keepSession
 		a.pl.OnUI = a.bumpPlay
+		a.pl.OnMediaCommand = a.handleMediaCommand
 		a.pl.More = a.autoplay
 		a.startTelemetry()
 		a.volume.Set(a.settings.Volume)
@@ -468,6 +470,7 @@ func Run() error {
 	// Windows leaves an icon in the notification area after its app until
 	// the pointer passes over it.
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+		a.stopVideo()
 		a.pl.Close()
 		a.motion.close()
 		if a.tray != nil {

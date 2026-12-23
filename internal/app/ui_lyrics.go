@@ -31,6 +31,7 @@ type lyricsViewKey struct {
 	loaded bool
 	still  bool
 	extra  string
+	size   int
 }
 
 func (a *app) lyricsPane() {
@@ -50,6 +51,7 @@ func (a *app) lyricsPane() {
 			loaded: loaded,
 			still:  len(lines) > 0 && lyrics.Still(lines),
 			extra:  a.settings.lyricsExtra(),
+			size:   a.settings.lyricSizePercent(),
 		}
 	}
 	ui.DynamicOn(key, func(k lyricsViewKey) {
@@ -72,11 +74,12 @@ func (a *app) lyricsPane() {
 			return
 		}
 		a.lyricsOf(k.track)
+		scale := a.settings.lyricSizeScale()
 		if k.still {
-			a.stillLines(lines, linesStyle{size: 24, weight: 700, lineHeight: 1.35}, 96)
+			a.stillLines(lines, linesStyle{size: 24 * scale, weight: 700, lineHeight: 1.35}, 96)
 			return
 		}
-		a.timedLyricsView(lines, linesStyle{size: 30, weight: 800, lineHeight: 1.25})
+		a.timedLyricsView(lines, linesStyle{size: 30 * scale, weight: 800, lineHeight: 1.25})
 	})
 }
 
@@ -565,7 +568,7 @@ func (a *app) lyricLine(lines []lyrics.Line, i int, focusSig *ui.Signal[lyricFoc
 				if i < len(ty.said) && ty.said[i] != nil {
 					a.sungText(ty.said[i], onFn, false).Key("said")
 				} else if under := a.under(l); under != "" && ty.extra == extraTranslation {
-					ui.Text(under).Key("under").Style(style.FontSize(17), style.FontWeight(600), style.TextColor(white.Alpha(0.7)), style.TextAlign(side), style.Margin(2, 0, 0, 0))
+					ui.Text(under).Key("under").Style(style.FontSize(17*a.settings.lyricSizeScale()), style.FontWeight(600), style.TextColor(white.Alpha(0.7)), style.TextAlign(side), style.Margin(2, 0, 0, 0))
 				}
 			})
 		})

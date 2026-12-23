@@ -144,6 +144,7 @@ func (s *Source) resetPlaybackResolver() {
 	s.playbackR = nil
 	s.audioHints.Clear()
 	s.playbackMu.Unlock()
+	s.videoCache.clear()
 	if old != nil {
 		_ = old.Close()
 	}

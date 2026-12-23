@@ -122,6 +122,61 @@ func (a *app) viewContent() {
 		}
 	})
 
+	// Show a restrained slow-connection notice when online playback takes more
+	// than 4s to start or stays buffering mid-track for more than 2.5s.
+	var cancelStall func()
+	type stallKey struct {
+		trackID string
+		loading bool
+		ready   bool
+		hasErr  bool
+	}
+	ui.Watch(func() stallKey {
+		a.playRev.Get()
+		if a.pl == nil || a.pl.Current() == nil {
+			return stallKey{}
+		}
+		return stallKey{
+			trackID: a.pl.Current().ID,
+			loading: a.pl.Loading(),
+			ready:   a.pl.Ready(),
+			hasErr:  a.pl.Err() != "",
+		}
+	}, func(k, prev stallKey) {
+		if cancelStall != nil {
+			cancelStall()
+			cancelStall = nil
+		}
+		if k.trackID != prev.trackID && a.playStalled.Peek() {
+			a.playStalled.Set(false)
+		}
+		if !k.loading || k.hasErr || k.trackID == "" {
+			if a.playStalled.Peek() {
+				a.playStalled.Set(false)
+			}
+			return
+		}
+		if a.playStalled.Peek() {
+			return
+		}
+		wait := 4 * time.Second
+		if k.ready {
+			wait = 2500 * time.Millisecond
+		}
+		cancelStall = c.After(wait, func() {
+			cancelStall = nil
+			if a.pl != nil && a.pl.Loading() && a.pl.Err() == "" {
+				a.playStalled.Set(true)
+			}
+		})
+	})
+	ui.OnCleanup(func() {
+		if cancelStall != nil {
+			cancelStall()
+			cancelStall = nil
+		}
+	})
+
 	npOpen, npSettled := a.npState()
 
 	onboarding := func() bool {
@@ -130,9 +185,10 @@ func (a *app) viewContent() {
 	}
 
 	root := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
-	// Space plays and pauses wherever the focus is (except text inputs and onboarding), as in Music.
+	// Space plays and pauses wherever the focus is (except text inputs,
+	// onboarding, and the music video overlay), as in Music.
 	root.OnKey(func(k ui.KeyEvent) bool {
-		if k.Mods == 0 && k.Key == ui.KeySpace && !c.FocusTakesText() && !a.textInputFocusedPeek() && !(a.signIn.open.Peek() && !a.signIn.here) {
+		if k.Mods == 0 && k.Key == ui.KeySpace && !c.FocusTakesText() && !a.textInputFocusedPeek() && !(a.signIn.open.Peek() && !a.signIn.here) && !a.videoOpenPeek() {
 			a.pl.TogglePlay()
 			return true
 		}
@@ -140,7 +196,7 @@ func (a *app) viewContent() {
 	})
 	root.Children(func() {
 		a.shortcuts()
-		ui.Show(func() bool { return !a.textInputFocused() && !onboarding() }, func() {
+		ui.Show(func() bool { return !a.textInputFocused() && !onboarding() && !a.videoOpen() }, func() {
 			ui.Shortcut(0, ui.KeySpace, a.pl.TogglePlay)
 		})
 
@@ -171,13 +227,14 @@ func (a *app) viewContent() {
 				})
 			})
 			a.nowPlayingLayer(npOpen, npSettled)
+			a.videoLayer()
 		})
 	})
 
 	a.playlistNameDialog()
 	a.deletePlaylistDialog()
 	a.artistBioDialog()
-	a.toasts(func() bool { return !npOpen.Get() })
+	a.toasts(func() bool { return !npOpen.Get() && !a.videoOpen() })
 	a.askLikes()
 }
 
@@ -285,6 +342,7 @@ func (a *app) shortcuts() {
 // open opens a page, remembering the one before for the back button, and
 // closes Now Playing over it, though it is the page open.
 func (a *app) open(r route) {
+	a.stopVideo()
 	a.nowPlaying.Set(false)
 	cur := a.route.Peek()
 	if r == cur {

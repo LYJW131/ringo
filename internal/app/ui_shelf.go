@@ -70,6 +70,7 @@ func (a *app) shelfLayoutFor(secs []music.Section, wrap bool, w float32) []brows
 	m := shelfMetricsFor(w)
 	squares, _ := m.fit(squareMin)
 	circles, _ := m.fit(circleMin)
+	bricks, _ := m.fit(brickMin)
 	tiles, _ := m.fit(tileMin)
 	legacy := columnsFor(w, 156)
 	var rows []browseRow
@@ -110,8 +111,11 @@ func (a *app) shelfLayoutFor(secs []music.Section, wrap bool, w float32) []brows
 			}
 		case music.ShelfGrid:
 			cols := squares
-			if allOf(sec.Items, music.ItemArtist) {
+			switch {
+			case allOf(sec.Items, music.ItemArtist):
 				cols = circles
+			case allOf(sec.Items, music.ItemVideo):
+				cols = bricks
 			}
 			cards(rowGrid, len(sec.Items), cols)
 		case music.ShelfList:
@@ -492,8 +496,11 @@ func (a *app) shelfItem(secs []music.Section, s, i int, w float32) ui.Element {
 	case music.ShelfCircle:
 		return a.circleCard(secs, s, i, w)
 	default:
-		if secs[s].Items[i].Kind == music.ItemArtist {
+		switch secs[s].Items[i].Kind {
+		case music.ItemArtist:
 			return a.circleCard(secs, s, i, w)
+		case music.ItemVideo:
+			return a.brickCard(secs, s, i, w)
 		}
 		return a.squareCard(secs, s, i, w)
 	}
@@ -509,6 +516,8 @@ func (a *app) shelfGrid(secs []music.Section, r browseRow, m shelfMetrics, top f
 		min = tileMin
 	case allOf(sec.Items, music.ItemArtist):
 		min = circleMin
+	case allOf(sec.Items, music.ItemVideo):
+		min = brickMin
 	}
 	_, w := m.fit(min)
 	ui.Row().Style(style.Gap(shelfGap), style.Align(style.Start), style.Margin(top, 12, 24, 12)).Children(func() {
@@ -548,10 +557,9 @@ func (a *app) openItem(secs []music.Section, s, i int) {
 	case music.ItemStation:
 		a.playStation(itemStation(it))
 	case music.ItemSong, music.ItemVideo:
-		// A video plays as its song does, its sound alone.
 		t := a.sectionTracks(secs, s)
 		if at := t.at[i]; at >= 0 && !t.tracks[at].Unavailable {
-			a.pl.PlayTrack(t.tracks, at, a.pageOrigin())
+			a.playTrackOrVideo(t.tracks, at, a.pageOrigin())
 		}
 	case music.ItemLink:
 		switch {

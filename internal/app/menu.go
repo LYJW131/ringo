@@ -56,9 +56,9 @@ func (a *app) setMenu() {
 			{Role: mygo.RoleSelectAll, Label: T("Select All")},
 		}},
 		{Label: T("Controls"), Submenu: []*mygo.MenuItem{
-			{Label: T("Play/Pause"), Click: run(func() { a.pl.TogglePlay() })},
-			{Label: T("Next"), Accelerator: "CmdOrCtrl+Right", Click: run(func() { a.pl.Next() })},
-			{Label: T("Previous"), Accelerator: "CmdOrCtrl+Left", Click: run(func() { a.pl.Prev() })},
+			{Label: T("Play/Pause"), Click: run(a.toggleActivePlay)},
+			{Label: T("Next"), Accelerator: "CmdOrCtrl+Right", Click: run(a.nextActive)},
+			{Label: T("Previous"), Accelerator: "CmdOrCtrl+Left", Click: run(a.prevActive)},
 			mygo.Separator(),
 			{Label: T("Increase Volume"), Accelerator: "CmdOrCtrl+Up", Click: run(func() { a.nudgeVolume(volumeStep) })},
 			{Label: T("Decrease Volume"), Accelerator: "CmdOrCtrl+Down", Click: run(func() { a.nudgeVolume(-volumeStep) })},

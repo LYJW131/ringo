@@ -34,6 +34,7 @@ func (a *app) libraryItems() []sidebarItem {
 		{iconMic, T("Artists"), route{page: pageBrowse, id: music.PageLibraryArtist}},
 		{iconAlbumStack, T("Albums"), route{page: pageBrowse, id: a.libraryPage(music.PageLibraryAlbums)}},
 		{iconNote, T("Songs"), route{page: pageBrowse, id: a.libraryPage(music.PageLibrarySongs)}},
+		{iconVideo, T("Music Videos"), route{page: pageBrowse, id: music.PageLibraryVideos}},
 		{iconForYou, T("Made for You"), route{page: pageBrowse, id: music.PageMadeForYou}},
 	}
 }

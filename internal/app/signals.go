@@ -41,6 +41,7 @@ type appSignals struct {
 	langSig     *ui.Signal[string]
 	textFocused *ui.Signal[int]
 	winVisible  *ui.Signal[bool]
+	playStalled *ui.Signal[bool]
 	askQueued   bool
 }
 
@@ -179,6 +180,9 @@ func (a *app) initSignals() {
 	if a.winVisible == nil {
 		a.winVisible = ui.NewSignal(true)
 	}
+	if a.playStalled == nil {
+		a.playStalled = ui.NewSignal(false)
+	}
 	if a.lyricGPU == nil {
 		a.lyricGPU = ui.NewSignal(false)
 	}
@@ -273,4 +277,5 @@ func (a *app) initDialogSignals() {
 	a.npCoverState.ensure()
 	a.barScrub.ensure()
 	a.npScrub.ensure()
+	a.video.ensure()
 }

@@ -57,6 +57,9 @@ type settings struct {
 	// kept before there was a choice, reads as the translation, which was
 	// what showed then.
 	LyricsExtra string `json:"lyricsExtra,omitempty"`
+	// LyricSize scales synced and static lyrics as a percentage (85, 100,
+	// 115 or 130; 0 reads as 100).
+	LyricSize int `json:"lyricSize,omitempty"`
 	// StageStyle is how the stage sets its lyrics (stageStyles): empty for
 	// Folia's classic, or the id of another of its visualizers.
 	StageStyle string `json:"stageStyle,omitempty"`
@@ -221,6 +224,28 @@ func (s settings) lyricsExtra() string {
 		return s.LyricsExtra
 	}
 	return extraTranslation
+}
+
+// lyricSizes are the text-size presets for lyrics.
+var lyricSizes = []struct {
+	pct   int
+	label string
+}{
+	{85, N("Small")},
+	{100, N("Standard")},
+	{115, N("Large")},
+	{130, N("Extra Large")},
+}
+
+func (s settings) lyricSizePercent() int {
+	if s.LyricSize >= 50 && s.LyricSize <= 200 {
+		return s.LyricSize
+	}
+	return 100
+}
+
+func (s settings) lyricSizeScale() float32 {
+	return float32(s.lyricSizePercent()) / 100
 }
 
 // cacheLimits are the sizes the song cache may take, in megabytes.
