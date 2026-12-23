@@ -2,6 +2,22 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.4.0-rc.2]
+
+[English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.4.0-rc.1...v1.4.0-rc.2)
+
+### English
+
+- **Ringo-Native Music Video Player Styling**: Moved the Music Video minimize handle to the top-center strip matching Ringo's Now Playing view (clear of macOS traffic lights), replaced flat dark bars with soft top/bottom gradient scrims, and unified the bottom HUD with Ringo's 3-zone transport bar and bare glyph controls.
+- **Minimize Music Videos to Bottom Player Bar**: Clicking the top-center minimize handle or pressing `Escape` now smoothly collapses the full-bleed Music Video overlay into Ringo's bottom player bar while keeping playback running seamlessly (showing live miniature video preview, scrubber, transport, re-expand, and stop controls; starting any audio track automatically stops the minimized video).
+- Includes all features from `v1.4.0-rc.1`: FairPlay Enhanced HLS & Classic MP4 Music Video playback, Library → Music Videos, AES-256-GCM at-rest credential encryption with macOS Data Protection Keychain / Windows Credential Manager / Linux Secret Service, account export/import & Wrapper migration, customizable Lyric Text Size, slow-connection notice, and `amcore-hiro-go v1.30.0` / `player v1.11.5`.
+
+### 简体中文
+
+- **音乐视频播放器视觉与布局统一为 Ringo 原生风格**：将收起按钮移至屏幕上方正中央（与 Ringo「正在播放」保持一致并避开 macOS 窗口按钮），改用柔和上下渐变蒙层与三段式对称底部控制栏，统一采用 Ringo 原生无框图标控制体系。
+- **收起全屏转入底栏继续播放**：点击正中收起按钮或按 `Esc` 不再中断播放，而是平滑收起到下方播放栏继续播放（支持底栏实时缩略画面、进度拖动、播放控制、一键还原全屏与停止按钮；点击播放任意音频曲目会自动停止已收起的 MV）。
+- 包含 `v1.4.0-rc.1` 全部能力：FairPlay Enhanced HLS 与 Classic MP4 音乐视频播放、资料库音乐视频页、基于系统密钥库的凭据静态加密、账户导入导出与 Wrapper 目录迁移、歌词字号调节、慢网提示，以及 `amcore-hiro-go v1.30.0` / `player v1.11.5` 核心升级。
+
 ## [1.3.4]
 
 [English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.3.3...v1.3.4)
