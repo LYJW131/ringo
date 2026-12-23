@@ -189,7 +189,7 @@ func (a *app) viewContent() {
 	// onboarding, and the music video overlay), as in Music.
 	root.OnKey(func(k ui.KeyEvent) bool {
 		if k.Mods == 0 && k.Key == ui.KeySpace && !c.FocusTakesText() && !a.textInputFocusedPeek() && !(a.signIn.open.Peek() && !a.signIn.here) && !a.videoOpenPeek() {
-			a.pl.TogglePlay()
+			a.toggleActivePlay()
 			return true
 		}
 		return false
@@ -197,7 +197,7 @@ func (a *app) viewContent() {
 	root.Children(func() {
 		a.shortcuts()
 		ui.Show(func() bool { return !a.textInputFocused() && !onboarding() && !a.videoOpen() }, func() {
-			ui.Shortcut(0, ui.KeySpace, a.pl.TogglePlay)
+			ui.Shortcut(0, ui.KeySpace, a.toggleActivePlay)
 		})
 
 		ui.Show(onboarding, func() {

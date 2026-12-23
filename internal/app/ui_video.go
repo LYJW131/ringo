@@ -7,12 +7,71 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// videoLayer mounts the full-bleed Music Video cinema player over the main
-// window whenever a music video is active.
+// videoLayer mounts the full-bleed Music Video cinema overlay over the main
+// window whenever expanded, and keeps volume synchronized with the active
+// native video player even while minimized into the bottom player bar.
 func (a *app) videoLayer() {
+	c := ui.Current()
+	sz := c.Size()
 	a.video.ensure()
-	ui.Show(a.video.open.Get, func() {
-		a.videoView()
+
+	// Sync window volume changes live into the active native video player
+	// regardless of whether the cinema overlay is expanded or minimized.
+	ui.Watch(a.volume.Get, func(vol, _ float64) {
+		if a.video.player != nil {
+			a.video.player.SetVolume(vol)
+		}
+	})
+
+	initT := float32(0)
+	if a.video.open.Peek() {
+		initT = 1
+	}
+	tAnim := ui.NewAnimated(initT, ui.Animation{Spring: npSpring})
+	ui.Watch(a.video.open.Get, func(on, _ bool) {
+		anim := ui.Animation{Spring: npSpring}
+		if c.Preferences().ReduceMotion {
+			anim = npFade
+		}
+		if on {
+			tAnim.Animate(1, anim)
+		} else {
+			tAnim.Animate(0, anim)
+		}
+	})
+
+	visible := func() bool {
+		return a.video.active.Get() && (a.video.open.Get() || tAnim.Get() > 0.001)
+	}
+
+	layer := ui.Box().Key("video-layer").Style(
+		style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
+		style.Invisible(func() bool { return !visible() }),
+		ui.LiveOpacity(func() float32 {
+			if !visible() {
+				return 0
+			}
+			if c.Preferences().ReduceMotion {
+				return max(tAnim.Get(), 0)
+			}
+			return 1
+		}),
+		ui.LivePose(func() style.Transform {
+			if !visible() || c.Preferences().ReduceMotion {
+				return style.Transform{}
+			}
+			k := 1 - clamp01(tAnim.Get())
+			if k > 0 {
+				return style.Transform{Y: sz.Get().Height * k}
+			}
+			return style.Transform{}
+		}),
+	).PassThrough(func() bool { return !a.video.open.Get() })
+
+	layer.Children(func() {
+		ui.Show(visible, func() {
+			a.videoView()
+		})
 	})
 }
 
@@ -20,24 +79,19 @@ func (a *app) videoView() {
 	c := ui.Current()
 	v := &a.video
 
-	// Sync window volume changes live into the active native video player.
-	ui.Watch(a.volume.Get, func(vol, _ float64) {
-		if v.player != nil {
-			v.player.SetVolume(vol)
-		}
+	// Keyboard shortcuts while the cinema overlay is expanded.
+	ui.Show(v.open.Get, func() {
+		ui.Shortcut(0, ui.KeyEscape, func() {
+			if a.win != nil && a.win.IsFullScreen() {
+				a.win.SetFullScreen(false)
+				return
+			}
+			a.minimizeVideo()
+		})
+		ui.Shortcut(0, ui.KeySpace, a.videoTogglePlay)
+		ui.Shortcut(0, ui.KeyLeft, func() { a.videoSeek(a.videoPosition() - 10*time.Second) })
+		ui.Shortcut(0, ui.KeyRight, func() { a.videoSeek(a.videoPosition() + 10*time.Second) })
 	})
-
-	// Keyboard shortcuts while the cinema overlay is active.
-	ui.Shortcut(0, ui.KeyEscape, func() {
-		if a.win != nil && a.win.IsFullScreen() {
-			a.win.SetFullScreen(false)
-			return
-		}
-		a.stopVideo()
-	})
-	ui.Shortcut(0, ui.KeySpace, a.videoTogglePlay)
-	ui.Shortcut(0, ui.KeyLeft, func() { a.videoSeek(a.videoPosition() - 10*time.Second) })
-	ui.Shortcut(0, ui.KeyRight, func() { a.videoSeek(a.videoPosition() + 10*time.Second) })
 
 	// Auto-hide controls after brief inactivity while playing; keep controls
 	// visible whenever paused, loading, errored, or hovering chrome.
@@ -89,7 +143,8 @@ func (a *app) videoView() {
 	})
 
 	root.Children(func() {
-		// Video surface filling the viewport while preserving original aspect ratio.
+		// Video surface filling the viewport while preserving original aspect
+		// ratio; hidden while native Picture-in-Picture owns presentation.
 		stage := ui.Box().Key("video-stage").Style(
 			style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
 			style.Align(style.Center), style.Justify(style.Center),
@@ -105,7 +160,9 @@ func (a *app) videoView() {
 				if vp == nil {
 					return
 				}
-				ui.Video(vp).Fit(ui.Contain).Style(style.Width(style.Fill), style.Height(style.Fill)).PassThrough(true)
+				ui.Show(func() bool { return !vp.IsPictureInPictureActive().Get() }, func() {
+					ui.Video(vp).Fit(ui.Contain).Style(style.Width(style.Fill), style.Height(style.Fill)).PassThrough(true)
+				})
 			})
 		})
 
@@ -159,7 +216,7 @@ func (a *app) videoView() {
 				style.Position(style.Absolute), style.Left(48), style.Right(48),
 				style.Bottom(func() float32 {
 					if showChrome() {
-						return 118
+						return 134
 					}
 					return 36
 				}),
@@ -174,142 +231,190 @@ func (a *app) videoView() {
 			})
 		})
 
-		// Top bar: close button, title/artist, quality badge.
-		topChrome := ui.Row().Key("video-top").Style(
+		// Top soft gradient scrim + centered minimize handle matching Ringo's
+		// own Now Playing top-strip (no buttons on top-left over traffic lights).
+		ui.Box().Key("video-top-scrim").Style(
+			style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Height(80),
+			ui.GradientFill(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+				{Color: style.RGBA(0, 0, 0, 0.52), At: 0},
+				{Color: style.RGBA(0, 0, 0, 0), At: 1},
+			}}),
+			ui.LiveOpacity(chromeOp),
+		).PassThrough(true)
+
+		topStrip := ui.Row().Key("video-top").Style(
 			style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0),
-			style.Padding(max(14, topBar()-28), 24, 16, 24), style.Gap(12), style.Align(style.Center),
-			style.Background(style.RGBA(0, 0, 0, 0.42)),
+			style.Height(topBar()), style.Justify(style.Center), style.Align(style.Center),
 			ui.LiveOpacity(chromeOp),
 		).DragWindow().OnHover(chromeHovered.Set).PassThrough(func() bool { return chromeOp.Get() < 0.05 })
-		topChrome.Children(func() {
-			glassButton(iconDown, 17, white.Alpha(0.9), T("Close")).Key("video-close").OnClick(a.stopVideo)
-			ui.Dynamic(func() {
-				v.rev.Get()
-				tr := v.track
-				if tr == nil {
-					return
-				}
-				trCopy := *tr
-				ui.Column().Style(style.Grow(1), style.Shrink(1), style.MinWidth(0), style.Gap(2)).Children(func() {
-					ui.Text(trCopy.Name).Style(style.FontSize(15), style.FontWeight(700), style.SingleLine(true))
-					a.artistLinks(&trCopy, white.Alpha(0.68), white).Style(style.FontSize(12.5), style.SingleLine(true))
-				})
-				if badge := videoQualityBadge(v.resolved); badge != "" {
-					pill := ui.Text(badge).Key("video-badge").Style(
-						style.FontSize(10.5), style.FontWeight(700), style.LetterSpacing(0.3),
-						style.TextColor(badgeGold), style.SingleLine(true),
-						style.Padding(4, 10), style.Radius(999), style.NoShrink(true),
-					)
-					glassOn(pill, nil, false)
-				}
-			})
+		topStrip.Children(func() {
+			bareIconButton(iconDown, 22, white.Alpha(0.75), T("Minimize")).Key("video-minimize").OnClick(a.minimizeVideo)
 		})
 
-		// Bottom bar: scrubber + transport + volume + quality/audio/subtitles/PiP/fullscreen.
+		// Bottom gradient HUD matching Ringo's stageBar proportions and bare
+		// glyph button hierarchy.
 		bottomChrome := ui.Column().Key("video-bottom").Style(
 			style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0),
-			style.Padding(16, 28, 22, 28), style.Gap(10),
-			style.Background(style.RGBA(0, 0, 0, 0.56)),
+			style.Padding(44, 44, 24, 44), style.Gap(10),
+			ui.GradientFill(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+				{Color: style.RGBA(0, 0, 0, 0), At: 0},
+				{Color: style.RGBA(0, 0, 0, 0.45), At: 0.42},
+				{Color: style.RGBA(0, 0, 0, 0.78), At: 1},
+			}}),
 			ui.LiveOpacity(chromeOp),
 		).OnHover(chromeHovered.Set).PassThrough(func() bool { return chromeOp.Get() < 0.05 })
 		bottomChrome.Children(func() {
-			a.videoScrubberRow()
-			ui.Row().Style(style.Align(style.Center), style.Gap(12)).Children(func() {
-				// Left: transport + volume.
-				ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
+			a.videoScrubberRow(&v.scrub, glassBar(5, 8), 20, true)
+
+			ui.Row().Style(style.Align(style.Center), style.Gap(16)).Children(func() {
+				// Left: MV title, artist links, favorite, and subtle quality spec.
+				ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Align(style.Center), style.Gap(10)).Children(func() {
+					ui.Dynamic(func() {
+						v.rev.Get()
+						tr := v.track
+						if tr == nil {
+							return
+						}
+						trCopy := *tr
+						ui.Column().Style(style.Shrink(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+							ui.Row().Style(style.Gap(8), style.Align(style.Center), style.MinWidth(0)).Children(func() {
+								ui.Text(trCopy.Name).Style(style.FontSize(14), style.FontWeight(700), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+								if badge := videoQualityBadge(v.resolved); badge != "" {
+									ui.Text(badge).Key("video-badge").Style(
+										style.FontSize(10.5), style.FontWeight(700), style.LetterSpacing(0.3),
+										style.TextColor(badgeGold), style.SingleLine(true), style.NoShrink(true),
+									)
+								}
+							})
+							a.artistLinks(&trCopy, white.Alpha(0.6), white).Style(style.FontSize(12), style.SingleLine(true))
+						})
+						a.likeButtonAs(&trCopy, 15, white.Alpha(0.85), bareLook).Key("video-like")
+					})
+				})
+
+				// Center: Ringo's native bare transport glyphs.
+				ui.Row().Style(style.Align(style.Center), style.Gap(12), style.NoShrink(true)).Children(func() {
 					ui.Show(func() bool {
 						v.rev.Get()
 						return len(v.tracks) > 1
 					}, func() {
-						glyphButton(iconPrev, 18, 7, white, T("Previous")).Key("video-prev").OnClick(a.videoPrev)
+						glyphButton(iconPrev, 19, 8, white, T("Previous")).Key("video-prev").OnClick(a.videoPrev)
 					})
-					playBtn := glyphDisc(22, 8, white, T("Play/Pause")).Key("video-play").OnClick(a.videoTogglePlay)
+					playBtn := glyphDisc(26, 9, white, T("Play/Pause")).Key("video-play").OnClick(a.videoTogglePlay)
 					playBtn.Children(func() {
 						playPause(func() bool {
 							v.rev.Get()
 							return v.playing
-						}, 22)
+						}, 26)
 					})
 					ui.Show(func() bool {
 						v.rev.Get()
 						return len(v.tracks) > 1
 					}, func() {
-						glyphButton(iconNext, 18, 7, white, T("Next")).Key("video-next").OnClick(a.videoNext)
-					})
-					ui.Box().Style(style.Width(136), style.Margin(0, 0, 0, 8)).Children(func() {
-						a.volumeSlider(glassBar(4, 7).dimmed(), white.Alpha(0.7))
+						glyphButton(iconNext, 19, 8, white, T("Next")).Key("video-next").OnClick(a.videoNext)
 					})
 				})
 
-				ui.Spacer()
-
-				// Right: quality, audio tracks, subtitles, PiP, fullscreen.
-				ui.Dynamic(func() {
-					v.rev.Get()
-					res := v.resolved
-					ui.Row().Style(style.Align(style.Center), style.Gap(8)).Children(func() {
-						if res != nil && len(res.Streams) > 1 {
-							qBtn := glassPill(nil, videoTierLabel(res.Quality), nil, nil).Key("video-quality").Label(T("Video Quality"))
-							qBtn.Menu(func(m *ui.Menu) {
-								for _, opt := range res.Streams {
-									o := opt
-									m.Item(videoStreamMenuLabel(o)).Radio(o.ID == res.StreamID).OnClick(func() {
-										a.videoSelectStream(o.ID)
-									})
-								}
-							})
-						}
-						if res != nil && len(res.AudioTracks) > 1 {
-							aBtn := glassButton(iconAudioTrack, 16, white.Alpha(0.9), T("Audio Track")).Key("video-audio")
-							aBtn.Menu(func(m *ui.Menu) {
-								for _, tr := range res.AudioTracks {
-									t := tr
-									lbl := t.Label
-									if t.Spec != "" {
-										lbl += " · " + t.Spec
+				// Right: volume slider + restrained Ringo-styled MV controls.
+				ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(0), style.Justify(style.End), style.Align(style.Center), style.Gap(6)).Children(func() {
+					ui.Box().Style(style.Width(108), style.Margin(0, 6, 0, 0), style.NoShrink(true)).Children(func() {
+						a.volumeSlider(glassBar(4, 7).dimmed(), white.Alpha(0.7))
+					})
+					ui.Dynamic(func() {
+						v.rev.Get()
+						res := v.resolved
+						ui.Row().Style(style.Align(style.Center), style.Gap(4)).Children(func() {
+							if res != nil && len(res.Streams) > 1 {
+								qBtn := videoQualityButton(videoTierLabel(res.Quality)).Key("video-quality").Label(T("Video Quality"))
+								qBtn.Menu(func(m *ui.Menu) {
+									for _, opt := range res.Streams {
+										o := opt
+										m.Item(videoStreamMenuLabel(o)).Radio(o.ID == res.StreamID).OnClick(func() {
+											a.videoSelectStream(o.ID)
+										})
 									}
-									m.Item(lbl).Radio(t.GroupID == res.AudioGroup).OnClick(func() {
-										a.videoSelectAudio(t.GroupID)
-									})
-								}
-							})
-						}
-						if res != nil && len(res.Subtitles) > 0 {
-							ccBtn := glassToggle(func() *ui.SVG { return iconCaptions }, 16, func() bool {
-								v.rev.Get()
-								return v.subID != ""
-							}, white.Alpha(0.9), func() style.Color { return style.Hex("#141416") }, T("Subtitles")).Key("video-cc")
-							ccBtn.Menu(func(m *ui.Menu) {
-								m.Item(T("Off")).Radio(v.subID == "").OnClick(func() {
-									a.videoSelectSubtitle("")
 								})
-								for _, sub := range res.Subtitles {
-									s := sub
-									m.Item(s.Label).Radio(v.subID == s.ID).OnClick(func() {
-										a.videoSelectSubtitle(s.ID)
-									})
-								}
-							})
-						}
-						if v.player != nil {
-							glassButton(iconPiP, 16, white.Alpha(0.9), T("Picture in Picture")).Key("video-pip").OnClick(func() {
-								if v.player != nil {
-									v.player.TogglePictureInPicture()
-								}
-							})
-						}
-						if a.win != nil {
-							fsIcon := iconFullscreen
-							if a.win.IsFullScreen() {
-								fsIcon = iconFullscreenExit
 							}
-							glassButton(fsIcon, 16, white.Alpha(0.9), T("Full Screen")).Key("video-fs").OnClick(func() {
-								if a.win != nil {
-									a.win.SetFullScreen(!a.win.IsFullScreen())
-									a.bumpVideo()
+							if res != nil && len(res.AudioTracks) > 1 {
+								aBtn := glyphButton(iconAudioTrack, 16, 7, white.Alpha(0.84), T("Audio Track")).Key("video-audio")
+								aBtn.Menu(func(m *ui.Menu) {
+									for _, tr := range res.AudioTracks {
+										t := tr
+										lbl := t.Label
+										if t.Spec != "" {
+											lbl += " · " + t.Spec
+										}
+										m.Item(lbl).Radio(t.GroupID == res.AudioGroup).OnClick(func() {
+											a.videoSelectAudio(t.GroupID)
+										})
+									}
+								})
+							}
+							if res != nil && len(res.Subtitles) > 0 {
+								ccOn := func() bool {
+									v.rev.Get()
+									return v.subID != ""
 								}
-							})
-						}
+								ccHovered := ui.NewSignal(false)
+								ccBtn := ui.ButtonBase().Key("video-cc").Style(
+									style.Width(30), style.Height(30), style.NoShrink(true),
+									style.Align(style.Center), style.Justify(style.Center), style.Radius(999),
+									style.Background(func() style.Color {
+										if ccOn() {
+											if ccHovered.Get() {
+												return white
+											}
+											return white.Alpha(0.9)
+										}
+										if ccHovered.Get() {
+											return white.Alpha(0.09)
+										}
+										return style.Transparent
+									}),
+									style.TextColor(func() style.Color {
+										if ccOn() {
+											return style.Hex("#141416")
+										}
+										return white.Alpha(0.84)
+									}),
+									style.Pressed(style.Scale(0.9)),
+									ui.Animate(&ui.Transition{Colors: true, Pose: true, Animation: pressSpring}),
+								).OnHover(ccHovered.Set).FocusRing(false).Label(T("Subtitles"))
+								ccBtn.Children(func() {
+									ui.Icon(iconCaptions).Style(style.Width(16), style.Height(16))
+								})
+								ccBtn.Menu(func(m *ui.Menu) {
+									m.Item(T("Off")).Radio(v.subID == "").OnClick(func() {
+										a.videoSelectSubtitle("")
+									})
+									for _, sub := range res.Subtitles {
+										s := sub
+										m.Item(s.Label).Radio(v.subID == s.ID).OnClick(func() {
+											a.videoSelectSubtitle(s.ID)
+										})
+									}
+								})
+							}
+							if v.player != nil {
+								glyphButton(iconPiP, 16, 7, white.Alpha(0.84), T("Picture in Picture")).Key("video-pip").OnClick(func() {
+									if v.player != nil {
+										v.player.TogglePictureInPicture()
+									}
+								})
+							}
+							if a.win != nil {
+								fsIcon := iconFullscreen
+								if a.win.IsFullScreen() {
+									fsIcon = iconFullscreenExit
+								}
+								glyphButton(fsIcon, 16, 7, white.Alpha(0.84), T("Full Screen")).Key("video-fs").OnClick(func() {
+									if a.win != nil {
+										a.win.SetFullScreen(!a.win.IsFullScreen())
+										a.bumpVideo()
+									}
+								})
+							}
+						})
 					})
 				})
 			})
@@ -317,13 +422,28 @@ func (a *app) videoView() {
 	})
 }
 
-func (a *app) videoScrubberRow() {
+// videoQualityButton is a clean bare-text selector button matching Ringo's
+// glyphButton hover disc rhythm rather than heavy bordered pills.
+func videoQualityButton(text string) ui.Element {
+	b := ui.ButtonBase().Style(
+		style.Height(28), style.Padding(0, 9), style.Radius(999),
+		style.Align(style.Center), style.Justify(style.Center), style.NoShrink(true),
+		style.TextColor(white.Alpha(0.84)), style.Background(style.Transparent),
+		style.Hover(style.Background(white.Alpha(0.09)), style.TextColor(white)),
+		style.Pressed(style.Background(white.Alpha(0.16)), style.Scale(0.92)),
+		ui.Animate(&ui.Transition{Colors: true, Pose: true, Animation: pressSpring}),
+	).FocusRing(false)
+	b.Children(func() {
+		ui.Text(text).Style(style.FontSize(12), style.FontWeight(600), style.SingleLine(true))
+	})
+	return b
+}
+
+func (a *app) videoScrubberRow(st *scrubState, look barLook, height float32, remaining bool) {
 	v := &a.video
-	st := &v.scrub
 	st.ensure()
 	hovered := ui.NewSignal(false)
 	pressed := ui.NewSignal(false)
-	look := glassBar(5, 8)
 
 	maxDur := func() float64 {
 		v.rev.Get()
@@ -349,8 +469,15 @@ func (a *app) videoScrubberRow() {
 		syncPos()
 	})
 
-	ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
-		scrubTime(func() string {
+	timeW := float32(42)
+	endW := float32(48)
+	gap := float32(12)
+	if !remaining {
+		timeW, endW, gap = 34, 34, 10
+	}
+
+	ui.Row().Style(style.Gap(gap), style.Align(style.Center)).Children(func() {
+		leftText := func() string {
 			v.rev.Get()
 			v.posRev.Get()
 			st.rev.Get()
@@ -358,9 +485,14 @@ func (a *app) videoScrubberRow() {
 				return clock(secs(st.v.Get()))
 			}
 			return clock(a.videoPosition())
-		}, st.isActive).Style(style.FontSize(11.5), style.Width(42))
+		}
+		if remaining {
+			scrubTime(leftText, st.isActive).Style(style.FontSize(11.5), style.Width(timeW))
+		} else {
+			ui.Text(leftText).Style(style.FontSize(10.5), style.FontFeatures("tnum"), style.TextColor(appPalette.faint), style.Width(timeW), style.TextAlign(style.End))
+		}
 
-		s := ui.SliderBase(st.v, 0.0, maxDur).Key("video-scrub").Style(style.Grow(1), style.Height(20), style.Cursor(style.CursorPointer)).FocusRing(false).Label(T("Video Progress"))
+		s := ui.SliderBase(st.v, 0.0, maxDur).Key("video-scrub").Style(style.Grow(1), style.Height(height), style.Cursor(style.CursorPointer)).FocusRing(false).Label(T("Video Progress"))
 		s.OnHover(hovered.Set)
 		setAt := func(x float32) {
 			dur := a.videoDuration().Seconds()
@@ -429,15 +561,22 @@ func (a *app) videoScrubberRow() {
 			s.Repaint()
 		})
 
-		scrubTime(func() string {
-			v.rev.Get()
-			v.posRev.Get()
-			st.rev.Get()
-			at := a.videoPosition()
-			if st.active {
-				at = secs(st.v.Get())
-			}
-			return "-" + clock(max(0, a.videoDuration()-at))
-		}, st.isActive).Style(style.FontSize(11.5), style.Width(48), style.TextAlign(style.End))
+		if remaining {
+			scrubTime(func() string {
+				v.rev.Get()
+				v.posRev.Get()
+				st.rev.Get()
+				at := a.videoPosition()
+				if st.active {
+					at = secs(st.v.Get())
+				}
+				return "-" + clock(max(0, a.videoDuration()-at))
+			}, st.isActive).Style(style.FontSize(11.5), style.Width(endW), style.TextAlign(style.End))
+		} else {
+			ui.Text(func() string {
+				v.rev.Get()
+				return clock(a.videoDuration())
+			}).Style(style.FontSize(10.5), style.FontFeatures("tnum"), style.TextColor(appPalette.faint), style.Width(endW))
+		}
 	})
 }
