@@ -21,6 +21,7 @@ import (
 var openVideoURL = video.OpenURL
 
 type videoState struct {
+	active *ui.Signal[bool]
 	open   *ui.Signal[bool]
 	rev    *ui.Signal[int]
 	posRev *ui.Signal[int]
@@ -57,9 +58,13 @@ type videoState struct {
 
 	tickStop chan struct{}
 	scrub    scrubState
+	barScrub scrubState
 }
 
 func (v *videoState) ensure() {
+	if v.active == nil {
+		v.active = ui.NewSignal(false)
+	}
 	if v.open == nil {
 		v.open = ui.NewSignal(false)
 	}
@@ -70,6 +75,19 @@ func (v *videoState) ensure() {
 		v.posRev = ui.NewSignal(0)
 	}
 	v.scrub.ensure()
+	v.barScrub.ensure()
+}
+
+func (a *app) videoActive() bool {
+	a.video.ensure()
+	return a.video.active.Get()
+}
+
+func (a *app) videoActivePeek() bool {
+	if a.video.active == nil {
+		return false
+	}
+	return a.video.active.Peek()
 }
 
 func (a *app) videoOpen() bool {
@@ -155,9 +173,40 @@ func (a *app) playVideos(tracks []music.Track, at int) {
 	a.video.cc1Cues = nil
 	a.video.mediaOrigin = nil
 	a.video.subCache = map[string][]subtitles.Cue{}
+	a.video.active.Set(true)
 	a.video.open.Set(true)
 	a.setVideoWindowButtons(true)
 	a.loadCurrentVideo(true, false)
+}
+
+// minimizeVideo collapses the full-bleed MV overlay into the bottom player bar
+// while keeping playback, loopback decryption, and subtitles running seamlessly.
+func (a *app) minimizeVideo() {
+	v := &a.video
+	if v.open == nil || !v.open.Peek() {
+		return
+	}
+	if a.win != nil && a.win.IsFullScreen() {
+		a.win.SetFullScreen(false)
+	}
+	v.open.Set(false)
+	a.setVideoWindowButtons(false)
+	a.bumpVideo()
+}
+
+// expandVideo restores the full-bleed MV overlay for an active minimized MV
+// without interrupting or reloading playback.
+func (a *app) expandVideo() {
+	v := &a.video
+	if !a.videoActivePeek() || v.track == nil {
+		return
+	}
+	if a.nowPlaying != nil {
+		a.nowPlaying.Set(false)
+	}
+	v.open.Set(true)
+	a.setVideoWindowButtons(true)
+	a.bumpVideo()
 }
 
 func (a *app) setVideoWindowButtons(dark bool) {
@@ -195,6 +244,7 @@ func (a *app) closeVideoMedia() {
 func (a *app) stopVideo() {
 	v := &a.video
 	wasOpen := v.open != nil && v.open.Peek()
+	wasActive := v.active != nil && v.active.Peek()
 	a.closeVideoMedia()
 	v.tracks = nil
 	v.at = 0
@@ -213,8 +263,11 @@ func (a *app) stopVideo() {
 	if v.open != nil && wasOpen {
 		v.open.Set(false)
 	}
-	if wasOpen {
-		if a.win != nil && a.win.IsFullScreen() {
+	if v.active != nil && wasActive {
+		v.active.Set(false)
+	}
+	if wasOpen || wasActive {
+		if wasOpen && a.win != nil && a.win.IsFullScreen() {
 			a.win.SetFullScreen(false)
 		}
 		a.setVideoWindowButtons(false)
@@ -247,7 +300,7 @@ func (a *app) videoDuration() time.Duration {
 }
 
 func (a *app) toggleActivePlay() {
-	if a.videoOpenPeek() {
+	if a.videoActivePeek() {
 		a.videoTogglePlay()
 		return
 	}
@@ -257,7 +310,7 @@ func (a *app) toggleActivePlay() {
 }
 
 func (a *app) nextActive() {
-	if a.videoOpenPeek() {
+	if a.videoActivePeek() {
 		a.videoNext()
 		return
 	}
@@ -267,7 +320,7 @@ func (a *app) nextActive() {
 }
 
 func (a *app) prevActive() {
-	if a.videoOpenPeek() {
+	if a.videoActivePeek() {
 		a.videoPrev()
 		return
 	}
@@ -277,9 +330,9 @@ func (a *app) prevActive() {
 }
 
 // handleMediaCommand routes system media keys and Control Center actions to
-// the cinema Music Video player while it is open, preventing dual playback.
+// the active Music Video player (expanded or minimized), preventing dual playback.
 func (a *app) handleMediaCommand(cmd mygo.MediaCommand, pos time.Duration) bool {
-	if !a.videoOpenPeek() {
+	if !a.videoActivePeek() {
 		return false
 	}
 	switch cmd {
@@ -575,7 +628,7 @@ func (a *app) loadCurrentVideo(enhanced, refresh bool) {
 			return
 		}
 		a.post(func() {
-			if a.video.gen != gen || !a.videoOpenPeek() {
+			if a.video.gen != gen || !a.videoActivePeek() {
 				if stopLoopback != nil {
 					stopLoopback()
 				}

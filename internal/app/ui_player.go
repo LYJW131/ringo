@@ -578,74 +578,146 @@ func (a *app) playerBar() {
 		style.Height(playerBarHeight), style.Padding(0, barPad, 0, barPad),
 		style.Gap(barGap), style.Align(style.Center),
 	).Children(func() {
-		// What plays.
-		ui.Row().Style(style.Width(leftW), style.NoShrink(true)).Children(func() {
-			hasTrack := func() bool {
-				a.playRev.Get()
-				return pl.Current() != nil
-			}
-			ui.Show(hasTrack, func() {
-				curID := func() string {
+		ui.Show(a.videoActive, func() {
+			a.videoPlayerBar(p, leftW, midW)
+		}, func() {
+			// What plays.
+			ui.Row().Style(style.Width(leftW), style.NoShrink(true)).Children(func() {
+				hasTrack := func() bool {
 					a.playRev.Get()
-					if tr := pl.Current(); tr != nil {
-						return tr.ID
-					}
-					return ""
+					return pl.Current() != nil
 				}
-				hovered := ui.NewSignal(false)
-				info := ui.ButtonBase().Key("info").Style(style.Gap(12), style.Align(style.Center), style.Shrink(1), style.MinWidth(0)).
-					FocusRing(false).Label(T("Open Now Playing")).
-					OnHover(hovered.Set).
-					OnClick(func() {
-						a.nowPlaying.Set(true)
-					})
-				info.Children(func() {
-					// Now Playing grows out of the cover, which is gone from the
-					// bar while it shows.
-					mini := ui.Box().Key("mini-cover").Style(
-						style.Width(48), style.Height(48), style.NoShrink(true),
-						ui.LiveOpacity(func() float32 {
-							a.settingsRev.Get()
-							t := a.npTVal()
-							if !c.Preferences().ReduceMotion && a.settings.GrowFromCover && (t > 0.001 || a.nowPlaying.Get()) {
-								return 0
+				ui.Show(hasTrack, func() {
+					curID := func() string {
+						a.playRev.Get()
+						if tr := pl.Current(); tr != nil {
+							return tr.ID
+						}
+						return ""
+					}
+					hovered := ui.NewSignal(false)
+					info := ui.ButtonBase().Key("info").Style(style.Gap(12), style.Align(style.Center), style.Shrink(1), style.MinWidth(0)).
+						FocusRing(false).Label(T("Open Now Playing")).
+						OnHover(hovered.Set).
+						OnClick(func() {
+							a.nowPlaying.Set(true)
+						})
+					info.Children(func() {
+						// Now Playing grows out of the cover, which is gone from the
+						// bar while it shows.
+						mini := ui.Box().Key("mini-cover").Style(
+							style.Width(48), style.Height(48), style.NoShrink(true),
+							ui.LiveOpacity(func() float32 {
+								a.settingsRev.Get()
+								t := a.npTVal()
+								if !c.Preferences().ReduceMotion && a.settings.GrowFromCover && (t > 0.001 || a.nowPlaying.Get()) {
+									return 0
+								}
+								return 1
+							}),
+						)
+						a.npFromEl = mini
+						ui.OnCleanup(func() {
+							if b := mini.Bounds(); b.W > 0 {
+								a.npFrom = b
+								a.npFromWin = sz.Peek()
 							}
-							return 1
-						}),
-					)
-					a.npFromEl = mini
-					ui.OnCleanup(func() {
-						if b := mini.Bounds(); b.W > 0 {
-							a.npFrom = b
-							a.npFromWin = sz.Peek()
-						}
-						if a.npFromEl == mini {
-							a.npFromEl = ui.Element{}
-						}
-					})
-					mini.Children(func() {
+							if a.npFromEl == mini {
+								a.npFromEl = ui.Element{}
+							}
+						})
+						mini.Children(func() {
+							ui.DynamicOn(curID, func(id string) {
+								tr := pl.Current()
+								if tr == nil || id == "" {
+									return
+								}
+								songIn(ui.Box().Key(tr.ID).Style(style.Position(style.Absolute), style.Top(0), style.Left(0)), true).Children(func() {
+									a.coverHigh(tr.Album.ImageURL, 120, 48, npFromRadius).Style(style.Shadow(style.BoxShadow{X: 0, Y: 2, Blur: 8, Spread: 0, Color: p.cardShade}))
+								})
+							})
+							shadeAlpha := ui.AnimateTo(func() float32 {
+								if hovered.Get() {
+									return 1
+								}
+								return 0
+							}, ui.Animation{Duration: hoverFade})
+							ui.Box().Key("open-shade").Style(
+								style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
+								style.Radius(8), style.Align(style.Center), style.Justify(style.Center),
+								style.Background(style.RGBA(0, 0, 0, 0.35)), style.TextColor(style.RGB(255, 255, 255)),
+								ui.LiveOpacity(shadeAlpha),
+							).IgnoreInput(true).Children(func() {
+								ui.Icon(iconDown).Style(style.Width(18), style.Height(18), style.Rotate(180))
+							})
+						})
 						ui.DynamicOn(curID, func(id string) {
 							tr := pl.Current()
 							if tr == nil || id == "" {
 								return
 							}
-							songIn(ui.Box().Key(tr.ID).Style(style.Position(style.Absolute), style.Top(0), style.Left(0)), true).Children(func() {
-								a.coverHigh(tr.Album.ImageURL, 120, 48, npFromRadius).Style(style.Shadow(style.BoxShadow{X: 0, Y: 2, Blur: 8, Spread: 0, Color: p.cardShade}))
+							trCopy := *tr
+							ui.Column().Style(style.Shrink(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+								ui.Row().Style(style.Gap(barBadgeGap), style.Align(style.Center), style.MinWidth(0)).Children(func() {
+									songIn(ui.Text(trCopy.Name).Key(trCopy.ID), false).Style(style.FontSize(13.5), style.FontWeight(600), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+									titleW := ui.ShapeText(trCopy.Name, style.Of(style.FontSize(13.5), style.FontWeight(600)), 0).Width
+									type badgeKey struct {
+										label string
+										spec  string
+										fits  bool
+									}
+									ui.DynamicOn(func() badgeKey {
+										a.playRev.Get()
+										st := pl.Stream()
+										label := qualityLabel(st)
+										if label == "" {
+											return badgeKey{}
+										}
+										l, _ := barLayout(sz.Get().Width - sidebarWidth - 2*barPad - 2*barGap)
+										room := l - 48 - 12 - barLikeWidth
+										if room-traitBadgeWidth(label)-barBadgeGap < min(titleW, barTitleKept) {
+											return badgeKey{}
+										}
+										return badgeKey{label: label, spec: streamSpec(st), fits: true}
+									}, func(k badgeKey) {
+										if k.fits {
+											qualityBadge(pl.Stream(), p.muted)
+										}
+									})
+								})
+								// What it is waiting on shows in place of the artists.
+								type subKey struct {
+									sub     string
+									isErr   bool
+									stalled bool
+								}
+								ui.DynamicOn(func() subKey {
+									a.playRev.Get()
+									stalled := a.playStalled != nil && a.playStalled.Get()
+									switch {
+									case pl.Err() != "":
+										return subKey{sub: pl.Err(), isErr: true}
+									case pl.Loading() && stalled:
+										return subKey{sub: T("Slow connection…"), stalled: true}
+									case pl.Loading():
+										return subKey{sub: T("Buffering…")}
+									default:
+										return subKey{}
+									}
+								}, func(k subKey) {
+									if k.sub == "" {
+										a.artistLinks(&trCopy, p.muted, p.text).Style(style.FontSize(12), style.SingleLine(true))
+									} else {
+										color := p.muted
+										if k.isErr {
+											color = p.accent
+										} else if k.stalled {
+											color = style.LightDark(style.Hex("#b45309"), style.Hex("#fbbf24"))
+										}
+										ui.Text(k.sub).Style(style.FontSize(12), style.TextColor(color), style.SingleLine(true))
+									}
+								})
 							})
-						})
-						shadeAlpha := ui.AnimateTo(func() float32 {
-							if hovered.Get() {
-								return 1
-							}
-							return 0
-						}, ui.Animation{Duration: hoverFade})
-						ui.Box().Key("open-shade").Style(
-							style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
-							style.Radius(8), style.Align(style.Center), style.Justify(style.Center),
-							style.Background(style.RGBA(0, 0, 0, 0.35)), style.TextColor(style.RGB(255, 255, 255)),
-							ui.LiveOpacity(shadeAlpha),
-						).IgnoreInput(true).Children(func() {
-							ui.Icon(iconDown).Style(style.Width(18), style.Height(18), style.Rotate(180))
 						})
 					})
 					ui.DynamicOn(curID, func(id string) {
@@ -654,129 +726,188 @@ func (a *app) playerBar() {
 							return
 						}
 						trCopy := *tr
-						ui.Column().Style(style.Shrink(1), style.MinWidth(0), style.Gap(3)).Children(func() {
-							ui.Row().Style(style.Gap(barBadgeGap), style.Align(style.Center), style.MinWidth(0)).Children(func() {
-								songIn(ui.Text(trCopy.Name).Key(trCopy.ID), false).Style(style.FontSize(13.5), style.FontWeight(600), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
-								titleW := ui.ShapeText(trCopy.Name, style.Of(style.FontSize(13.5), style.FontWeight(600)), 0).Width
-								type badgeKey struct {
-									label string
-									spec  string
-									fits  bool
-								}
-								ui.DynamicOn(func() badgeKey {
-									a.playRev.Get()
-									st := pl.Stream()
-									label := qualityLabel(st)
-									if label == "" {
-										return badgeKey{}
-									}
-									l, _ := barLayout(sz.Get().Width - sidebarWidth - 2*barPad - 2*barGap)
-									room := l - 48 - 12 - barLikeWidth
-									if room-traitBadgeWidth(label)-barBadgeGap < min(titleW, barTitleKept) {
-										return badgeKey{}
-									}
-									return badgeKey{label: label, spec: streamSpec(st), fits: true}
-								}, func(k badgeKey) {
-									if k.fits {
-										qualityBadge(pl.Stream(), p.muted)
-									}
-								})
-							})
-							// What it is waiting on shows in place of the artists.
-							type subKey struct {
-								sub     string
-								isErr   bool
-								stalled bool
-							}
-							ui.DynamicOn(func() subKey {
-								a.playRev.Get()
-								stalled := a.playStalled != nil && a.playStalled.Get()
-								switch {
-								case pl.Err() != "":
-									return subKey{sub: pl.Err(), isErr: true}
-								case pl.Loading() && stalled:
-									return subKey{sub: T("Slow connection…"), stalled: true}
-								case pl.Loading():
-									return subKey{sub: T("Buffering…")}
-								default:
-									return subKey{}
-								}
-							}, func(k subKey) {
-								if k.sub == "" {
-									a.artistLinks(&trCopy, p.muted, p.text).Style(style.FontSize(12), style.SingleLine(true))
-								} else {
-									color := p.muted
-									if k.isErr {
-										color = p.accent
-									} else if k.stalled {
-										color = style.LightDark(style.Hex("#b45309"), style.Hex("#fbbf24"))
-									}
-									ui.Text(k.sub).Style(style.FontSize(12), style.TextColor(color), style.SingleLine(true))
-								}
-							})
+						a.likeButton(&trCopy, 16, p.muted).Key("bar-like").Style(style.Margin(0, 0, 0, 4), style.NoShrink(true))
+					})
+				}, func() {
+					ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+						ui.Box().Style(style.Width(48), style.Height(48), style.Radius(8), style.Background(p.hover), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+							ui.Icon(iconNote).Style(style.Width(18), style.Height(18), style.TextColor(p.faint))
 						})
+						ui.Text(T("Not Playing")).Style(style.FontSize(13), style.TextColor(p.muted))
 					})
 				})
+			})
+
+			// Controls over the progress.
+			ui.Column().Style(style.Width(midW), style.NoShrink(true), style.Gap(0), style.Align(style.Stretch)).Children(func() {
+				a.transport(transportLook{color: p.text, dim: p.muted, on: p.accent, size: 18})
+				ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Margin(-4, 0, 0, 0)).Children(func() {
+					ui.Text(func() string {
+						a.playRev.Get()
+						a.playPosRev.Get()
+						a.barScrub.ensure()
+						a.barScrub.rev.Get()
+						return clock(a.barScrub.at(pl))
+					}).Style(style.FontSize(10.5), style.FontFeatures("tnum"), style.TextColor(p.faint), style.Width(34), style.TextAlign(style.End))
+					a.scrubber(&a.barScrub, barLook{track: p.press, fill: textSoftColor, bright: p.text, thin: 4, thick: 7}, 14, func() style.Color { return p.accent }).Key("bar-scrub").Style(style.Grow(1))
+					ui.Text(func() string {
+						a.playRev.Get()
+						return clock(pl.Duration())
+					}).Style(style.FontSize(10.5), style.FontFeatures("tnum"), style.TextColor(p.faint), style.Width(34))
+				})
+			})
+
+			// Lyrics and volume.
+			ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(barControls), style.Justify(style.End), style.Align(style.Center), style.Gap(4)).Children(func() {
+				iconButton(iconLyrics, 16, p.muted, T("Lyrics")).Key("bar-lyrics").
+					Style(style.TextColor(func() style.Color {
+						if a.nowPlaying.Get() {
+							return p.accent
+						}
+						return p.muted
+					})).
+					OnClick(func() {
+						if pl.Current() != nil {
+							a.npPane.Set(a.lyricsPaneChosen())
+							a.nowPlaying.Set(true)
+						}
+					})
+				iconButton(iconQueue, 16, p.muted, T("Up Next")).Key("bar-queue").
+					OnClick(func() {
+						if pl.Current() != nil {
+							a.npPane.Set(paneQueue)
+							a.nowPlaying.Set(true)
+						}
+					})
+				a.volumeButton(textSoftColor)
+			})
+		})
+	})
+}
+
+// videoPlayerBar shows the active minimized Music Video inside the bottom
+// player bar so collapsing the full-bleed MV overlay keeps playback alive,
+// displays a live miniature video preview, and re-expands with one click.
+func (a *app) videoPlayerBar(p palette, leftW, midW func() style.Length) {
+	v := &a.video
+	// Left: miniature live video / cover + title + artist + favorite.
+	ui.Row().Style(style.Width(leftW), style.NoShrink(true)).Children(func() {
+		curID := func() string {
+			v.rev.Get()
+			if v.track != nil {
+				return v.track.ID
+			}
+			return ""
+		}
+		hovered := ui.NewSignal(false)
+		info := ui.ButtonBase().Key("video-bar-info").Style(style.Gap(12), style.Align(style.Center), style.Shrink(1), style.MinWidth(0)).
+			FocusRing(false).Label(T("Open Music Video")).
+			OnHover(hovered.Set).
+			OnClick(a.expandVideo)
+		info.Children(func() {
+			mini := ui.Box().Key("video-mini-cover").Style(
+				style.Width(48), style.Height(48), style.Radius(npFromRadius), style.NoShrink(true),
+				style.Background(p.hover),
+				style.Shadow(style.BoxShadow{X: 0, Y: 2, Blur: 8, Spread: 0, Color: p.cardShade}),
+			)
+			mini.Children(func() {
 				ui.DynamicOn(curID, func(id string) {
-					tr := pl.Current()
-					if tr == nil || id == "" {
+					if v.track == nil || id == "" {
 						return
 					}
-					trCopy := *tr
-					a.likeButton(&trCopy, 16, p.muted).Key("bar-like").Style(style.Margin(0, 0, 0, 4), style.NoShrink(true))
+					a.coverHigh(v.track.Album.ImageURL, 120, 48, npFromRadius)
 				})
-			}, func() {
-				ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
-					ui.Box().Style(style.Width(48), style.Height(48), style.Radius(8), style.Background(p.hover), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
-						ui.Icon(iconNote).Style(style.Width(18), style.Height(18), style.TextColor(p.faint))
+				ui.DynamicOn(func() *ui.VideoPlayer {
+					v.rev.Get()
+					if v.open.Get() {
+						return nil
+					}
+					return v.player
+				}, func(vp *ui.VideoPlayer) {
+					if vp == nil {
+						return
+					}
+					ui.Show(func() bool { return !vp.IsPictureInPictureActive().Get() }, func() {
+						ui.Video(vp).Fit(ui.Cover).Style(
+							style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
+							style.Radius(npFromRadius),
+						).PassThrough(true)
 					})
-					ui.Text(T("Not Playing")).Style(style.FontSize(13), style.TextColor(p.muted))
+				})
+				shadeAlpha := ui.AnimateTo(func() float32 {
+					if hovered.Get() {
+						return 1
+					}
+					return 0
+				}, ui.Animation{Duration: hoverFade})
+				ui.Box().Key("video-open-shade").Style(
+					style.Position(style.Absolute), style.Top(0), style.Left(0), style.Right(0), style.Bottom(0),
+					style.Radius(npFromRadius), style.Align(style.Center), style.Justify(style.Center),
+					style.Background(style.RGBA(0, 0, 0, 0.35)), style.TextColor(white),
+					ui.LiveOpacity(shadeAlpha),
+				).IgnoreInput(true).Children(func() {
+					ui.Icon(iconDown).Style(style.Width(18), style.Height(18), style.Rotate(180))
+				})
+			})
+			ui.DynamicOn(curID, func(id string) {
+				if v.track == nil || id == "" {
+					return
+				}
+				trCopy := *v.track
+				ui.Column().Style(style.Shrink(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+					ui.Row().Style(style.Gap(barBadgeGap), style.Align(style.Center), style.MinWidth(0)).Children(func() {
+						ui.Text(trCopy.Name).Style(style.FontSize(13.5), style.FontWeight(600), style.SingleLine(true), style.Shrink(1), style.MinWidth(0))
+						ui.Dynamic(func() {
+							v.rev.Get()
+							badge := videoQualityBadge(v.resolved)
+							if badge == "" {
+								badge = "MV"
+							}
+							ui.Text(badge).Style(style.FontSize(10), style.FontWeight(700), style.TextColor(p.muted), style.SingleLine(true), style.NoShrink(true))
+						})
+					})
+					ui.Dynamic(func() {
+						v.rev.Get()
+						switch {
+						case v.err != "":
+							ui.Text(v.err).Style(style.FontSize(12), style.TextColor(p.accent), style.SingleLine(true))
+						case v.loading:
+							ui.Text(T("Loading video…")).Style(style.FontSize(12), style.TextColor(p.muted), style.SingleLine(true))
+						default:
+							a.artistLinks(&trCopy, p.muted, p.text).Style(style.FontSize(12), style.SingleLine(true))
+						}
+					})
 				})
 			})
 		})
-
-		// Controls over the progress.
-		ui.Column().Style(style.Width(midW), style.NoShrink(true), style.Gap(0), style.Align(style.Stretch)).Children(func() {
-			a.transport(transportLook{color: p.text, dim: p.muted, on: p.accent, size: 18})
-			ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Margin(-4, 0, 0, 0)).Children(func() {
-				ui.Text(func() string {
-					a.playRev.Get()
-					a.playPosRev.Get()
-					a.barScrub.ensure()
-					a.barScrub.rev.Get()
-					return clock(a.barScrub.at(pl))
-				}).Style(style.FontSize(10.5), style.FontFeatures("tnum"), style.TextColor(p.faint), style.Width(34), style.TextAlign(style.End))
-				a.scrubber(&a.barScrub, barLook{track: p.press, fill: textSoftColor, bright: p.text, thin: 4, thick: 7}, 14, func() style.Color { return p.accent }).Key("bar-scrub").Style(style.Grow(1))
-				ui.Text(func() string {
-					a.playRev.Get()
-					return clock(pl.Duration())
-				}).Style(style.FontSize(10.5), style.FontFeatures("tnum"), style.TextColor(p.faint), style.Width(34))
-			})
+		ui.DynamicOn(curID, func(id string) {
+			if v.track == nil || id == "" {
+				return
+			}
+			trCopy := *v.track
+			a.likeButton(&trCopy, 16, p.muted).Key("bar-video-like").Style(style.Margin(0, 0, 0, 4), style.NoShrink(true))
 		})
+	})
 
-		// Lyrics and volume.
-		ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(barControls), style.Justify(style.End), style.Align(style.Center), style.Gap(4)).Children(func() {
-			iconButton(iconLyrics, 16, p.muted, T("Lyrics")).Key("bar-lyrics").
-				Style(style.TextColor(func() style.Color {
-					if a.nowPlaying.Get() {
-						return p.accent
-					}
-					return p.muted
-				})).
-				OnClick(func() {
-					if pl.Current() != nil {
-						a.npPane.Set(a.lyricsPaneChosen())
-						a.nowPlaying.Set(true)
-					}
-				})
-			iconButton(iconQueue, 16, p.muted, T("Up Next")).Key("bar-queue").
-				OnClick(func() {
-					if pl.Current() != nil {
-						a.npPane.Set(paneQueue)
-						a.nowPlaying.Set(true)
-					}
-				})
-			a.volumeButton(textSoftColor)
+	// Center: MV transport controls + progress scrubber.
+	ui.Column().Style(style.Width(midW), style.NoShrink(true), style.Gap(0), style.Align(style.Stretch)).Children(func() {
+		ui.Row().Style(style.Align(style.Center), style.Justify(style.Center), style.Gap(9)).Children(func() {
+			iconButton(iconPrev, 15.3, p.text, T("Previous")).Key("bar-video-prev").OnClick(a.videoPrev)
+			playButton(func() bool {
+				v.rev.Get()
+				return v.playing
+			}, 22.5, p.text).Key("bar-video-play").OnClick(a.videoTogglePlay)
+			iconButton(iconNext, 15.3, p.text, T("Next")).Key("bar-video-next").OnClick(a.videoNext)
 		})
+		ui.Box().Style(style.Margin(-4, 0, 0, 0)).Children(func() {
+			a.videoScrubberRow(&v.barScrub, barLook{track: p.press, fill: textSoftColor, bright: p.text, thin: 4, thick: 7}, 14, false)
+		})
+	})
+
+	// Right: expand video, stop video, and volume (exact 3-button barControls slot).
+	ui.Row().Style(style.Grow(1), style.Basis(0), style.MinWidth(barControls), style.Justify(style.End), style.Align(style.Center), style.Gap(4)).Children(func() {
+		iconButton(iconVideo, 16, p.muted, T("Open Music Video")).Key("bar-video-open").OnClick(a.expandVideo)
+		iconButton(iconX, 16, p.muted, T("Stop Music Video")).Key("bar-video-stop").OnClick(a.stopVideo)
+		a.volumeButton(textSoftColor)
 	})
 }

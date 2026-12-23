@@ -114,11 +114,62 @@ func TestMusicVideoPlayerFlow(t *testing.T) {
 		t.Fatalf("quality switch requests = %+v", reqs)
 	}
 
-	// Escape closes the video overlay cleanly.
+	// Minimize button sits centered at the top of the window, matching Ringo's
+	// Now Playing top-strip rather than top-left over macOS traffic lights.
+	settled(tt)
+	minRect, ok := tt.Find("Minimize")
+	if !ok {
+		t.Fatal("Minimize button not found on MV overlay")
+	}
+	if diff := (minRect.X + minRect.W/2) - 1180.0/2; diff < -2 || diff > 2 {
+		t.Fatalf("Minimize button center X = %.1f, want centered near 590.0", minRect.X+minRect.W/2)
+	}
+	if minRect.Y+minRect.H > 64 {
+		t.Fatalf("Minimize button Y range [%.1f, %.1f] outside top strip", minRect.Y, minRect.Y+minRect.H)
+	}
+
+	// Escape minimizes the MV overlay into the bottom player bar without
+	// stopping playback.
 	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
+	settled(tt)
 	if a.videoOpenPeek() {
-		t.Fatal("Escape did not close the video overlay")
+		t.Fatal("Escape did not minimize the video overlay")
+	}
+	if !a.videoActivePeek() || !a.video.playing {
+		t.Fatalf("expected MV to stay active & playing in bottom player bar after minimize: active=%v playing=%v", a.videoActivePeek(), a.video.playing)
+	}
+	if _, ok := tt.Find("Open Music Video"); !ok {
+		t.Fatal("minimized MV controls not shown in bottom player bar")
+	}
+
+	// Clicking the minimized MV in the bottom player bar re-expands the cinema
+	// overlay seamlessly without triggering another ResolveVideo request.
+	if err := tt.Click("Open Music Video"); err != nil {
+		t.Fatalf("click Open Music Video: %v", err)
+	}
+	settled(tt)
+	if !a.videoOpenPeek() {
+		t.Fatal("clicking Open Music Video did not re-expand the overlay")
+	}
+	if len(reqs) != 2 {
+		t.Fatalf("re-expanding minimized MV unexpectedly re-resolved video: reqs=%d", len(reqs))
+	}
+
+	// Clicking the top-center Minimize button collapses again, and Stop Music
+	// Video in the bottom player bar stops playback completely.
+	if err := tt.Click("Minimize"); err != nil {
+		t.Fatalf("click Minimize: %v", err)
+	}
+	settled(tt)
+	if a.videoOpenPeek() || !a.videoActivePeek() {
+		t.Fatalf("after top-center Minimize: open=%v active=%v, want false/true", a.videoOpenPeek(), a.videoActivePeek())
+	}
+	if err := tt.Click("Stop Music Video"); err != nil {
+		t.Fatalf("click Stop Music Video: %v", err)
+	}
+	settled(tt)
+	if a.videoActivePeek() || a.videoOpenPeek() {
+		t.Fatalf("after Stop Music Video: open=%v active=%v, want false/false", a.videoOpenPeek(), a.videoActivePeek())
 	}
 }
 
@@ -282,11 +333,12 @@ func TestMusicVideoOptimisticLibraryRemovalUpdatesVideoPage(t *testing.T) {
 	}
 }
 
-// While the cinema Music Video overlay is open, OS media commands are handled
-// by the video player instead of resuming the background audio player.
+// While an MV is active (expanded OR minimized into the bottom player bar), OS
+// media commands are handled by the video player instead of resuming audio.
 func TestMusicVideoConsumesMediaCommands(t *testing.T) {
 	a := newTestApp()
 	a.video.ensure()
+	a.video.active.Set(true)
 	a.video.open.Set(true)
 	a.video.tracks = []music.Track{
 		{ID: "mv1", Name: "One", Video: true},
@@ -298,7 +350,11 @@ func TestMusicVideoConsumesMediaCommands(t *testing.T) {
 		t.Fatal("expected MediaPlay consumed while video overlay is open")
 	}
 	a.video.open.Set(false)
+	if !a.handleMediaCommand(mygo.MediaPlay, 0) {
+		t.Fatal("expected MediaPlay still consumed while MV is minimized in bottom player bar")
+	}
+	a.stopVideo()
 	if a.handleMediaCommand(mygo.MediaPlay, 0) {
-		t.Fatal("expected MediaPlay passed through when video overlay is closed")
+		t.Fatal("expected MediaPlay passed through after MV is stopped")
 	}
 }

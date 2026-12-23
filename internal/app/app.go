@@ -370,7 +370,12 @@ func Run() error {
 		a.pl.Normalize = func() bool { return a.settings.Normalize }
 		a.pl.Autoplay = func() bool { return a.settings.Autoplay }
 		a.pl.Cache = newSongCache(a.settings.CacheMB)
-		a.pl.Changed = a.keepSession
+		a.pl.Changed = func() {
+			if a.pl.Playing() && a.videoActivePeek() {
+				a.stopVideo()
+			}
+			a.keepSession()
+		}
 		a.pl.OnUI = a.bumpPlay
 		a.pl.OnMediaCommand = a.handleMediaCommand
 		a.pl.More = a.autoplay
