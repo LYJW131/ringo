@@ -122,6 +122,58 @@ func (a *app) viewContent() {
 		}
 	})
 
+	// Show a restrained slow-connection notice when online playback takes more
+	// than 4s to start or stays buffering mid-track for more than 2.5s.
+	var cancelStall func()
+	type stallKey struct {
+		trackID string
+		loading bool
+		ready   bool
+		hasErr  bool
+	}
+	ui.Watch(func() stallKey {
+		a.playRev.Get()
+		if a.pl == nil || a.pl.Current() == nil {
+			return stallKey{}
+		}
+		return stallKey{
+			trackID: a.pl.Current().ID,
+			loading: a.pl.Loading(),
+			ready:   a.pl.Ready(),
+			hasErr:  a.pl.Err() != "",
+		}
+	}, func(k, _ stallKey) {
+		if cancelStall != nil {
+			cancelStall()
+			cancelStall = nil
+		}
+		if !k.loading || k.hasErr || k.trackID == "" {
+			if a.playStalled.Peek() {
+				a.playStalled.Set(false)
+			}
+			return
+		}
+		if a.playStalled.Peek() {
+			return
+		}
+		wait := 4 * time.Second
+		if k.ready {
+			wait = 2500 * time.Millisecond
+		}
+		cancelStall = c.After(wait, func() {
+			cancelStall = nil
+			if a.pl != nil && a.pl.Loading() && a.pl.Err() == "" {
+				a.playStalled.Set(true)
+			}
+		})
+	})
+	ui.OnCleanup(func() {
+		if cancelStall != nil {
+			cancelStall()
+			cancelStall = nil
+		}
+	})
+
 	npOpen, npSettled := a.npState()
 
 	onboarding := func() bool {

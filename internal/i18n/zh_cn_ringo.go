@@ -304,6 +304,13 @@ var ringoChinese = map[string]string{
 	"Full Screen":                                                         "全屏",
 	"Video Progress":                                                      "视频进度",
 	"Music Videos":                                                        "音乐视频",
+	"Lyric Text Size":                                                     "歌词字号",
+	"Scales synced and static lyrics in Now Playing":                      "调整“正在播放”中动态与静态歌词的字体大小",
+	"Small":            "小",
+	"Standard":         "标准",
+	"Large":            "大",
+	"Extra Large":      "特大",
+	"Slow connection…": "网络较慢…",
 }
 
 func init() {

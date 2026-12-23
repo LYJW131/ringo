@@ -861,6 +861,24 @@ func (a *app) settingsPages(p palette) []settingsPage {
 				a.changed()
 			})
 		})
+		row(T("Lyric Text Size"), T("Scales synced and static lyrics in Now Playing"), func() {
+			labels := make([]string, len(lyricSizes))
+			for i, sz := range lyricSizes {
+				labels[i] = sz.label
+			}
+			a.choice("lyric-size", T("Lyric Text Size"), labels, func() int {
+				cur := s.lyricSizePercent()
+				for i, sz := range lyricSizes {
+					if sz.pct == cur {
+						return i
+					}
+				}
+				return 1
+			}, func(i int) {
+				s.LyricSize = lyricSizes[i].pct
+				a.changed()
+			})
+		})
 	}})
 
 	advanced := settingsPage{id: "advanced", title: T("Advanced"), icon: iconFlask}

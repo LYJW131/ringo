@@ -659,7 +659,11 @@ func (a *app) nowPlayingCoverBody(artFn func() *artwork, accentFn func() style.C
 				scrubTime(func() string {
 					a.playRev.Get()
 					a.playPosRev.Get()
+					stalled := a.playStalled != nil && a.playStalled.Get()
 					if pl.Loading() {
+						if stalled {
+							return T("Slow connection…")
+						}
 						return T("Buffering…")
 					}
 					return "-" + clock(pl.Duration()-a.npScrub.at(pl))
