@@ -2,6 +2,24 @@
 
 All notable changes to Ringo are written down here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.4.0]
+
+[English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.3.4...v1.4.0)
+
+### English
+
+- **Music Video Playback & Library Music Videos**: Added full in-app Music Video playback backed by FairPlay Enhanced HLS (dual-track fMP4 local decryption with CEA-608 CC1 and WebVTT subtitles), automatic Classic MP4 fallback, and catalog preview fallback. Added **Library → Music Videos** with 16:9 widescreen cards and a Ringo-native cinema overlay featuring a centered top minimize handle, soft gradient HUD, quality/audio/subtitle selection, Picture-in-Picture, fullscreen, keyboard shortcuts, and OS media-key/menu/tray routing. Minimizing the overlay smoothly collapses the Music Video into the bottom player bar without interrupting playback, with live miniature preview, scrubber, re-expand, and stop controls.
+- **Encrypted Credential Storage & Account Migration**: Added AES-256-GCM at-rest encryption for native Apple ID credentials backed by macOS Data Protection Keychain (with embedded Developer ID provisioning profile and keychain entitlements), Windows Credential Manager, and Linux Secret Service, gracefully degrading to private `0600` local files when an OS vault is unavailable. Added **Export Account** (portable ZIP with owner-only file permissions), **Import Account** (ZIP/JSON), **Import from Wrapper / Native Lite** (in-process migration without consuming a new Apple device slot), and locked-account recovery (**Reset & Sign In Again**).
+- **Playback & Lyrics Polish**: Added **Lyric Text Size** (`Small`, `Standard`, `Large`, `Extra Large`) in Settings → Playback → Lyrics, and a subtle **Slow connection…** indicator when online playback takes unusually long to start or buffer.
+- **Core Engine Upgrade**: Upgraded embedded `amcore-hiro-go` to `v1.30.0`, `amcore-hiro-go/player` to `v1.11.5`, and `MyGo` to the latest native UI & video playback build.
+
+### 简体中文
+
+- **音乐视频（MV）播放与资料库支持**：新增应用内完整音乐视频播放，支持 FairPlay Enhanced HLS（双轨 fMP4 本地解密与 CEA-608 CC1 / WebVTT 字幕）、Classic MP4 自动回退与目录预览兜底；侧边栏新增 **资料库 → 音乐视频**（16:9 宽屏网格），点击进入 Ringo 原生风格影院播放层（上方正中缩小把手、柔和渐变三段式底栏、画质/音轨/字幕切换、画中画、全屏、快捷键与系统媒体键/菜单栏/托盘接管）。收起全屏时平滑转入下方播放栏继续播放，支持底栏实时缩略画面、进度拖动、一键还原全屏与停止。
+- **凭据静态加密与账户迁移**：新增原生 Apple ID 凭据 AES-256-GCM 静态加密，接入 macOS 钥匙串（Data Protection Keychain，已内置签名权限与 Provisioning Profile）、Windows 凭据管理器与 Linux 密钥服务（系统密钥库不可用时自动降级为 `0600` 本机私密文件）；在「设置 → 账户」新增 **导出账户**、**导入账户（ZIP/JSON）**、**从 Wrapper / Native Lite 目录迁移**（不额外占用 Apple 设备名额）与锁定账户重置恢复。
+- **播放与歌词体验优化**：在「设置 → 播放 → 歌词」新增 **歌词字号**（小 / 标准 / 大 / 特大）调节，并加入克制的 **网络较慢…** 缓冲提示。
+- **底层核心引擎升级**：内置 `amcore-hiro-go` 升级至 `v1.30.0`，播放引擎升级至 `v1.11.5`，并同步升级 `MyGo` 原生视频与密钥库能力。
+
 ## [1.3.4]
 
 [English](#english) · [简体中文](#简体中文) · [Full Changelog](https://github.com/LYJW131/ringo/compare/v1.3.3...v1.3.4)
