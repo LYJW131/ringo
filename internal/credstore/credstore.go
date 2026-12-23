@@ -166,8 +166,9 @@ func openWithVault(opts OpenOptions) (*Store, error) {
 	}
 	defer unlock()
 
-	kek, err := opts.Vault.Get(keyName)
+	rawKEK, err := opts.Vault.Get(keyName)
 	if err == nil {
+		kek := bytes.Clone(rawKEK)
 		if len(kek) != kekSize {
 			clear(kek)
 			if opts.Logger != nil {
@@ -198,7 +199,7 @@ func openWithVault(opts OpenOptions) (*Store, error) {
 	clear(newKEK)
 
 	if errors.Is(createErr, ErrAlreadyExists) {
-		kek, getErr := opts.Vault.Get(keyName)
+		rawKEK, getErr := opts.Vault.Get(keyName)
 		if getErr != nil {
 			reason := vaultDegradedReason(getErr)
 			if opts.Logger != nil {
@@ -206,6 +207,7 @@ func openWithVault(opts OpenOptions) (*Store, error) {
 			}
 			return &Store{status: Status{Mode: ModeFile0600, DegradedReason: reason}}, nil
 		}
+		kek := bytes.Clone(rawKEK)
 		if len(kek) != kekSize {
 			clear(kek)
 			if opts.Logger != nil {

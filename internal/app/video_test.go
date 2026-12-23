@@ -254,6 +254,32 @@ func TestMusicVideoOptimisticLibraryRemovalUpdatesVideoPage(t *testing.T) {
 	if got := len(a.browses[music.PageLibraryVideos].page.Sections[0].Items); got != 1 {
 		t.Fatalf("PageLibraryVideos items after undo = %d, want 1", got)
 	}
+
+	// Optimistic addition to the default unsorted PageLibraryVideos inserts
+	// the new video item immediately with WideURL populated.
+	mv2 := music.Track{
+		ID:    "1579611773",
+		Name:  "Kaibutsu",
+		Album: music.Album{ImageURL: "https://example.test/{w}x{h}bb.jpg"},
+		Video: true,
+	}
+	a.browses["search:yoasobi"] = &browseData{
+		page: &music.Browse{
+			Sections: []music.Section{{
+				Style: music.ShelfBrick,
+				Items: []music.Item{{Kind: music.ItemVideo, ID: mv2.ID, Title: mv2.Name, Track: &mv2}},
+			}},
+		},
+	}
+	undoAdd := a.optimisticInLibrary(music.ItemVideo, mv2.ID, true)
+	items := a.browses[music.PageLibraryVideos].page.Sections[0].Items
+	if len(items) != 2 || items[0].ID != mv2.ID || items[0].WideURL == "" {
+		t.Fatalf("PageLibraryVideos items after optimistic add = %+v", items)
+	}
+	undoAdd()
+	if got := len(a.browses[music.PageLibraryVideos].page.Sections[0].Items); got != 1 {
+		t.Fatalf("PageLibraryVideos items after undo add = %d, want 1", got)
+	}
 }
 
 // While the cinema Music Video overlay is open, OS media commands are handled

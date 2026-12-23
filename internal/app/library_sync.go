@@ -648,6 +648,7 @@ func (a *app) insertSongRow(tr music.Track, favoritesOnly bool) func() {
 	targetPage := music.PageLibrarySongs
 	if cp.Video {
 		targetPage = music.PageLibraryVideos
+		it.WideURL = cp.Album.ImageURL
 	}
 	match := func(page, base string, v music.LibraryView) bool {
 		if base != targetPage || v.Term != "" {
@@ -655,6 +656,9 @@ func (a *app) insertSongRow(tr music.Track, favoritesOnly bool) func() {
 		}
 		if favoritesOnly {
 			return v.Favorites
+		}
+		if cp.Video {
+			return !v.Favorites && (v.Sort == "" || isRecentAddedView(v))
 		}
 		return !v.Favorites && isRecentAddedView(v)
 	}
