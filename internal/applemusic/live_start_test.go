@@ -1,7 +1,11 @@
 package applemusic
 
 import (
+	"context"
+	"io"
+	"net/http"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -9,6 +13,7 @@ import (
 
 	"ringo/internal/music"
 	"ringo/internal/player"
+	mvvideo "ringo/internal/video"
 )
 
 // Opt-in live pre-release playback startup smoke through the real Ringo
@@ -95,4 +100,93 @@ func TestLivePlaybackStart(t *testing.T) {
 	}
 
 	playAndTime("replay-hires-cache", []music.Track{tr}, 0)
+}
+
+// Opt-in live Music Video FairPlay Enhanced HLS resolution and loopback
+// decrypted segment smoke against an isolated copy of a test account.
+func TestLiveMusicVideoResolve(t *testing.T) {
+	if os.Getenv("LIVE_BENCH") != "1" {
+		t.Skip("set LIVE_BENCH=1 and APPLE_MUSIC_NATIVE_DIR to run the live MV smoke")
+	}
+	s := livePlaybackSource(t)
+	s.stopWarming()
+
+	// Find a real catalog music video via search so the test works in any storefront.
+	res, err := s.Browse(music.PageSearch + "YOASOBI")
+	if err != nil {
+		t.Fatalf("search failed: %v", err)
+	}
+	var mvID, mvTitle string
+	for _, sec := range res.Sections {
+		for _, it := range sec.Items {
+			if it.Kind == music.ItemVideo && it.Track != nil && isCatalogID(it.Track.ID) {
+				mvID, mvTitle = it.Track.ID, it.Track.Name
+				break
+			}
+		}
+		if mvID != "" {
+			break
+		}
+	}
+	if mvID == "" {
+		t.Fatal("no catalog music video found in search results")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	rv, err := s.ResolveVideo(ctx, music.VideoRequest{ID: mvID, Quality: "best", Enhanced: true})
+	if err != nil {
+		t.Fatalf("ResolveVideo(%s) failed: %v", mvID, err)
+	}
+	t.Logf("[mv-live] id=%s title=%q protocol=%s quality=%s codec=%s streams=%d audio=%d subs=%d",
+		mvID, mvTitle, rv.Protocol, rv.Quality, rv.Codec, len(rv.Streams), len(rv.AudioTracks), len(rv.Subtitles))
+
+	if rv.Protocol != "hls" && rv.Protocol != "classic" {
+		t.Fatalf("expected full hls or classic MV stream, got protocol=%q fallback=%q", rv.Protocol, rv.FallbackReason)
+	}
+	var (
+		u    string
+		stop func()
+	)
+	if rv.Protocol == "hls" {
+		u, stop, err = mvvideo.StartHLS(ctx, rv.HLS, mvvideo.HLSStreamOptions{HTTPClient: rv.HTTPClient})
+	} else {
+		u, stop, err = mvvideo.StartClassic(ctx, rv.MediaURL, rv.FileSize, rv.ClassicKeys, rv.HTTPClient, &mvvideo.InitCache{})
+	}
+	if err != nil {
+		t.Fatalf("start loopback failed: %v", err)
+	}
+	defer stop()
+
+	fetch := func(target string) []byte {
+		t.Helper()
+		resp, err := http.Get(target)
+		if err != nil {
+			t.Fatalf("GET %s: %v", target, err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status %d", target, resp.StatusCode)
+		}
+		b, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		if err != nil {
+			t.Fatalf("read %s: %v", target, err)
+		}
+		return b
+	}
+	if rv.Protocol == "hls" {
+		base := strings.TrimSuffix(u, "master.m3u8")
+		master := string(fetch(u))
+		if !strings.Contains(master, "#EXTM3U") || !strings.Contains(master, "video/index.m3u8") {
+			t.Fatalf("unexpected master.m3u8:\n%s", master)
+		}
+		vInit := fetch(base + "video/init.mp4")
+		vSeg0 := fetch(base + "video/0.m4s")
+		aInit := fetch(base + "audio/init.mp4")
+		aSeg0 := fetch(base + "audio/0.m4s")
+		if len(vInit) == 0 || len(vSeg0) == 0 || len(aInit) == 0 || len(aSeg0) == 0 {
+			t.Fatalf("empty HLS bytes: vInit=%d vSeg0=%d aInit=%d aSeg0=%d", len(vInit), len(vSeg0), len(aInit), len(aSeg0))
+		}
+		t.Logf("[mv-live] loopback OK: vInit=%d vSeg0=%d aInit=%d aSeg0=%d", len(vInit), len(vSeg0), len(aInit), len(aSeg0))
+	}
 }
