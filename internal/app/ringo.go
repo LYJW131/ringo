@@ -21,7 +21,7 @@ func (a *app) accountGroups(p palette) []settingsGroup {
 	if lib.switcher() == nil {
 		return groups
 	}
-	return append(groups, settingsGroup{T("Accounts"), func(row settingsRow, block settingsBlock) {
+	groups = append(groups, settingsGroup{T("Accounts"), func(row settingsRow, block settingsBlock) {
 		if lib.choices == nil && lib.choicesBusy {
 			block(T("Loading…"), func() { a.accountNote(p, T("Loading…"), false) })
 		}
@@ -45,6 +45,10 @@ func (a *app) accountGroups(p palette) []settingsGroup {
 		}
 		block(T("Add Account…"), func() { a.addAccountEntry(p) })
 	}})
+	if lib.credentialManager() != nil {
+		groups = append(groups, a.credentialSettingsGroup(p))
+	}
+	return groups
 }
 
 // accountNote is a line of the account list that says what it waits on, or
@@ -91,6 +95,9 @@ func (a *app) choiceRow(p palette, ch music.AccountChoice) {
 					if badge := subscriptionBadgeText(a.library.subs[ch.ID]); badge != "" {
 						regionBadge(p, badge)
 					}
+					if ch.Locked {
+						regionBadge(p, T("Locked"))
+					}
 					if ch.TokenRejected {
 						regionBadge(p, T("Token rejected"))
 					}
@@ -120,9 +127,19 @@ func (a *app) choiceRow(p palette, ch music.AccountChoice) {
 		).FocusRing(false).Label(T("More"))
 		m.Children(func() { ui.Icon(iconMore).Style(s.Width(14), s.Height(14)) })
 		m.Menu(func(menu *ui.Menu) {
-			if ch.Method == music.SignInMethodBuiltin && a.library.accountManager() != nil {
+			if ch.Method == music.SignInMethodBuiltin && a.library.accountManager() != nil && !ch.Locked {
 				menu.Item(T("Manage Devices…")).OnClick(func() {
 					a.openDeviceSlots(ch.ID, ch.Name)
+				})
+			}
+			if ch.Method == music.SignInMethodBuiltin && a.library.credentialManager() != nil && !ch.Locked {
+				menu.Item(T("Export Account…")).OnClick(func() {
+					a.exportAccount(ch)
+				})
+			}
+			if ch.Locked && a.library.credentialManager() != nil {
+				menu.Item(T("Reset & Sign In Again")).OnClick(func() {
+					a.resetLockedAccount(ch)
 				})
 			}
 			menu.Item(T("Remove Account")).OnClick(func() {

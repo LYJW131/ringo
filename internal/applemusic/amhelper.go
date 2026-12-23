@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"github.com/SyngUp/amcore-hiro-go/amhelper"
 	"github.com/SyngUp/amcore-hiro-go/amsdk"
 
+	"ringo/internal/credstore"
 	"ringo/internal/i18n"
 	"ringo/internal/music"
 )
@@ -67,10 +70,16 @@ func (s *Source) nativeEngine() (*amcore.Manager, error) {
 			}
 		}
 	}
-	mgr, err := amcore.Open(filepath.Join(s.dataDir, "native"), amcore.ManagerOptions{
-		KeyCacheDir: filepath.Join(s.dataDir, "lossless", "keys"),
-		HTTPClient:  nativeHTTP,
-		AMPClient:   s.sharedAMPClient(),
+	nativeDir := filepath.Join(s.dataDir, "native")
+	cs, err := s.ensureCredStoreLocked(nativeDir)
+	if err != nil {
+		return nil, err
+	}
+	mgr, err := amcore.Open(nativeDir, amcore.ManagerOptions{
+		KeyCacheDir:  filepath.Join(s.dataDir, "lossless", "keys"),
+		HTTPClient:   nativeHTTP,
+		AMPClient:    s.sharedAMPClient(),
+		StorageCodec: cs.Codec(),
 		// Ringo switches one active account at a time rather than pooling
 		// multiple signed-in accounts concurrently, so cross-region EAFP stays
 		// off and playback sessions bind strictly to the active login.
@@ -81,6 +90,24 @@ func (s *Source) nativeEngine() (*amcore.Manager, error) {
 	}
 	s.engine = mgr
 	return mgr, nil
+}
+
+func (s *Source) ensureCredStoreLocked(nativeDir string) (*credstore.Store, error) {
+	if s.credStore != nil {
+		return s.credStore, nil
+	}
+	cs, err := credstore.Open(credstore.OpenOptions{
+		StateDir:     nativeDir,
+		Vault:        s.credVault,
+		Env:          os.Environ(),
+		DisableVault: s.credVault == nil,
+		Logger:       slog.Default(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.credStore = cs
+	return cs, nil
 }
 
 // A sign-in change revokes all existing URLs, including prepared audio.
@@ -119,6 +146,10 @@ func nativeError(err error) error {
 		return nil
 	}
 	switch {
+	case errors.Is(err, amcore.ErrCredentialLocked), errors.Is(err, amcore.ErrCredentialCorrupt):
+		return music.Fail(music.ErrAccountLocked, i18n.T("This account's stored credentials are locked and can't be unlocked by this device's keychain. Reset the account and sign in again."))
+	case errors.Is(err, amcore.ErrAccountExists):
+		return music.Fail(music.ErrAccountExists, i18n.T("This account is already added in Ringo."))
 	case errors.Is(err, amcore.ErrSessionExpired):
 		return fail("signIn", i18n.T("Your Apple ID session expired. Sign in again."))
 	case errors.Is(err, amcore.ErrReauthRequired):
@@ -165,10 +196,15 @@ func (s *Source) stopHelper() {
 	s.resetPlaybackResolver()
 	s.engineMu.Lock()
 	eng := s.engine
+	cs := s.credStore
 	s.engine = nil
+	s.credStore = nil
 	s.engineMu.Unlock()
 	if eng != nil {
 		_ = eng.Close()
+	}
+	if cs != nil {
+		_ = cs.Close()
 	}
 }
 

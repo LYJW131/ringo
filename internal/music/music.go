@@ -293,6 +293,32 @@ type LoginCanceler interface {
 	CancelLogin(appleID string)
 }
 
+// CredentialStorageStatus describes how native Apple ID credentials are
+// protected on disk.
+type CredentialStorageStatus struct {
+	Mode           string
+	Encrypted      bool
+	DegradedReason string
+}
+
+// CredentialImportResult reports the outcome of importing an account bundle
+// or legacy wrapper directory.
+type CredentialImportResult struct {
+	Account  *Account
+	Warnings []string
+}
+
+// CredentialManager is an optional capability for native Apple ID sources that
+// encrypt credentials at rest and support local export/import and legacy
+// wrapper migration.
+type CredentialManager interface {
+	CredentialStorageStatus() CredentialStorageStatus
+	ExportAccountBundle(choiceID string) ([]byte, error)
+	ImportAccountBundle(paths []string, overwrite bool) (*CredentialImportResult, error)
+	ImportWrapperDir(srcDir string, overwrite bool) (*CredentialImportResult, error)
+	ResetLockedAccount(choiceID string) error
+}
+
 // SubscriptionStatus summarizes an account's Apple Music subscription state.
 type SubscriptionStatus struct {
 	Active    *bool      `json:"active"`
@@ -340,6 +366,9 @@ type AccountChoice struct {
 	// TokenRejected says the account's manually pasted token was rejected
 	// and has to be replaced.
 	TokenRejected bool `json:"tokenRejected,omitempty"`
+	// Locked says the account's encrypted credentials on disk cannot be
+	// unlocked by the current OS vault or encryption key.
+	Locked bool `json:"locked,omitempty"`
 	// Shared says it's lent, as Account.Shared: signing out here doesn't
 	// sign it out where it is lent from.
 	Shared  bool `json:"shared,omitempty"`
@@ -530,6 +559,12 @@ var (
 	// ErrReauthRequired says a sensitive account action (such as managing
 	// authorized device slots) requires a fresh Apple ID sign-in.
 	ErrReauthRequired = errors.New("fresh authentication required")
+	// ErrAccountExists says an imported account is already present and
+	// requires explicit confirmation before overwriting.
+	ErrAccountExists = errors.New("account already exists")
+	// ErrAccountLocked says an account's stored credentials are encrypted
+	// with a key the current environment cannot unlock.
+	ErrAccountLocked = errors.New("account credentials are locked")
 	// ErrUnavailable says the track can't be played.
 	ErrUnavailable = errors.New("not available")
 	// ErrUnsupported says the source doesn't do this.

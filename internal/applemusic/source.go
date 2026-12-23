@@ -25,6 +25,7 @@ import (
 	"github.com/SyngUp/amcore-hiro-go/amsdk"
 	"github.com/SyngUp/amcore-hiro-go/cdnhttp"
 	amplayback "github.com/SyngUp/amcore-hiro-go/playback"
+	"ringo/internal/credstore"
 	"ringo/internal/music"
 )
 
@@ -45,6 +46,10 @@ type Options struct {
 	// so the UI can fill in newly available local cover URLs without waiting
 	// for a window focus cycle or re-querying Apple.
 	OnCoversReady func()
+	// CredentialVault supplies the OS secret store holding the master key for
+	// encrypting native Apple ID credentials at rest. When nil, credentials
+	// stay protected by 0600 file permissions (or RINGO_CREDENTIALS_KEY*).
+	CredentialVault credstore.Vault
 }
 
 // Source is Apple Music. Its methods may be called from several goroutines
@@ -91,8 +96,10 @@ type Source struct {
 	nativeTokAccountID string
 	nativeTok          string
 
-	engineMu sync.Mutex
-	engine   *amcore.Manager
+	engineMu  sync.Mutex
+	engine    *amcore.Manager
+	credVault credstore.Vault
+	credStore *credstore.Store
 
 	askMu     sync.Mutex
 	asking    int
@@ -167,13 +174,14 @@ type Source struct {
 }
 
 var (
-	_ music.Source         = (*Source)(nil)
-	_ music.Recorder       = (*Source)(nil)
-	_ music.Flusher        = (*Source)(nil)
-	_ music.Switcher       = (*Source)(nil)
-	_ music.AccountManager = (*Source)(nil)
-	_ music.LoginCanceler  = (*Source)(nil)
-	_ music.Preloader      = (*Source)(nil)
+	_ music.Source            = (*Source)(nil)
+	_ music.Recorder          = (*Source)(nil)
+	_ music.Flusher           = (*Source)(nil)
+	_ music.Switcher          = (*Source)(nil)
+	_ music.AccountManager    = (*Source)(nil)
+	_ music.CredentialManager = (*Source)(nil)
+	_ music.LoginCanceler     = (*Source)(nil)
+	_ music.Preloader         = (*Source)(nil)
 )
 
 // New makes the source. It asks nothing and starts nothing until it's first called.
@@ -185,6 +193,7 @@ func New(o Options) *Source {
 		openURL:       o.OpenURL,
 		onCoversReady: o.OnCoversReady,
 		region:        o.Region,
+		credVault:     o.CredentialVault,
 		sfMissing:     map[string]bool{},
 		gate:          ampapi.NewRequestGate(8, 20, 40),
 		retryDelay:    ampapi.DefaultRetryDelay,

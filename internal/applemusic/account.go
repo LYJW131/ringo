@@ -501,11 +501,15 @@ func (s *Source) signIn() (*music.Account, error) {
 func (s *Source) accounts(fresh bool) ([]music.AccountChoice, error) {
 	s.migrate()
 	cur := s.current()
+	locked := s.lockedNativeSelectors()
 	var out []music.AccountChoice
 	for _, a := range s.accountList() {
+		sel := firstNonEmptyString(a.Selector, a.AppleID)
+		isLocked := a.Method == SignInMethodBuiltin && (locked[strings.ToLower(sel)] || (a.AppleID != "" && locked[strings.ToLower(a.AppleID)]))
 		out = append(out, music.AccountChoice{
 			ID: a.choiceID(), Name: displayName(a), ImageURL: a.ImageURL, Region: a.Storefront,
 			Method: a.Method, Lossless: s.accountLossless(a), TokenRejected: a.TokenRejected,
+			Locked:  isLocked,
 			Current: cur == a.choiceID() && s.signedIn(), Used: usedAt(a.Used),
 		})
 	}

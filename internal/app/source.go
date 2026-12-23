@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"ringo/internal/applemusic"
+	"ringo/internal/credvault"
 	"ringo/internal/music"
 )
 
@@ -20,11 +21,12 @@ func (a *app) newSource() music.Source {
 		music.CoverCacheDir = filepath.Join(dir, "covers")
 	}
 	src := applemusic.New(applemusic.Options{
-		QualityPolicy: a.settings.QualityPolicy,
-		DataDir:       userDataDir("apple-music"),
-		OpenURL:       a.openURL,
-		OnCoversReady: a.onCoversReady,
-		Region:        systemRegion(),
+		QualityPolicy:   a.settings.QualityPolicy,
+		DataDir:         userDataDir("apple-music"),
+		OpenURL:         a.openURL,
+		OnCoversReady:   a.onCoversReady,
+		Region:          systemRegion(),
+		CredentialVault: credvault.New(),
 	})
 	music.CoverResolver = src.ResolveCover
 	return src

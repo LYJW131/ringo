@@ -119,6 +119,7 @@ jobs:
           MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
           MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_PROVISIONING_PROFILE: ${{ secrets.MACOS_PROVISIONING_PROFILE }}
           APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
           APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
@@ -206,6 +207,14 @@ jobs:
             --keychain "$keychain"
           rm -f "$p8"
 
+          if [ -n "${MACOS_PROVISIONING_PROFILE:-}" ]; then
+            profile_file="$sign_dir/embedded.provisionprofile"
+            printf '%s' "$MACOS_PROVISIONING_PROFILE" | tr -d '\r\n ' | openssl base64 -d -A > "$profile_file"
+            chmod 600 "$profile_file"
+            echo "provisioning_profile=$profile_file" >> "$GITHUB_OUTPUT"
+            echo "entitlements=macos/entitlements.plist" >> "$GITHUB_OUTPUT"
+          fi
+
           echo "enabled=true" >> "$GITHUB_OUTPUT"
 
       - name: Build
@@ -215,6 +224,8 @@ jobs:
           INCLUDE_INSTALL_SH: ${{ matrix.install_sh }}
           INCLUDE_INSTALL_PS1: ${{ matrix.install_ps1 }}
           EXPECT_NSIS: ${{ matrix.nsis }}
+          MACOS_ENTITLEMENTS: ${{ steps.macos-sign.outputs.enabled == 'true' && steps.macos-sign.outputs.entitlements || '' }}
+          MACOS_PROVISIONING_PROFILE: ${{ steps.macos-sign.outputs.enabled == 'true' && steps.macos-sign.outputs.provisioning_profile || '' }}
           MACOS_SIGNING_IDENTITY: ${{ steps.macos-sign.outputs.enabled == 'true' && secrets.MACOS_SIGNING_IDENTITY || '' }}
           MACOS_NOTARY_PROFILE: ${{ steps.macos-sign.outputs.enabled == 'true' && steps.macos-sign.outputs.profile || '' }}
           NOTARY_KEYCHAIN: ${{ steps.macos-sign.outputs.enabled == 'true' && steps.macos-sign.outputs.keychain || '' }}

@@ -53,6 +53,8 @@ type library struct {
 	subs map[string]*subState
 	// devices holds state for the Settings -> Account -> Devices sub-page.
 	devices deviceSlotsState
+	// credImport tracks credential bundle and legacy wrapper imports.
+	credImport credImportState
 
 	mine, saved []music.Playlist // the listener's playlists: made, and saved
 	mineAt      time.Time        // when they were last asked for
