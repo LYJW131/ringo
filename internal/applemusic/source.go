@@ -148,6 +148,7 @@ type Source struct {
 	playbackR     *amsdk.Session
 	audioHints    amplayback.HintStore
 	qualityPolicy amplayback.QualityPolicy
+	videoCache    videoMasterCache
 
 	qualityMu sync.Mutex
 	quality   *string
@@ -182,6 +183,7 @@ var (
 	_ music.CredentialManager = (*Source)(nil)
 	_ music.LoginCanceler     = (*Source)(nil)
 	_ music.Preloader         = (*Source)(nil)
+	_ music.VideoSource       = (*Source)(nil)
 )
 
 // New makes the source. It asks nothing and starts nothing until it's first called.

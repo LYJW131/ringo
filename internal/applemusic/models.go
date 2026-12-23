@@ -183,7 +183,12 @@ func (s *Source) toTrack(item *resource) music.Track {
 		}
 	}
 	s.noteDuration(id, a.DurationInMillis)
-	artists := []music.Artist{artistOf("songs", id, a.ArtistName)}
+	isVideo := strings.HasSuffix(item.Type, "music-videos")
+	artistKind := "songs"
+	if isVideo {
+		artistKind = "music-videos"
+	}
+	artists := []music.Artist{artistOf(artistKind, id, a.ArtistName)}
 	if artistID := artistIDOf(item); artistID != "" {
 		artists[0].ID = artistID
 	}

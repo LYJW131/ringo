@@ -292,6 +292,18 @@ var ringoChinese = map[string]string{
 	"Exported credentials to %s":                                          "已导出凭据到 %s",
 	"Couldn't export the account: %s":                                     "无法导出账户：%s",
 	"Couldn't reset the account: %s":                                      "无法重置账户：%s",
+	"Apple Music won't play this music video":                             "Apple Music 无法播放此音乐视频",
+	"Selected video quality isn't available":                              "所选视频清晰度不可用",
+	"Music video playback isn't supported by this source.":                "当前音源不支持播放音乐视频。",
+	"Loading video…":                                                      "正在加载视频…",
+	"Preview":                                                             "预览",
+	"Video Quality":                                                       "视频清晰度",
+	"Audio Track":                                                         "音轨",
+	"Subtitles":                                                           "字幕",
+	"Picture in Picture":                                                  "画中画",
+	"Full Screen":                                                         "全屏",
+	"Video Progress":                                                      "视频进度",
+	"Music Videos":                                                        "音乐视频",
 }
 
 func init() {

@@ -96,6 +96,8 @@ var libraryLists = map[string]libraryList{
 		func() string { return i18n.TC("Artists", "Apple Music") }, music.ShelfGrid, emptyLibrary},
 	music.PageLibrarySongs: {"/library/songs", params{"limit": "100", "include[library-songs]": "catalog"},
 		func() string { return i18n.T("Songs") }, music.ShelfList, emptyLibrary},
+	music.PageLibraryVideos: {"/library/music-videos", params{"limit": "100", "include[library-music-videos]": "catalog,artists"},
+		func() string { return i18n.T("Music Videos") }, music.ShelfGrid, emptyLibrary},
 	music.PageMadeForYou: {"/library/playlists", params{
 		"limit": "100", "filter[featured]": "made-for-you", "include[library-playlists]": "catalog",
 		"fields[library-playlists]": "artwork,dateAdded,name,playParams",

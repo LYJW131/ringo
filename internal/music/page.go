@@ -154,6 +154,7 @@ const (
 	PageLibraryArtist = "library:artists"
 	PageLibraryAlbums = "library:albums"
 	PageLibrarySongs  = "library:songs"
+	PageLibraryVideos = "library:videos"
 	PageMadeForYou    = "library:made-for-you"
 	PageAllPlaylists  = "library:playlists"
 	// PageSearch and a word searched for, as "search:" + query, is all that

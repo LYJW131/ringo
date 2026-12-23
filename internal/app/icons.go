@@ -89,3 +89,11 @@ var iconInfinity = strokeIcon(`<path d="M6 16c5 0 7-8 12-8a4 4 0 0 1 0 8c-5 0-7-
 // iconTranslate is two scripts side by side: what the lyrics show under
 // their lines, a translation or how they are said.
 var iconTranslate = strokeIcon(`<path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/>`)
+
+var (
+	iconCaptions       = strokeIcon(`<rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><path d="M10.5 9.8a2.2 2.2 0 1 0 0 4.4"/><path d="M16.5 9.8a2.2 2.2 0 1 0 0 4.4"/>`)
+	iconPiP            = strokeIcon(`<rect x="2.5" y="4.5" width="19" height="15" rx="2.5"/><rect x="11.5" y="11" width="7.5" height="6" rx="1.2" fill="currentColor" stroke="none"/>`)
+	iconFullscreen     = strokeIcon(`<path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/>`)
+	iconFullscreenExit = strokeIcon(`<path d="M9 4v3.5A1.5 1.5 0 0 1 7.5 9H4M15 4v3.5A1.5 1.5 0 0 0 16.5 9H20M20 15h-3.5a1.5 1.5 0 0 0-1.5 1.5V20M4 15h3.5A1.5 1.5 0 0 1 9 16.5V20"/>`)
+	iconAudioTrack     = strokeIcon(`<path d="M3 13v-1a9 9 0 0 1 18 0v1"/><rect x="2.5" y="13" width="4" height="6.5" rx="1.5"/><rect x="17.5" y="13" width="4" height="6.5" rx="1.5"/>`)
+)

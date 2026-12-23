@@ -273,4 +273,5 @@ func (a *app) initDialogSignals() {
 	a.npCoverState.ensure()
 	a.barScrub.ensure()
 	a.npScrub.ensure()
+	a.video.ensure()
 }

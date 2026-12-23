@@ -70,6 +70,9 @@ func (s *Source) item(b *body, r *resource) (music.Item, bool) {
 	case "music-videos", "library-music-videos":
 		t := s.toTrack(r)
 		t.Video = true
+		if r.Type == "library-music-videos" && isCatalogID(t.ID) && r.ID != "" && r.ID != t.ID {
+			s.noteLibraryID(music.ItemVideo, t.ID, r.ID)
+		}
 		it.Kind, it.ID, it.Track, it.Subtitle, it.ImageURL = music.ItemVideo, t.ID, &t, a.ArtistName, t.Album.ImageURL
 		it.WideURL = wideURL(a.Artwork)
 	case "stations":

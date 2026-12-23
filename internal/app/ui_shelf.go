@@ -548,10 +548,9 @@ func (a *app) openItem(secs []music.Section, s, i int) {
 	case music.ItemStation:
 		a.playStation(itemStation(it))
 	case music.ItemSong, music.ItemVideo:
-		// A video plays as its song does, its sound alone.
 		t := a.sectionTracks(secs, s)
 		if at := t.at[i]; at >= 0 && !t.tracks[at].Unavailable {
-			a.pl.PlayTrack(t.tracks, at, a.pageOrigin())
+			a.playTrackOrVideo(t.tracks, at, a.pageOrigin())
 		}
 	case music.ItemLink:
 		switch {

@@ -97,6 +97,7 @@ func (a *app) loadAccount() {
 
 // afterAccount loads anew what's personal to who listens to a source.
 func (a *app) afterAccount() {
+	a.stopVideo()
 	if a.pl != nil {
 		a.pl.CheckAccount()
 	}

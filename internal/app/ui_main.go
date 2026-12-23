@@ -130,9 +130,10 @@ func (a *app) viewContent() {
 	}
 
 	root := ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill))
-	// Space plays and pauses wherever the focus is (except text inputs and onboarding), as in Music.
+	// Space plays and pauses wherever the focus is (except text inputs,
+	// onboarding, and the music video overlay), as in Music.
 	root.OnKey(func(k ui.KeyEvent) bool {
-		if k.Mods == 0 && k.Key == ui.KeySpace && !c.FocusTakesText() && !a.textInputFocusedPeek() && !(a.signIn.open.Peek() && !a.signIn.here) {
+		if k.Mods == 0 && k.Key == ui.KeySpace && !c.FocusTakesText() && !a.textInputFocusedPeek() && !(a.signIn.open.Peek() && !a.signIn.here) && !a.videoOpenPeek() {
 			a.pl.TogglePlay()
 			return true
 		}
@@ -140,7 +141,7 @@ func (a *app) viewContent() {
 	})
 	root.Children(func() {
 		a.shortcuts()
-		ui.Show(func() bool { return !a.textInputFocused() && !onboarding() }, func() {
+		ui.Show(func() bool { return !a.textInputFocused() && !onboarding() && !a.videoOpen() }, func() {
 			ui.Shortcut(0, ui.KeySpace, a.pl.TogglePlay)
 		})
 
@@ -171,13 +172,14 @@ func (a *app) viewContent() {
 				})
 			})
 			a.nowPlayingLayer(npOpen, npSettled)
+			a.videoLayer()
 		})
 	})
 
 	a.playlistNameDialog()
 	a.deletePlaylistDialog()
 	a.artistBioDialog()
-	a.toasts(func() bool { return !npOpen.Get() })
+	a.toasts(func() bool { return !npOpen.Get() && !a.videoOpen() })
 	a.askLikes()
 }
 
@@ -285,6 +287,7 @@ func (a *app) shortcuts() {
 // open opens a page, remembering the one before for the back button, and
 // closes Now Playing over it, though it is the page open.
 func (a *app) open(r route) {
+	a.stopVideo()
 	a.nowPlaying.Set(false)
 	cur := a.route.Peek()
 	if r == cur {
