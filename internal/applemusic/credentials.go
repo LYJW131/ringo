@@ -2,6 +2,7 @@ package applemusic
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -10,6 +11,8 @@ import (
 	"ringo/internal/i18n"
 	"ringo/internal/music"
 )
+
+const lockedChoicePrefix = "locked:"
 
 // CredentialStorageStatus reports how native Apple ID credentials are
 // protected on disk.
@@ -28,13 +31,15 @@ func (s *Source) CredentialStorageStatus() music.CredentialStorageStatus {
 	}
 }
 
-func (s *Source) lockedNativeSelectors() map[string]bool {
+func (s *Source) lockedNativeInfos() []amcore.AccountInfo {
 	s.engineMu.Lock()
 	eng := s.engine
 	s.engineMu.Unlock()
 	if eng == nil {
 		if len(s.accountList()) == 0 {
-			return nil
+			if _, err := os.Stat(filepath.Join(s.dataDir, "native")); err != nil {
+				return nil
+			}
 		}
 		var err error
 		eng, err = s.nativeEngine()
@@ -42,15 +47,22 @@ func (s *Source) lockedNativeSelectors() map[string]bool {
 			return nil
 		}
 	}
-	accts := eng.Accounts()
-	var locked map[string]bool
-	for _, info := range accts {
-		if !info.Locked {
-			continue
+	var out []amcore.AccountInfo
+	for _, info := range eng.Accounts() {
+		if info.Locked {
+			out = append(out, info)
 		}
-		if locked == nil {
-			locked = map[string]bool{}
-		}
+	}
+	return out
+}
+
+func (s *Source) lockedNativeSelectors() map[string]bool {
+	infos := s.lockedNativeInfos()
+	if len(infos) == 0 {
+		return nil
+	}
+	locked := make(map[string]bool, len(infos)*2)
+	for _, info := range infos {
 		if info.ID != "" {
 			locked[strings.ToLower(info.ID)] = true
 		}
@@ -101,11 +113,12 @@ func (s *Source) ImportAccountBundle(paths []string, overwrite bool) (*music.Cre
 	if err != nil {
 		return nil, nativeError(err)
 	}
-	acc, err := s.adoptImportedNativeAccount(info)
-	if err != nil {
-		return nil, err
+	acc, activated, warn := s.adoptImportedNativeAccount(info)
+	var warnings []string
+	if warn != "" {
+		warnings = append(warnings, warn)
 	}
-	return &music.CredentialImportResult{Account: acc}, nil
+	return &music.CredentialImportResult{Account: acc, Activated: activated, Warnings: warnings}, nil
 }
 
 // ImportWrapperDir imports a legacy wrapper / native-lite account directory
@@ -130,64 +143,76 @@ func (s *Source) ImportWrapperDir(srcDir string, overwrite bool) (*music.Credent
 	if err != nil {
 		return nil, nativeError(err)
 	}
-	acc, err := s.adoptImportedNativeAccount(res.Account)
-	if err != nil {
-		return nil, err
+	acc, activated, warn := s.adoptImportedNativeAccount(res.Account)
+	warnings := append([]string(nil), res.Warnings...)
+	if warn != "" {
+		warnings = append(warnings, warn)
 	}
-	return &music.CredentialImportResult{Account: acc, Warnings: res.Warnings}, nil
+	return &music.CredentialImportResult{Account: acc, Activated: activated, Warnings: warnings}, nil
 }
 
-// adoptImportedNativeAccount registers an imported amcore account in Ringo's
-// account list and activates it when a valid media-user-token can be minted.
-func (s *Source) adoptImportedNativeAccount(info amcore.AccountInfo) (*music.Account, error) {
+// adoptImportedNativeAccount persists the newly committed amcore account in
+// Ringo's account list immediately so SDK and Ringo state never diverge, then
+// activates it only when a valid token and Apple Music profile can be fetched.
+func (s *Source) adoptImportedNativeAccount(info amcore.AccountInfo) (*music.Account, bool, string) {
 	selector := firstNonEmptyString(info.ID, info.Name)
-	entry := accountEntry{
+	entry := s.upsertAccount(accountEntry{
 		Method:     SignInMethodBuiltin,
 		Selector:   selector,
 		AppleID:    strings.TrimSpace(info.Name),
 		Storefront: strings.ToLower(strings.TrimSpace(info.Region)),
-	}
+	})
 
 	tok, err := s.ensureNativeToken(s.ctx, selector, false)
-	if err == nil && tok.MusicToken != "" {
-		w, werr := s.whoIs(tok.MusicToken)
-		if werr == nil {
-			entry.Selector = firstNonEmptyString(selector, tok.AccountID)
-			entry.AppleID = firstNonEmptyString(entry.AppleID, tok.AccountName)
-			entry.Storefront = firstNonEmptyString(w.storefront, strings.ToLower(tok.Region), entry.Storefront)
-			rememberWho(&entry, "", w)
-			entry.Token = ""
-			entry = s.upsertAccount(entry)
-			got := &preparedNative{
-				selector: entry.Selector,
-				appleID:  entry.AppleID,
-				region:   strings.ToLower(tok.Region),
-				token:    tok,
-			}
-			if aerr := s.usePreparedNativeAccount(entry, got, w); aerr != nil {
-				return nil, aerr
-			}
-			return s.account()
-		}
-		if !errors.Is(werr, music.ErrSignIn) {
-			return nil, werr
-		}
+	if err != nil || tok.MusicToken == "" {
+		return &music.Account{ID: entry.choiceID(), Name: displayName(entry)}, false, ""
 	}
-
-	// Keep the imported account in Ringo's list even when its token needs
-	// refresh or re-authentication (e.g. an expired legacy wrapper DEV_TOKEN).
+	w, werr := s.whoIs(tok.MusicToken)
+	if werr != nil {
+		return &music.Account{ID: entry.choiceID(), Name: displayName(entry)}, false, werr.Error()
+	}
+	entry.Selector = firstNonEmptyString(selector, tok.AccountID)
+	entry.AppleID = firstNonEmptyString(entry.AppleID, tok.AccountName)
+	entry.Storefront = firstNonEmptyString(w.storefront, strings.ToLower(tok.Region), entry.Storefront)
+	rememberWho(&entry, "", w)
+	entry.Token = ""
 	entry = s.upsertAccount(entry)
-	return &music.Account{ID: entry.choiceID(), Name: displayName(entry)}, nil
+	got := &preparedNative{
+		selector: entry.Selector,
+		appleID:  entry.AppleID,
+		region:   strings.ToLower(tok.Region),
+		token:    tok,
+	}
+	if aerr := s.usePreparedNativeAccount(entry, got, w); aerr != nil {
+		return &music.Account{ID: entry.choiceID(), Name: displayName(entry)}, false, aerr.Error()
+	}
+	cur, err := s.account()
+	if err != nil || cur == nil {
+		return &music.Account{ID: entry.choiceID(), Name: displayName(entry)}, true, ""
+	}
+	return cur, true, ""
 }
 
 // ResetLockedAccount deletes a locked account's unopenable encrypted files so
-// the listener can sign in again cleanly.
+// the listener can sign in again cleanly. Supports both tracked Ringo accounts
+// and orphaned locked native accounts surfaced with lockedChoicePrefix.
 func (s *Source) ResetLockedAccount(choiceID string) error {
 	defer s.asked(true)()
 	s.stopWarming()
 	s.migrate()
 	s.acctOpMu.Lock()
 	defer s.acctOpMu.Unlock()
+
+	if sel, ok := strings.CutPrefix(choiceID, lockedChoicePrefix); ok && sel != "" {
+		eng, err := s.nativeEngine()
+		if err != nil {
+			return err
+		}
+		if err := eng.ResetLockedAccount(sel); err != nil && !errors.Is(err, amcore.ErrAccountNotFound) {
+			return nativeError(err)
+		}
+		return nil
+	}
 
 	a, ok := s.accountByChoiceID(choiceID)
 	if !ok {

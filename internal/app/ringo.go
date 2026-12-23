@@ -142,9 +142,11 @@ func (a *app) choiceRow(p palette, ch music.AccountChoice) {
 					a.resetLockedAccount(ch)
 				})
 			}
-			menu.Item(T("Remove Account")).OnClick(func() {
-				a.removeAccount(ch.ID)
-			})
+			if !ch.Locked {
+				menu.Item(T("Remove Account")).OnClick(func() {
+					a.removeAccount(ch.ID)
+				})
+			}
 		})
 	})
 }

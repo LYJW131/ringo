@@ -142,6 +142,7 @@ func (a *app) playVideos(tracks []music.Track, at int) {
 	a.video.tracks = slices.Clone(tracks)
 	a.video.at = at
 	a.video.track = &tr
+	a.video.resolved = nil
 	a.video.initCache = &video.InitCache{}
 	a.video.requestedQuality = "best"
 	a.video.requestedStreamID = ""
@@ -243,6 +244,63 @@ func (a *app) videoDuration() time.Duration {
 		return v.track.Length()
 	}
 	return 0
+}
+
+func (a *app) toggleActivePlay() {
+	if a.videoOpenPeek() {
+		a.videoTogglePlay()
+		return
+	}
+	if a.pl != nil {
+		a.pl.TogglePlay()
+	}
+}
+
+func (a *app) nextActive() {
+	if a.videoOpenPeek() {
+		a.videoNext()
+		return
+	}
+	if a.pl != nil {
+		a.pl.Next()
+	}
+}
+
+func (a *app) prevActive() {
+	if a.videoOpenPeek() {
+		a.videoPrev()
+		return
+	}
+	if a.pl != nil {
+		a.pl.Prev()
+	}
+}
+
+// handleMediaCommand routes system media keys and Control Center actions to
+// the cinema Music Video player while it is open, preventing dual playback.
+func (a *app) handleMediaCommand(cmd mygo.MediaCommand, pos time.Duration) bool {
+	if !a.videoOpenPeek() {
+		return false
+	}
+	switch cmd {
+	case mygo.MediaPlay:
+		if !a.video.playing {
+			a.videoTogglePlay()
+		}
+	case mygo.MediaPause:
+		if a.video.playing {
+			a.videoTogglePlay()
+		}
+	case mygo.MediaNext:
+		a.videoNext()
+	case mygo.MediaPrevious:
+		a.videoPrev()
+	case mygo.MediaSeek:
+		a.videoSeek(pos)
+	default:
+		return false
+	}
+	return true
 }
 
 func (a *app) videoTogglePlay() {
@@ -458,8 +516,9 @@ func (a *app) loadCurrentVideo(enhanced, refresh bool) {
 	go func() {
 		resolved, err := vs.ResolveVideo(ctx, req)
 		var (
-			openURL      string
-			stopLoopback func()
+			openURL       string
+			stopLoopback  func()
+			hlsInitFailed bool
 		)
 		if err == nil && resolved != nil {
 			switch resolved.Protocol {
@@ -498,6 +557,9 @@ func (a *app) loadCurrentVideo(enhanced, refresh bool) {
 						})
 					},
 				})
+				if err != nil {
+					hlsInitFailed = true
+				}
 			case "classic":
 				openURL, stopLoopback, err = video.StartClassic(ctx, resolved.MediaURL, resolved.FileSize, resolved.ClassicKeys, resolved.HTTPClient, cache)
 			case "preview":
@@ -522,6 +584,10 @@ func (a *app) loadCurrentVideo(enhanced, refresh bool) {
 			if err != nil {
 				if stopLoopback != nil {
 					stopLoopback()
+				}
+				if hlsInitFailed && enhanced && req.StreamID == "" && req.Quality != "2160p" {
+					a.loadCurrentVideo(false, false)
+					return
 				}
 				a.video.loading = false
 				a.video.playing = false

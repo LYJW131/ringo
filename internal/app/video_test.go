@@ -2,10 +2,15 @@ package app
 
 import (
 	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/SyngUp/amcore-hiro-go/hls/fmp4"
 	"github.com/SyngUp/amcore-hiro-go/subtitles"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"ringo/internal/music"
@@ -114,5 +119,160 @@ func TestMusicVideoPlayerFlow(t *testing.T) {
 	tt.Frame()
 	if a.videoOpenPeek() {
 		t.Fatal("Escape did not close the video overlay")
+	}
+}
+
+// When HLS initialization fails (e.g. init segment HTTP 503), the video player
+// retries with Enhanced=false so Classic MP4 playback can recover automatically.
+func TestMusicVideoHLSInitFailureFallsBackToClassic(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	a := newTestApp()
+	ch := posts(a)
+	var enhancedFlags []bool
+	src := &fakeVideoSource{
+		fakeSource: a.src.(*fakeSource),
+		resolveFn: func(ctx context.Context, req music.VideoRequest) (*music.ResolvedVideo, error) {
+			enhancedFlags = append(enhancedFlags, req.Enhanced)
+			if req.Enhanced {
+				return &music.ResolvedVideo{
+					Protocol:   "hls",
+					Quality:    "1080p",
+					HTTPClient: srv.Client(),
+					HLS: &fmp4.Plan{
+						Video: fmp4.Track{
+							Init:     fmp4.Piece{URL: srv.URL + "/init.mp4"},
+							Segments: []fmp4.Piece{{URL: srv.URL + "/seg0.m4s", Duration: 4}},
+						},
+					},
+				}, nil
+			}
+			return &music.ResolvedVideo{
+				Protocol: "preview",
+				Quality:  "720p",
+				MediaURL: "https://example.test/classic-fallback.mp4",
+			}, nil
+		},
+	}
+	a.library.src = src
+
+	var opened []string
+	defer func(prev func(string) (*ui.VideoPlayer, error)) { openVideoURL = prev }(openVideoURL)
+	openVideoURL = func(u string) (*ui.VideoPlayer, error) {
+		opened = append(opened, u)
+		return nil, nil
+	}
+
+	mv := music.Track{ID: "17000002", Name: "Fallback Test", Video: true}
+	a.playVideos([]music.Track{mv}, 0)
+	for a.video.loading {
+		runPost(t, ch)
+	}
+
+	if len(enhancedFlags) != 2 || !enhancedFlags[0] || enhancedFlags[1] {
+		t.Fatalf("enhanced resolve sequence = %v, want [true false]", enhancedFlags)
+	}
+	if len(opened) != 1 || opened[0] != "https://example.test/classic-fallback.mp4" {
+		t.Fatalf("opened = %v", opened)
+	}
+}
+
+// Switching to a second video clears previous resolved metadata immediately so
+// a failed load never displays the previous video's duration or quality list.
+func TestMusicVideoSwitchClearsPreviousResolved(t *testing.T) {
+	a := newTestApp()
+	ch := posts(a)
+	src := &fakeVideoSource{
+		fakeSource: a.src.(*fakeSource),
+		resolveFn: func(ctx context.Context, req music.VideoRequest) (*music.ResolvedVideo, error) {
+			if req.ID == "mv1" {
+				return &music.ResolvedVideo{
+					Protocol: "preview",
+					Quality:  "1080p",
+					MediaURL: "https://example.test/mv1.mp4",
+					Duration: 60 * time.Second,
+				}, nil
+			}
+			return nil, errors.New("resolve failed")
+		},
+	}
+	a.library.src = src
+
+	defer func(prev func(string) (*ui.VideoPlayer, error)) { openVideoURL = prev }(openVideoURL)
+	openVideoURL = func(string) (*ui.VideoPlayer, error) { return nil, nil }
+
+	tracks := []music.Track{
+		{ID: "mv1", Name: "First", Duration: 60000, Video: true},
+		{ID: "mv2", Name: "Second", Duration: 120000, Video: true},
+	}
+	a.playVideos(tracks, 0)
+	for a.video.loading {
+		runPost(t, ch)
+	}
+	if a.videoDuration() != 60*time.Second {
+		t.Fatalf("first duration = %v, want 60s", a.videoDuration())
+	}
+
+	a.videoNext()
+	for a.video.loading {
+		runPost(t, ch)
+	}
+	if a.video.resolved != nil {
+		t.Fatalf("expected resolved cleared after switching to failed mv2, got %+v", a.video.resolved)
+	}
+	if a.videoDuration() != 120*time.Second {
+		t.Fatalf("second duration = %v, want 120s from track metadata", a.videoDuration())
+	}
+}
+
+// Removing a music video from the library drops it from PageLibraryVideos and
+// marks that browse page dirty.
+func TestMusicVideoOptimisticLibraryRemovalUpdatesVideoPage(t *testing.T) {
+	a := newTestApp()
+	mv := music.Track{ID: "1579611772", Name: "Yoru ni Kakeru", Video: true}
+	a.browses[music.PageLibraryVideos] = &browseData{
+		page: &music.Browse{
+			Title: "Music Videos",
+			Sections: []music.Section{{
+				Style: music.ShelfGrid,
+				Items: []music.Item{{Kind: music.ItemVideo, ID: mv.ID, Title: mv.Name, Track: &mv}},
+			}},
+		},
+	}
+
+	undo := a.optimisticInLibrary(music.ItemVideo, mv.ID, false)
+	if got := len(a.browses[music.PageLibraryVideos].page.Sections[0].Items); got != 0 {
+		t.Fatalf("PageLibraryVideos items after delete = %d, want 0", got)
+	}
+	if !a.browses[music.PageLibraryVideos].dirty {
+		t.Fatal("expected PageLibraryVideos marked dirty after delete")
+	}
+	undo()
+	if got := len(a.browses[music.PageLibraryVideos].page.Sections[0].Items); got != 1 {
+		t.Fatalf("PageLibraryVideos items after undo = %d, want 1", got)
+	}
+}
+
+// While the cinema Music Video overlay is open, OS media commands are handled
+// by the video player instead of resuming the background audio player.
+func TestMusicVideoConsumesMediaCommands(t *testing.T) {
+	a := newTestApp()
+	a.video.ensure()
+	a.video.open.Set(true)
+	a.video.tracks = []music.Track{
+		{ID: "mv1", Name: "One", Video: true},
+		{ID: "mv2", Name: "Two", Video: true},
+	}
+	a.video.at = 0
+
+	if !a.handleMediaCommand(mygo.MediaPlay, 0) {
+		t.Fatal("expected MediaPlay consumed while video overlay is open")
+	}
+	a.video.open.Set(false)
+	if a.handleMediaCommand(mygo.MediaPlay, 0) {
+		t.Fatal("expected MediaPlay passed through when video overlay is closed")
 	}
 }

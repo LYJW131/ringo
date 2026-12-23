@@ -142,10 +142,13 @@ func (a *app) viewContent() {
 			ready:   a.pl.Ready(),
 			hasErr:  a.pl.Err() != "",
 		}
-	}, func(k, _ stallKey) {
+	}, func(k, prev stallKey) {
 		if cancelStall != nil {
 			cancelStall()
 			cancelStall = nil
+		}
+		if k.trackID != prev.trackID && a.playStalled.Peek() {
+			a.playStalled.Set(false)
 		}
 		if !k.loading || k.hasErr || k.trackID == "" {
 			if a.playStalled.Peek() {

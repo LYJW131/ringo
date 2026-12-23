@@ -27,13 +27,13 @@ func (f *fakeCredSource) ImportAccountBundle(paths []string, overwrite bool) (*m
 	if f.bundleFn != nil {
 		return f.bundleFn(paths, overwrite)
 	}
-	return &music.CredentialImportResult{Account: &music.Account{ID: "account:1", Name: "Imported"}}, nil
+	return &music.CredentialImportResult{Account: &music.Account{ID: "account:1", Name: "Imported"}, Activated: true}, nil
 }
 func (f *fakeCredSource) ImportWrapperDir(dir string, overwrite bool) (*music.CredentialImportResult, error) {
 	if f.wrapperFn != nil {
 		return f.wrapperFn(dir, overwrite)
 	}
-	return &music.CredentialImportResult{Account: &music.Account{ID: "account:2", Name: "Migrated"}}, nil
+	return &music.CredentialImportResult{Account: &music.Account{ID: "account:2", Name: "Migrated"}, Activated: true}, nil
 }
 func (f *fakeCredSource) ResetLockedAccount(id string) error {
 	f.resetCalledID = id
@@ -55,8 +55,9 @@ func TestCredentialWrapperImportOverwriteFlow(t *testing.T) {
 				return nil, music.ErrAccountExists
 			}
 			return &music.CredentialImportResult{
-				Account:  &music.Account{ID: "account:w1", Name: "JP Test"},
-				Warnings: []string{"DEV_TOKEN expired"},
+				Account:   &music.Account{ID: "account:w1", Name: "JP Test"},
+				Activated: true,
+				Warnings:  []string{"DEV_TOKEN expired"},
 			}, nil
 		},
 	}
@@ -124,5 +125,39 @@ func TestCredentialExportWritesPrivateFile(t *testing.T) {
 	}
 	if string(got) != "PK-bundle" {
 		t.Fatalf("exported content = %q", got)
+	}
+}
+
+// Importing an account that was saved on disk but could not be activated must
+// keep the existing active account in the UI instead of desynchronizing state.
+func TestCredentialImportSavedNotActivatedPreservesActiveAccount(t *testing.T) {
+	a := newTestApp()
+	ch := posts(a)
+	active := &music.Account{ID: "account:A", Name: "Active Account"}
+	a.library.account = active
+	src := &fakeCredSource{
+		fakeSource: a.src.(*fakeSource),
+		bundleFn: func(paths []string, overwrite bool) (*music.CredentialImportResult, error) {
+			return &music.CredentialImportResult{
+				Account:   &music.Account{ID: "account:B", Name: "Saved Only"},
+				Activated: false,
+			}, nil
+		},
+	}
+	a.library.src = src
+
+	defer func(prev func(*mygo.Window) ([]string, error)) { openCredentialFilesDialog = prev }(openCredentialFilesDialog)
+	openCredentialFilesDialog = func(*mygo.Window) ([]string, error) { return []string{"/tmp/b.zip"}, nil }
+
+	a.startAccountBundleImport()
+	for a.library.credImport.busy {
+		runPost(t, ch)
+	}
+
+	if a.library.account == nil || a.library.account.ID != "account:A" {
+		t.Fatalf("active account = %+v, want account:A preserved", a.library.account)
+	}
+	if a.library.credImport.warning == "" {
+		t.Fatal("expected non-empty warning when imported account could not be activated")
 	}
 }

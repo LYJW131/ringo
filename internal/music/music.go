@@ -302,10 +302,12 @@ type CredentialStorageStatus struct {
 }
 
 // CredentialImportResult reports the outcome of importing an account bundle
-// or legacy wrapper directory.
+// or legacy wrapper directory. Activated is true only when the imported
+// account was also verified and switched to as the active account.
 type CredentialImportResult struct {
-	Account  *Account
-	Warnings []string
+	Account   *Account
+	Activated bool
+	Warnings  []string
 }
 
 // CredentialManager is an optional capability for native Apple ID sources that

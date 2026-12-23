@@ -123,9 +123,9 @@ func (a *app) trayMenu() *mygo.Menu {
 	return mygo.NewMenu([]*mygo.MenuItem{
 		{Label: Tf("Open %s", name), Click: run(a.showMain)},
 		mygo.Separator(),
-		{Label: T("Play/Pause"), Click: run(func() { a.pl.TogglePlay() })},
-		{Label: T("Next"), Click: run(func() { a.pl.Next() })},
-		{Label: T("Previous"), Click: run(func() { a.pl.Prev() })},
+		{Label: T("Play/Pause"), Click: run(a.toggleActivePlay)},
+		{Label: T("Next"), Click: run(a.nextActive)},
+		{Label: T("Previous"), Click: run(a.prevActive)},
 		{Label: T("Favorite/Undo Favorite"), Click: run(a.likeCurrent)},
 		mygo.Separator(),
 		{Label: T("Settings…"), Click: run(front(a.openSettings))},

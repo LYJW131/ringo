@@ -372,6 +372,7 @@ func Run() error {
 		a.pl.Cache = newSongCache(a.settings.CacheMB)
 		a.pl.Changed = a.keepSession
 		a.pl.OnUI = a.bumpPlay
+		a.pl.OnMediaCommand = a.handleMediaCommand
 		a.pl.More = a.autoplay
 		a.startTelemetry()
 		a.volume.Set(a.settings.Volume)

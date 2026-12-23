@@ -645,8 +645,12 @@ func (a *app) insertSongRow(tr music.Track, favoritesOnly bool) func() {
 		Added:    time.Now(),
 		Track:    &cp,
 	}
+	targetPage := music.PageLibrarySongs
+	if cp.Video {
+		targetPage = music.PageLibraryVideos
+	}
 	match := func(page, base string, v music.LibraryView) bool {
-		if base != music.PageLibrarySongs || v.Term != "" {
+		if base != targetPage || v.Term != "" {
 			return false
 		}
 		if favoritesOnly {
@@ -662,7 +666,7 @@ func (a *app) insertSongRow(tr music.Track, favoritesOnly bool) func() {
 
 func (a *app) dropSongRows(songIDs []string, albumIDs []string, favoritesOnly bool) func() {
 	match := func(page, base string, v music.LibraryView) bool {
-		if base != music.PageLibrarySongs {
+		if base != music.PageLibrarySongs && base != music.PageLibraryVideos {
 			return false
 		}
 		return !favoritesOnly || v.Favorites
@@ -824,7 +828,11 @@ func (a *app) optimisticInLibrary(kind, id string, on bool) func() {
 			undos = append(undos, a.dropSongRows(ids, nil, false))
 			undos = append(undos, a.dropPin(kind, id))
 		}
-		a.markLibraryBrowsesDirty(music.PageLibrarySongs, music.PageLibraryAlbums, music.PageRecentlyAdded, music.PageLibraryArtist, "library-artist:")
+		dirty := []string{music.PageLibrarySongs, music.PageLibraryAlbums, music.PageRecentlyAdded, music.PageLibraryArtist, "library-artist:"}
+		if kind == music.ItemVideo {
+			dirty = append(dirty, music.PageLibraryVideos)
+		}
+		a.markLibraryBrowsesDirty(dirty...)
 	}
 	return chainUndo(undos...)
 }

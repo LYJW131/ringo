@@ -79,7 +79,7 @@ func writePrivateFile(path string, data []byte) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".ringo-export-*")
+	tmp, err := createPrivateTempFile(dir, ".ringo-export-*")
 	if err != nil {
 		return err
 	}
@@ -90,18 +90,11 @@ func writePrivateFile(path string, data []byte) error {
 			_ = os.Remove(tmpName)
 		}
 	}()
-	if err := os.Chmod(tmpName, 0o600); err != nil {
-		_ = tmp.Close()
-		return err
-	}
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		return err
 	}
 	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := restrictPrivateFileACL(tmpName); err != nil {
 		return err
 	}
 	if err := os.Rename(tmpName, path); err != nil {
@@ -280,15 +273,20 @@ func (a *app) runCredentialImport(kind string, args []string, overwrite bool) {
 					break
 				}
 			}
+			if warn == "" && !res.Activated {
+				warn = T("Account saved, but could not be activated right now.")
+			}
 		}
 		lib.credImport = credImportState{warning: warn}
 		lib.choicesAt = lib.choicesAt.Add(-choicesKept)
-		if res != nil && res.Account != nil {
+		if res != nil && res.Activated && res.Account != nil {
 			a.showToast(Tf("Imported account %s", res.Account.Name))
 			lib.account = res.Account
 			a.afterAccount()
 		} else {
-			a.loadAccount()
+			if res != nil && res.Account != nil {
+				a.showToast(Tf("Saved account %s; switch to it once ready", res.Account.Name))
+			}
 			a.loadAccounts(true)
 		}
 		a.bumpAccount()

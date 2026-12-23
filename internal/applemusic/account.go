@@ -433,25 +433,26 @@ func (s *Source) updateAccount(id string, _ music.AccountFields) error {
 }
 
 // removeAccount forgets an account. Removing the current one goes on as the
-// account used last, if there's another, or signs out.
+// account used last, if there's another, or signs out. Locked accounts must
+// be reset via ResetLockedAccount so encrypted on-disk files are not orphaned.
 func (s *Source) removeAccount(id string) error {
 	s.migrate()
 	s.acctOpMu.Lock()
 	defer s.acctOpMu.Unlock()
+	if strings.HasPrefix(id, lockedChoicePrefix) {
+		return music.Fail(music.ErrAccountLocked, i18n.T("Reset this locked account to remove its encrypted files."))
+	}
 	a, ok := s.accountByChoiceID(id)
 	if !ok {
 		return fail("unavailable", i18n.T("This account isn't here anymore"))
 	}
 	wasCurrent := s.current() == id
 	list := slices.DeleteFunc(s.accountList(), func(x accountEntry) bool { return x.ID == a.ID })
-	s.acctMu.Lock()
-	s.saveAccounts(list)
-	if wasCurrent {
-		s.signOut()
-	}
-	s.acctMu.Unlock()
 	if a.Method == SignInMethodBuiltin {
 		selector := firstNonEmptyString(a.Selector, a.AppleID)
+		if s.isNativeAccountLocked(a) {
+			return music.Fail(music.ErrAccountLocked, i18n.T("Reset this locked account to remove its encrypted files."))
+		}
 		stillUsed := false
 		for _, other := range list {
 			if other.Method == SignInMethodBuiltin && strings.EqualFold(firstNonEmptyString(other.Selector, other.AppleID), selector) {
@@ -461,10 +462,20 @@ func (s *Source) removeAccount(id string) error {
 		}
 		if selector != "" && !stillUsed {
 			if eng, err := s.nativeEngine(); err == nil {
-				_ = eng.RemoveAccount(selector)
+				if rerr := eng.RemoveAccount(selector); rerr != nil {
+					if errors.Is(rerr, amcore.ErrCredentialLocked) || errors.Is(rerr, amcore.ErrCredentialCorrupt) {
+						return nativeError(rerr)
+					}
+				}
 			}
 		}
 	}
+	s.acctMu.Lock()
+	s.saveAccounts(list)
+	if wasCurrent {
+		s.signOut()
+	}
+	s.acctMu.Unlock()
 	if !wasCurrent {
 		return nil
 	}
@@ -497,20 +508,59 @@ func (s *Source) signIn() (*music.Account, error) {
 	return nil, fail("unsupported", i18n.T("Sign in with your Apple ID in the app"))
 }
 
-// accounts lists the accounts signed in to here, in the order they were added.
+// accounts lists the accounts signed in to here, in the order they were added,
+// followed by any orphaned locked native accounts still present on disk so the
+// listener always retains an in-app recovery/reset entry.
 func (s *Source) accounts(fresh bool) ([]music.AccountChoice, error) {
 	s.migrate()
 	cur := s.current()
-	locked := s.lockedNativeSelectors()
+	lockedInfos := s.lockedNativeInfos()
+	locked := map[string]bool{}
+	for _, info := range lockedInfos {
+		if info.ID != "" {
+			locked[strings.ToLower(info.ID)] = true
+		}
+		if info.Name != "" {
+			locked[strings.ToLower(info.Name)] = true
+		}
+	}
+	seenSelectors := map[string]bool{}
 	var out []music.AccountChoice
 	for _, a := range s.accountList() {
 		sel := firstNonEmptyString(a.Selector, a.AppleID)
+		if sel != "" {
+			seenSelectors[strings.ToLower(sel)] = true
+		}
+		if a.AppleID != "" {
+			seenSelectors[strings.ToLower(a.AppleID)] = true
+		}
 		isLocked := a.Method == SignInMethodBuiltin && (locked[strings.ToLower(sel)] || (a.AppleID != "" && locked[strings.ToLower(a.AppleID)]))
 		out = append(out, music.AccountChoice{
 			ID: a.choiceID(), Name: displayName(a), ImageURL: a.ImageURL, Region: a.Storefront,
 			Method: a.Method, Lossless: s.accountLossless(a), TokenRejected: a.TokenRejected,
 			Locked:  isLocked,
-			Current: cur == a.choiceID() && s.signedIn(), Used: usedAt(a.Used),
+			Current: cur == a.choiceID() && s.signedIn() && !isLocked, Used: usedAt(a.Used),
+		})
+	}
+	for _, info := range lockedInfos {
+		sel := firstNonEmptyString(info.ID, info.Name)
+		if sel == "" {
+			continue
+		}
+		if seenSelectors[strings.ToLower(sel)] || (info.Name != "" && seenSelectors[strings.ToLower(info.Name)]) {
+			continue
+		}
+		seenSelectors[strings.ToLower(sel)] = true
+		name := strings.TrimSpace(info.Name)
+		if name == "" || instanceID.MatchString(name) {
+			name = fallbackName(strings.ToLower(strings.TrimSpace(info.Region)))
+		}
+		out = append(out, music.AccountChoice{
+			ID:     lockedChoicePrefix + sel,
+			Name:   name,
+			Region: strings.ToLower(strings.TrimSpace(info.Region)),
+			Method: SignInMethodBuiltin,
+			Locked: true,
 		})
 	}
 	return out, nil
