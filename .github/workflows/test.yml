@@ -64,7 +64,7 @@ jobs:
           while IFS= read -r f; do
             [ -z "$f" ] && continue
             case "$f" in
-              README.md|README.en.md|CHANGELOG.md|AGENTS.md|docs/*|brand/*|.claude/*|.agents/*)
+              README.md|README.en.md|CHANGELOG.md|AGENTS.md|docs/*|.claude/*|.agents/*)
                 ;;
               *)
                 code=true
@@ -100,7 +100,7 @@ jobs:
       # gofmt prints the files it would change, and nothing when there are none.
       - name: Format
         if: matrix.platform == 'Linux' && matrix.primary
-        run: test -z "$(gofmt -l internal icon main.go | tee /dev/stderr)"
+        run: test -z "$(gofmt -l internal icon brand main.go | tee /dev/stderr)"
       - name: Vet
         if: matrix.primary
         run: |
@@ -108,7 +108,7 @@ jobs:
           go tool mygo vet .
       - name: Build
         if: matrix.primary
-        run: go build -o /dev/null .
+        run: CGO_ENABLED=0 go build -o /dev/null .
       # The apps of every platform compile from any one machine, without cgo.
       # Running the cross-builds concurrently utilizes all runner cores and
       # warms GOCACHE for release builds on main.
@@ -118,7 +118,7 @@ jobs:
           set -euo pipefail
           pids=()
           for platform in darwin/arm64 darwin/amd64 windows/amd64 windows/arm64 linux/arm64; do
-            (GOOS=${platform%/*} GOARCH=${platform#*/} go build -o /dev/null .) &
+            (CGO_ENABLED=0 GOOS=${platform%/*} GOARCH=${platform#*/} go build -o /dev/null .) &
             pids+=("$!")
           done
           failed=0
@@ -140,7 +140,7 @@ jobs:
           pkgs=$(go list ./... | grep -v '/internal/app$')
           if [ -n "$pkgs" ]; then
             # shellcheck disable=SC2086
-            go test $pkgs
+            go test -race $pkgs
           fi
       - name: Test internal/app
         run: bash .github/scripts/test-app.sh ${{ matrix.shard }} 2
