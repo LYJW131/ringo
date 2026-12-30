@@ -144,7 +144,7 @@ func (s *Source) followParts(next string, base params, parts, total int) (*body,
 			return nil, err
 		}
 	}
-	reqCtx, opts, hasUser, explicit := s.ampReqOpts(next, nil, reqOpts{})
+	reqCtx, opts, hasUser, explicit := s.ampReqOpts(s.ctx, next, nil, reqOpts{})
 	stub := &ampapi.Document{Next: next}
 	if total > 0 {
 		stub.Meta = &ampapi.DocumentMeta{Total: total}

@@ -100,6 +100,9 @@ func TestLockedNativeAccountLifecycle(t *testing.T) {
 	if s.signedIn() {
 		t.Fatal("locked account must not report signedIn() == true")
 	}
+	if _, err := s.Stream("1440763351", "lossless"); !errors.Is(err, music.ErrAccountLocked) {
+		t.Fatalf("Stream(locked) err = %v, want ErrAccountLocked", err)
+	}
 
 	choices, err := s.Accounts(true)
 	if err != nil {

@@ -14,24 +14,32 @@ import (
 // tracks: it plays as it's on the air.
 
 func (s *Source) stationNext(id string) ([]music.Track, error) {
+	owner, gen := s.prefetchEpoch()
 	raw, err := callWithUserToken(s, func(ctx context.Context, tok string) ([]ampapi.Song, error) {
 		return s.sharedAMPClient().StationNextTracks(ctx, id, tok, 10)
 	})
 	if err != nil {
 		return nil, err
 	}
+	sameEpoch := s.samePrefetchEpoch(owner, gen)
 	songs := make([]music.Track, 0, len(raw))
 	for _, song := range raw {
-		tr := s.trackFromAMPSong(song)
+		tr := s.trackFromAMPSongState(song, sameEpoch)
 		tr.Origin = music.Origin{Kind: music.FromStation, ID: id}
 		songs = append(songs, tr)
 	}
-	s.stationSongs(id, songs)
+	if sameEpoch {
+		s.stationSongsFor(id, songs, owner, gen)
+	}
 	return songs, nil
 }
 
 func (s *Source) trackFromAMPSong(song ampapi.Song) music.Track {
-	if isCatalogID(song.ID) {
+	return s.trackFromAMPSongState(song, true)
+}
+
+func (s *Source) trackFromAMPSongState(song ampapi.Song, record bool) music.Track {
+	if record && isCatalogID(song.ID) {
 		s.noteAudioHints(song.ID, amplayback.AudioHints{
 			TraitsKnown: song.AudioTraits != nil,
 			Traits:      song.AudioTraits,
@@ -39,7 +47,9 @@ func (s *Source) trackFromAMPSong(song ampapi.Song) music.Track {
 			MasterURL:   song.EnhancedHLS,
 		})
 	}
-	s.noteDuration(song.ID, int64(song.DurationInMillis))
+	if record {
+		s.noteDuration(song.ID, int64(song.DurationInMillis))
+	}
 	artists := []music.Artist{artistOf("songs", song.ID, song.ArtistName)}
 	if song.ArtistID != "" {
 		artists[0].ID = song.ArtistID
@@ -75,6 +85,8 @@ func (s *Source) trackFromAMPSong(song ampapi.Song) music.Track {
 		Saved:       own,
 		SavedKnown:  own,
 	}
-	s.noteTrack(tr)
+	if record {
+		s.noteTrack(tr)
+	}
 	return tr
 }

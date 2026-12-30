@@ -128,6 +128,7 @@ func (s *Source) accountByChoiceID(id string) (accountEntry, bool) {
 // whoever was before. Native media-user-tokens live in amcore.Manager rather
 // than storage.json. Under acctMu.
 func (s *Source) become(current, sf string) {
+	s.clearNativeToken()
 	s.storage.remove(userTokenKey, wrapperAcctKey, storefrontKey, profileKey)
 	if sf != "" {
 		s.storage.set(storefrontKey, sf)
@@ -748,15 +749,19 @@ func (s *Source) noteSocial(social string) {
 func (s *Source) fetchProfile(o reqOpts) (found profile, social string, ok bool) {
 	found = profile{At: s.now()}
 	tok := o.token
+	var (
+		acctID  string
+		builtin bool
+	)
 	if tok == "" && !o.anonymous {
-		tok = s.userToken()
+		tok, acctID, builtin = s.userTokenContext(s.ctx)
 	}
 	if tok == "" {
 		return found, "", false
 	}
 	reqCtx := s.ctx
 	if o.token == "" {
-		reqCtx = s.userRefreshContext(s.ctx, tok)
+		reqCtx = s.userRefreshContextFor(s.ctx, tok, acctID, builtin)
 	}
 	prof, err := s.sharedAMPClient().UserProfile(reqCtx, tok)
 	if err != nil {

@@ -26,6 +26,7 @@ import (
 	"github.com/SyngUp/amcore-hiro-go/fairplay"
 
 	"ringo/internal/i18n"
+	"ringo/internal/music"
 )
 
 func seedBuiltinAccount(t *testing.T, ts *testSource, id, selector, appleID, sf, cachedTok string) accountEntry {
@@ -274,7 +275,7 @@ func TestCallBrowseSDKTokenRejectionCASAndExplicitTokenNoRefresh(t *testing.T) {
 
 	// Simulate an in-flight request carrying an older token rejected by Apple
 	// after amcore already holds "newer-sdk-tok" in session.json.
-	reqCtx := s.userRefreshContext(s.ctx, "older-tok")
+	reqCtx := s.userRefreshContextFor(s.ctx, "older-tok", entry.ID, true)
 	raw, _, err := s.sharedAMPClient().DoRaw(reqCtx, ampapi.RequestOptions{
 		Method:                 http.MethodGet,
 		PathOrURL:              "/v1/catalog/us/search/hints",
@@ -687,4 +688,91 @@ func TestDownloadCoverRedirectPolicyAndSizeLimit(t *testing.T) {
 			t.Fatalf("oversized cover err = %v, want limit exceeded error", err)
 		}
 	})
+}
+
+// A slow non-refresh userToken lookup that completes after switching to a new
+// native account must not overwrite the new account's cached token.
+func TestUserTokenLookupDoesNotOverwriteAfterAccountSwitch(t *testing.T) {
+	origFetch := fetchNativeToken
+	t.Cleanup(func() { fetchNativeToken = origFetch })
+
+	ts := newTestSource(t, func(*http.Request) *http.Response { return answer(http.StatusNotFound, "{}") })
+	ts.migrate()
+	seedBuiltinAccount(t, ts, "a", "a", "a@example.com", "us", "first")
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	fetchNativeToken = func(*Source, context.Context, string, bool) (amcore.Token, error) {
+		close(entered)
+		<-release
+		return amcore.Token{MusicToken: "first"}, nil
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = ts.userToken()
+	}()
+	<-entered
+
+	b := accountEntry{ID: "b", Selector: "b", Method: SignInMethodBuiltin, Storefront: "jp", AppleID: "b@example.com"}
+	ts.saveAccounts(append(ts.accountList(), b))
+	if err := ts.usePreparedNativeAccount(b, &preparedNative{selector: "b", token: amcore.Token{MusicToken: "second"}}, who{storefront: "jp"}); err != nil {
+		t.Fatal(err)
+	}
+	if ts.cachedNativeToken(b.ID) != "second" {
+		t.Fatalf("setup cachedNativeToken(b) = %q, want second", ts.cachedNativeToken(b.ID))
+	}
+
+	close(release)
+	<-done
+
+	if got := ts.cachedNativeToken(b.ID); got != "second" {
+		t.Fatalf("cachedNativeToken(b) = %q after stale lookup completed, want second (old a cached=%t)", got, ts.cachedNativeToken("a") != "")
+	}
+}
+
+// Resetting the activity reporter cancels an in-progress MediaUserToken lookup
+// immediately instead of letting it stay bound to the source's long-lived ctx.
+func TestResetReporterCancelsInFlightTokenLookup(t *testing.T) {
+	origFetch := fetchNativeToken
+	t.Cleanup(func() { fetchNativeToken = origFetch })
+
+	ts := newTestSource(t, func(*http.Request) *http.Response { return answer(http.StatusNotFound, "{}") })
+	ts.migrate()
+	seedBuiltinAccount(t, ts, "a", "a", "a@example.com", "us", "first")
+
+	entered := make(chan context.Context, 1)
+	release := make(chan struct{})
+	fetchNativeToken = func(_ *Source, ctx context.Context, _ string, _ bool) (amcore.Token, error) {
+		entered <- ctx
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return amcore.Token{}, ctx.Err()
+		}
+		return amcore.Token{MusicToken: "first"}, nil
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ts.Played(music.PlayEvent{Action: music.Started, Track: music.Track{ID: "1000", Duration: 10000}})
+	}()
+
+	var lookupCtx context.Context
+	select {
+	case lookupCtx = <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("MediaUserToken lookup never started")
+	}
+
+	ts.resetReporter()
+	select {
+	case <-lookupCtx.Done():
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("resetReporter did not cancel in-progress MediaUserToken lookup")
+	}
+	close(release)
+	<-done
 }

@@ -73,9 +73,15 @@ func (s *Source) usePreparedNativeAccount(a accountEntry, got *preparedNative, w
 	a.Token = ""
 	s.acctMu.Lock()
 	s.updateAccountLocked(a.ID, func(stored *accountEntry) { *stored = a })
+	sf := w.storefront
+	if sf == "" {
+		sf = a.Storefront
+	}
+	s.become(a.choiceID(), sf)
+	s.touchAccountLocked(a.ID)
 	s.setNativeToken(a.ID, got.token.MusicToken)
 	s.acctMu.Unlock()
-	if err := s.activateAccount(a, w.storefront); err != nil {
+	if err := s.configureCurrentEngine(); err != nil {
 		return err
 	}
 	s.storage.set(profileKey, w.profile)
@@ -103,12 +109,5 @@ func (s *Source) renewRefused(ctx context.Context, refused string) bool {
 		s.clearNativeTokenIf(a.ID, refused)
 		return false
 	}
-	s.acctMu.Lock()
-	cur, ok := s.currentAccount()
-	same := ok && cur.ID == a.ID
-	if same {
-		s.setNativeToken(a.ID, tok.MusicToken)
-	}
-	s.acctMu.Unlock()
-	return same
+	return s.setNativeTokenIfCurrent(a.ID, tok.MusicToken)
 }

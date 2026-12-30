@@ -28,8 +28,8 @@ func (s *Source) lyrics(id string) (*music.Lyrics, error) {
 		return nil, nil
 	}
 	language := lyricsLanguage()
-	tok := s.userToken()
-	ttml, err := s.sharedAMPClient().SongLyrics(s.userRefreshContext(s.ctx, tok), tok, sf, id, ampapi.LyricsOptions{
+	tok, acctID, builtin := s.userTokenContext(s.ctx)
+	ttml, err := s.sharedAMPClient().SongLyrics(s.userRefreshContextFor(s.ctx, tok, acctID, builtin), tok, sf, id, ampapi.LyricsOptions{
 		Language: language,
 		Script:   "en-Latn",
 	})

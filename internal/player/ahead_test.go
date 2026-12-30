@@ -15,6 +15,7 @@ import (
 	"github.com/SyngUp/amcore-hiro-go/playback"
 	engine "github.com/SyngUp/amcore-hiro-go/player"
 	"github.com/SyngUp/amcore-hiro-go/player/audio"
+	"github.com/SyngUp/amcore-hiro-go/schedule"
 	"ringo/internal/music"
 )
 
@@ -440,5 +441,41 @@ func TestAheadPrepareUsesStreamAheadContextAndBitRateFormat(t *testing.T) {
 	h.Close()
 	if src.aheadCalls.Load() != 1 || src.fgCalls.Load() != 0 {
 		t.Fatalf("ahead prepare calls: ahead=%d fg=%d, want 1 and 0", src.aheadCalls.Load(), src.fgCalls.Load())
+	}
+}
+
+type observeAheadTransport struct {
+	t     *testing.T
+	calls atomic.Int32
+}
+
+func (o *observeAheadTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	o.calls.Add(1)
+	p, hp := schedule.PriorityFromContext(r.Context())
+	n, hn := schedule.MaxRetriesFromContext(r.Context())
+	if !hp || !hn || p != schedule.BackgroundPriority || n != 0 {
+		o.t.Errorf("ahead media GET context: priority=(%v,%t) maxRetries=(%d,%t), want (BackgroundPriority,true) and (0,true)", p, hp, n, hn)
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// Engine.Prefetch + prepare(ahead=true) must keep BackgroundPriority and
+// MaxRetries(0) on the actual media HTTP GET performed by OpenTrack.
+func TestAheadPreparePropagatesPrefetchContextToMediaGET(t *testing.T) {
+	p, _, baseSrc, q := servedQueue(t, "a", "b")
+	obs := &observeAheadTransport{t: t}
+	p.SetHTTPClient(&http.Client{Transport: obs})
+	src := &aheadAwareSource{served: baseSrc}
+	eng := p.engine()
+	defer eng.Close()
+
+	done := eng.Prefetch(context.Background(), "ahead-media", func(ctx context.Context) (*engine.TrackHandle, error) {
+		return prepare(ctx, eng, src, q[1], "high", "ahead-media", "", true)
+	})
+	if err := <-done; err != nil {
+		t.Fatalf("Prefetch: %v", err)
+	}
+	if obs.calls.Load() == 0 {
+		t.Fatal("observed zero media GET requests during prefetch")
 	}
 }

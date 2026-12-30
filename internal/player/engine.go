@@ -8,6 +8,7 @@ import (
 	"github.com/SyngUp/amcore-hiro-go/playback"
 	engine "github.com/SyngUp/amcore-hiro-go/player"
 	"github.com/SyngUp/amcore-hiro-go/player/audio"
+	"github.com/SyngUp/amcore-hiro-go/schedule"
 
 	"ringo/internal/music"
 )
@@ -104,6 +105,9 @@ func sourceScope(src music.Source, quality string) string {
 func prepare(ctx context.Context, eng *engine.Engine, src music.Source, t music.Track, quality, key, scope string, ahead bool) (*engine.TrackHandle, error) {
 	if src == nil {
 		return nil, errNoSource
+	}
+	if ahead {
+		ctx = schedule.WithPrefetch(ctx)
 	}
 	if !isLiveStream(t, nil) {
 		h, err := eng.OpenTrack(ctx, trackRequest(t, quality, nil, key, scope, ahead))

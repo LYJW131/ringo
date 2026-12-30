@@ -444,6 +444,7 @@ func (s *Source) liked(offset int, ahead bool) (*music.Page, error) {
 
 // likedPage is liked, whose songs are worked out to play if work.
 func (s *Source) likedPage(offset int, ahead, work bool) (*music.Page, error) {
+	owner, gen := s.prefetchEpoch()
 	if _, known := s.favorites(); !known {
 		if _, err := s.libraryPlaylists(ahead); err != nil {
 			return nil, err
@@ -476,7 +477,7 @@ func (s *Source) likedPage(offset int, ahead, work bool) (*music.Page, error) {
 		page = s.applyLikedOverlay(page)
 	}
 	if work {
-		s.prefetch(page.Tracks, nil)
+		s.prefetchFor(page.Tracks, nil, owner, gen)
 	}
 	return page, nil
 }

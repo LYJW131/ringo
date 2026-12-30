@@ -95,6 +95,7 @@ type Source struct {
 	nativeTokMu        sync.RWMutex
 	nativeTokAccountID string
 	nativeTok          string
+	nativeTokGen       uint64
 
 	engineMu  sync.Mutex
 	engine    *amcore.Manager

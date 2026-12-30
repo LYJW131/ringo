@@ -97,10 +97,32 @@ func (s *Source) shown(tracks []music.Track) {
 // listed notes the songs as a list the app may play from, so that playing
 // one works out the ones after it, but works none out now. It answers the
 // songs that play, the run's new ones for a run.
+func (s *Source) prefetchEpoch() (owner string, gen uint64) {
+	owner = s.PlaybackOwner()
+	s.pfMu.Lock()
+	gen = s.pfGen
+	s.pfMu.Unlock()
+	return owner, gen
+}
+
+func (s *Source) samePrefetchEpoch(owner string, gen uint64) bool {
+	if s.PlaybackOwner() != owner {
+		return false
+	}
+	s.pfMu.Lock()
+	same := s.pfGen == gen
+	s.pfMu.Unlock()
+	return same
+}
+
 func (s *Source) listed(tracks []music.Track, r *run) []string {
 	ids := playable(tracks)
 	s.pfMu.Lock()
 	defer s.pfMu.Unlock()
+	return s.listedLocked(ids, r)
+}
+
+func (s *Source) listedLocked(ids []string, r *run) []string {
 	if r == nil {
 		s.note(ids, false)
 		return ids
@@ -207,14 +229,30 @@ func (s *Source) ready(id string) bool {
 }
 
 func (s *Source) prefetch(tracks []music.Track, r *run) {
-	all := s.listed(tracks, r)
+	owner, gen := s.prefetchEpoch()
+	s.prefetchFor(tracks, r, owner, gen)
+}
+
+func (s *Source) prefetchFor(tracks []music.Track, r *run, owner string, gen uint64) {
+	if s.PlaybackOwner() != owner {
+		return
+	}
+	ids := playable(tracks)
+	s.pfMu.Lock()
+	if s.pfGen != gen {
+		s.pfMu.Unlock()
+		return
+	}
+	all := s.listedLocked(ids, r)
+	s.pfMu.Unlock()
+	if s.PlaybackOwner() != owner {
+		return
+	}
 	wrapped := s.throughWrapper()
 	if !wrapped && !s.signedIn() {
 		return
 	}
-	if wrapped || s.signedIn() {
-		s.prepareFirst(all)
-	}
+	s.enqueueFor(all[:min(firstFew, len(all))], owner, gen, true)
 }
 
 // A station's songs come ten at a time, and the app asks for the next ten
@@ -230,16 +268,32 @@ const stationAnew = 2 * time.Hour
 
 // stationSongs is the app given the station's next songs, which it plays after those it has.
 func (s *Source) stationSongs(station string, tracks []music.Track) {
+	owner, gen := s.prefetchEpoch()
+	s.stationSongsFor(station, tracks, owner, gen)
+}
+
+func (s *Source) stationSongsFor(station string, tracks []music.Track, owner string, gen uint64) {
+	if s.PlaybackOwner() != owner {
+		return
+	}
+	ids := playable(tracks)
 	s.pfMu.Lock()
+	if s.pfGen != gen {
+		s.pfMu.Unlock()
+		return
+	}
 	now := s.clk.Now()
 	last, seen := s.stationAt.get(station)
 	start := !seen || now.Sub(last) > stationAnew
 	s.stationAt.set(station, now)
 	s.stationAt.trim(runsMost)
+	fresh := s.listedLocked(ids, &run{key: "station:" + station, start: start})
 	s.pfMu.Unlock()
-	fresh := s.listed(tracks, &run{key: "station:" + station, start: start})
+	if s.PlaybackOwner() != owner {
+		return
+	}
 	if s.throughWrapper() || s.signedIn() {
-		s.enqueue(fresh)
+		s.enqueueFor(fresh, owner, gen, true)
 	}
 }
 

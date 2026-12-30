@@ -427,3 +427,63 @@ func TestMusicStreamSoundCheckViaSDK(t *testing.T) {
 		t.Fatalf("album-only loudness = track(%.2f, %.2f) album(%.2f, %.2f)", albumOnly.Gain, albumOnly.Peak, albumOnly.AlbumGain, albumOnly.AlbumPeak)
 	}
 }
+
+// A delayed stationNext response from account A that arrives after switching to
+// account B must not record hints, lists, or warm tracks under account B.
+func TestDelayedStationNextDoesNotWarmUnderNewAccount(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	warm := make(chan string, 8)
+	var ts *testSource
+	ts = newTestSource(t, func(r *http.Request) *http.Response {
+		if strings.Contains(r.URL.Path, "/next-tracks/") {
+			close(entered)
+			<-release
+			return answer(http.StatusOK, `{"data":[{"id":"7001","type":"songs","attributes":{"name":"Before","audioTraits":["lossless"],"extendedAssetUrls":{"enhancedHls":"https://example.com/7001.m3u8"}}}]}`)
+		}
+		if strings.Contains(r.URL.Path, "/prepare/") {
+			warm <- ts.current() + " " + r.URL.Path
+			return answer(http.StatusOK, `{"sampleRate":44100,"bitDepth":16,"bandwidth":1000000}`)
+		}
+		return answer(http.StatusNotFound, "{}")
+	})
+	ts.migrate()
+	seedBuiltinAccount(t, ts, "a", "a", "a@example.com", "us", "first")
+	ts.storage.set(qualityKey, "lossless")
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := ts.stationNext("ra.100")
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("stationNext completed early: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("stationNext never issued request")
+	}
+
+	b := accountEntry{ID: "b", Selector: "b", Method: SignInMethodBuiltin, Storefront: "jp", AppleID: "b@example.com"}
+	ts.saveAccounts(append(ts.accountList(), b))
+	if err := ts.usePreparedNativeAccount(b, &preparedNative{selector: "b", token: amcore.Token{MusicToken: "second"}}, who{storefront: "jp"}); err != nil {
+		t.Fatal(err)
+	}
+
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("stationNext: %v", err)
+	}
+	ts.clk.settle(t)
+
+	select {
+	case w := <-warm:
+		t.Fatalf("stale station track warmed under new account: %s", w)
+	default:
+	}
+	ts.pfMu.Lock()
+	_, inLists := ts.lists.get("7001")
+	ts.pfMu.Unlock()
+	if inLists {
+		t.Fatal("stale station track polluted new account's prefetch lists")
+	}
+}

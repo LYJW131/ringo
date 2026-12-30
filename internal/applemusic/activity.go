@@ -212,7 +212,11 @@ func (s *Source) Flush(d time.Duration) {
 // lengthOf is a song's length, from the catalog, for one the app plays
 // without listing it first, as after a restart.
 func (s *Source) lengthOf(id string) int64 {
-	b, err := s.catalog("/songs/"+id, nil)
+	return s.lengthOfContext(s.ctx, id)
+}
+
+func (s *Source) lengthOfContext(ctx context.Context, id string) int64 {
+	b, err := s.catalogContext(ctx, "/songs/"+id, nil)
 	if err != nil {
 		return 0
 	}
@@ -253,7 +257,7 @@ func (s *Source) newReporter(owner string) (*activity.Reporter, context.CancelFu
 			if err := ctx.Err(); err != nil {
 				return "", err
 			}
-			return s.developerToken(false)
+			return s.developerTokenContext(ctx, false)
 		},
 		MediaUserToken: func(ctx context.Context) (string, error) {
 			if err := ctx.Err(); err != nil {
@@ -262,7 +266,7 @@ func (s *Source) newReporter(owner string) (*activity.Reporter, context.CancelFu
 			if s.PlaybackOwner() != owner {
 				return "", amsdk.ErrStaleAccount
 			}
-			token := s.userToken()
+			token, _, _ := s.userTokenContext(ctx)
 			if err := ctx.Err(); err != nil {
 				return "", err
 			}
@@ -278,7 +282,7 @@ func (s *Source) newReporter(owner string) (*activity.Reporter, context.CancelFu
 			if s.PlaybackOwner() != owner {
 				return "", amsdk.ErrStaleAccount
 			}
-			return s.storefront()
+			return s.storefrontContext(ctx)
 		},
 		Enabled: func() bool {
 			return repCtx.Err() == nil && s.reporting() && s.PlaybackOwner() == owner
@@ -287,7 +291,7 @@ func (s *Source) newReporter(owner string) (*activity.Reporter, context.CancelFu
 			if ctx.Err() != nil {
 				return 0
 			}
-			return time.Duration(s.lengthOf(id)) * time.Millisecond
+			return time.Duration(s.lengthOfContext(ctx, id)) * time.Millisecond
 		},
 		OnError: func(err error) {
 			if errors.Is(err, context.Canceled) || repCtx.Err() != nil {

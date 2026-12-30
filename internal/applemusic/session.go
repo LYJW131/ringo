@@ -95,8 +95,21 @@ func (s *Source) sharedAMPClient() *ampapi.Client {
 }
 
 func (s *Source) developerToken(fresh bool) (string, error) {
+	return s.developerTokenContext(s.ctx, fresh)
+}
+
+func (s *Source) developerTokenContext(ctx context.Context, fresh bool) (string, error) {
+	if ctx == nil {
+		ctx = s.ctx
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	s.devMu.Lock()
 	defer s.devMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	amp := s.sharedAMPClient()
 	prev := s.lastDevToken
 	if !fresh && prev != "" {
@@ -109,12 +122,12 @@ func (s *Source) developerToken(fresh bool) (string, error) {
 		err error
 	)
 	if fresh {
-		tok, err = amp.RefreshDeveloperToken(s.ctx, prev)
+		tok, err = amp.RefreshDeveloperToken(ctx, prev)
 	} else {
-		tok, err = amp.DeveloperToken(s.ctx)
+		tok, err = amp.DeveloperToken(ctx)
 		if err == nil && tok != "" {
 			if exp, ok := ampapi.ParseJWTExpiry(tok); ok && !exp.After(s.clk.Now().Add(devTokenLeeway)) {
-				tok, err = amp.RefreshDeveloperToken(s.ctx, tok)
+				tok, err = amp.RefreshDeveloperToken(ctx, tok)
 			}
 		}
 	}
@@ -135,6 +148,7 @@ func (s *Source) setNativeToken(accountID, token string) {
 	s.nativeTokMu.Lock()
 	s.nativeTokAccountID = accountID
 	s.nativeTok = token
+	s.nativeTokGen++
 	s.nativeTokMu.Unlock()
 }
 
@@ -142,6 +156,7 @@ func (s *Source) clearNativeToken() {
 	s.nativeTokMu.Lock()
 	s.nativeTokAccountID = ""
 	s.nativeTok = ""
+	s.nativeTokGen++
 	s.nativeTokMu.Unlock()
 }
 
@@ -150,8 +165,48 @@ func (s *Source) clearNativeTokenIf(accountID, refused string) {
 	if s.nativeTokAccountID == accountID && s.nativeTok == refused {
 		s.nativeTokAccountID = ""
 		s.nativeTok = ""
+		s.nativeTokGen++
 	}
 	s.nativeTokMu.Unlock()
+}
+
+func (s *Source) nativeTokenGen() uint64 {
+	s.nativeTokMu.RLock()
+	gen := s.nativeTokGen
+	s.nativeTokMu.RUnlock()
+	return gen
+}
+
+func (s *Source) setNativeTokenIfCurrent(accountID, token string) bool {
+	s.nativeTokMu.Lock()
+	defer s.nativeTokMu.Unlock()
+	cur, ok := s.currentAccount()
+	if !ok || cur.ID != accountID {
+		return false
+	}
+	if s.nativeTokAccountID != "" && s.nativeTokAccountID != accountID {
+		return false
+	}
+	s.nativeTokAccountID = accountID
+	s.nativeTok = token
+	s.nativeTokGen++
+	return true
+}
+
+func (s *Source) setNativeTokenIfGeneration(accountID string, wantGen uint64, token string) bool {
+	s.nativeTokMu.Lock()
+	defer s.nativeTokMu.Unlock()
+	if s.nativeTokGen != wantGen {
+		return false
+	}
+	cur, ok := s.currentAccount()
+	if !ok || cur.ID != accountID {
+		return false
+	}
+	s.nativeTokAccountID = accountID
+	s.nativeTok = token
+	s.nativeTokGen++
+	return true
 }
 
 func (s *Source) cachedNativeToken(accountID string) string {
@@ -199,22 +254,42 @@ func (s *Source) isNativeAccountLocked(a accountEntry) bool {
 }
 
 func (s *Source) userToken() string {
-	if a, ok := s.currentAccount(); ok && a.Method == SignInMethodBuiltin {
+	tok, _, _ := s.userTokenContext(s.ctx)
+	return tok
+}
+
+// userTokenContext returns the current account's media-user-token paired with
+// the snapshotted account identity. Token cache writebacks are guarded by both
+// current account identity and token generation so a slow lookup from a
+// previous account can never overwrite a newly switched account's token cache.
+func (s *Source) userTokenContext(ctx context.Context) (token, accountID string, builtin bool) {
+	if ctx == nil {
+		ctx = s.ctx
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return "", "", false
+	}
+	gen := s.nativeTokenGen()
+	a, ok := s.currentAccount()
+	if ok && a.Method == SignInMethodBuiltin {
 		sel := firstNonEmptyString(a.Selector, a.AppleID)
 		if sel != "" {
-			if tok, err := fetchNativeToken(s, s.ctx, sel, false); err == nil && tok.MusicToken != "" {
-				s.setNativeToken(a.ID, tok.MusicToken)
-				return tok.MusicToken
+			if tok, err := fetchNativeToken(s, ctx, sel, false); err == nil && tok.MusicToken != "" {
+				s.setNativeTokenIfGeneration(a.ID, gen, tok.MusicToken)
+				return tok.MusicToken, a.ID, true
+			}
+			if ctx != nil && ctx.Err() != nil {
+				return "", a.ID, true
 			}
 		}
 		if tok := s.cachedNativeToken(a.ID); tok != "" {
-			return tok
+			return tok, a.ID, true
 		}
 		// Read-only fallback for pre-migration storage snapshots that have not
 		// yet been backed by an on-disk amcore session.
-		return s.storage.getString(userTokenKey)
+		return s.storage.getString(userTokenKey), a.ID, true
 	}
-	return s.storage.getString(userTokenKey)
+	return s.storage.getString(userTokenKey), a.ID, false
 }
 
 func (s *Source) signedIn() bool {

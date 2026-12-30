@@ -244,6 +244,9 @@ func (s *Source) stream(ctx context.Context, id, quality string, ahead bool) (*m
 		return nil, fail("unavailable", i18n.T("Apple Music won't play this song"))
 	}
 	if !s.signedIn() {
+		if a, ok := s.currentAccount(); ok && s.isNativeAccountLocked(a) {
+			return nil, nativeError(amcore.ErrCredentialLocked)
+		}
 		return nil, fail("signIn", "")
 	}
 	if !ahead && !isRadioID(id) && quality != s.wantedQuality() {
