@@ -249,7 +249,7 @@ func TestHiResReusesCachedLosslessWhenNoHiRes(t *testing.T) {
 	p.Source = &losslessFallbackSource{src, "acct-1"}
 
 	for round := range 2 {
-		h, err := prepare(t.Context(), p.engine(), p.Source, q[1], "hires", "b-"+strconv.Itoa(round), "acct-1")
+		h, err := prepare(t.Context(), p.engine(), p.Source, q[1], "hires", "b-"+strconv.Itoa(round), "acct-1", false)
 		if err != nil {
 			t.Fatalf("round %d prepare: %v", round, err)
 		}
@@ -385,5 +385,60 @@ func TestInterruptedQueueRetriesTheSameSong(t *testing.T) {
 	p.interrupted(engine.ErrorEvent{Token: old, TrackID: "a"})
 	if !p.Playing() || p.Current().ID != "a" || p.Position() < pos || p.Err() != "" || p.activation == old {
 		t.Fatalf("retry %q position %v playing %v error %q", p.Current().ID, p.Position(), p.Playing(), p.Err())
+	}
+}
+
+type aheadAwareSource struct {
+	*served
+	aheadCalls atomic.Int32
+	fgCalls    atomic.Int32
+}
+
+func (s *aheadAwareSource) StreamContext(_ context.Context, id, q string) (*music.Stream, error) {
+	s.fgCalls.Add(1)
+	return s.served.Stream(id, q)
+}
+
+func (s *aheadAwareSource) StreamAheadContext(_ context.Context, id, q string) (*music.Stream, error) {
+	s.aheadCalls.Add(1)
+	return s.served.Stream(id, q)
+}
+
+// Speculative preparation uses StreamAheadContext with retries disabled while
+// trackRequest preserves BitRate in Format for SignalPath reporting.
+func TestAheadPrepareUsesStreamAheadContextAndBitRateFormat(t *testing.T) {
+	refresh := func(context.Context) (*playback.Stream, error) { return nil, nil }
+	st := &music.Stream{
+		URL:        "http://127.0.0.1/s/song/1",
+		Type:       "m4a",
+		Codec:      "aac",
+		SampleRate: 44100,
+		BitRate:    256000,
+		Refresh:    refresh,
+	}
+	fgReq := trackRequest(music.Track{ID: "1"}, "high", st, "k1", "scope", false)
+	if fgReq.Format.BitRate != 256000 {
+		t.Fatalf("foreground Format.BitRate = %d, want 256000", fgReq.Format.BitRate)
+	}
+	if fgReq.Recovery.Retries != 0 || fgReq.Recovery.Refresh == nil {
+		t.Fatalf("foreground Recovery = %+v, want default retries with Refresh", fgReq.Recovery)
+	}
+	aheadReq := trackRequest(music.Track{ID: "1"}, "high", st, "k2", "scope", true)
+	if aheadReq.Format.BitRate != 256000 {
+		t.Fatalf("ahead Format.BitRate = %d, want 256000", aheadReq.Format.BitRate)
+	}
+	if aheadReq.Recovery.Retries != -1 || aheadReq.Recovery.Refresh != nil {
+		t.Fatalf("ahead Recovery = %+v, want Retries=-1 and Refresh=nil", aheadReq.Recovery)
+	}
+
+	p, _, baseSrc, q := servedQueue(t, "a", "b")
+	src := &aheadAwareSource{served: baseSrc}
+	h, err := prepare(t.Context(), p.engine(), src, q[1], "high", "ahead-b", "", true)
+	if err != nil {
+		t.Fatalf("prepare(ahead=true): %v", err)
+	}
+	h.Close()
+	if src.aheadCalls.Load() != 1 || src.fgCalls.Load() != 0 {
+		t.Fatalf("ahead prepare calls: ahead=%d fg=%d, want 1 and 0", src.aheadCalls.Load(), src.fgCalls.Load())
 	}
 }

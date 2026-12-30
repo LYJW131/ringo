@@ -144,11 +144,12 @@ type Source struct {
 	coverSem         chan struct{}
 	coverSaved       int
 
-	playbackMu    sync.Mutex
-	playbackR     *amsdk.Session
-	audioHints    amplayback.HintStore
-	qualityPolicy amplayback.QualityPolicy
-	videoCache    videoMasterCache
+	playbackMu     sync.Mutex
+	playbackR      *amsdk.Session
+	playbackCancel context.CancelFunc
+	audioHints     amplayback.HintStore
+	qualityPolicy  amplayback.QualityPolicy
+	videoCache     videoMasterCache
 
 	qualityMu sync.Mutex
 	quality   *string
@@ -161,6 +162,9 @@ type Source struct {
 	queue     []string
 	pumping   bool
 	startedAt []time.Time
+	pfGen     uint64
+	pfOwner   string
+	pfCancel  context.CancelFunc
 
 	sfMu      sync.Mutex
 	sfMissing map[string]bool
@@ -169,9 +173,10 @@ type Source struct {
 	subscribed *bool
 
 	// reporter is the shared play-activity state machine and sender.
-	reporterMu    sync.Mutex
-	reporterOwner string
-	reporter      *activity.Reporter
+	reporterMu     sync.Mutex
+	reporterOwner  string
+	reporter       *activity.Reporter
+	reporterCancel context.CancelFunc
 }
 
 var (
@@ -233,6 +238,8 @@ func New(o Options) *Source {
 // little for it to end.
 func (s *Source) Close() {
 	s.stopWarming()
+	s.resetPrefetch()
+	s.resetReporter()
 	s.coverMu.Lock()
 	if s.coverNotifyTimer != nil {
 		s.coverNotifyTimer.Stop()
@@ -266,6 +273,9 @@ func (s *Source) Setting(key string) string { return s.settings.getString(key) }
 // rest is read as it's used.
 func (s *Source) SetSetting(key, value string) error {
 	s.settings.set(key, value)
+	if key == "listeningHistory" && !s.reporting() {
+		s.resetReporter()
+	}
 	defer s.asked(true)()
 	return nil
 }
@@ -467,12 +477,20 @@ func (s *Source) Stream(id, quality string) (*music.Stream, error) {
 	return s.StreamContext(s.ctx, id, quality)
 }
 
-// StreamContext lets a queue change cancel a speculative resolution.
+// StreamContext lets a queue change cancel a foreground resolution.
 func (s *Source) StreamContext(ctx context.Context, id, quality string) (*music.Stream, error) {
 	defer s.asked(false)()
 	// After the quality asked for is noted, which says how the songs coming up play.
 	defer s.playing(id)
-	return s.stream(ctx, id, quality)
+	return s.stream(ctx, id, quality, false)
+}
+
+// StreamAheadContext resolves a speculative next-track stream without mutating
+// the preferred quality, triggering browse-ahead prefetch, or attaching a
+// foreground refresh callback.
+func (s *Source) StreamAheadContext(ctx context.Context, id, quality string) (*music.Stream, error) {
+	defer s.asked(false)()
+	return s.stream(ctx, id, quality, true)
 }
 
 func (s *Source) RenamePlaylist(id, name string) error {

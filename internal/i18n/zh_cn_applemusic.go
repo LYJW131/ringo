@@ -4,11 +4,7 @@ package i18n
 var appleMusicChinese = map[string]string{
 
 	"Apple Music didn't accept the sign-in. Sign in again.": "Apple Music 不接受当前登录，请重新登录。",
-	"Apple Music didn't sign you in":                        "Apple Music 没有完成登录",
 	"Apple Music doesn't have this":                         "Apple Music 上没有这个内容",
-	"Apple Music has no AAC of this song":                   "Apple Music 没有这首歌的 AAC 音轨",
-	"Apple Music sent no key for this song":                 "Apple Music 没有给出这首歌的密钥",
-	"Apple Music sent no license":                           "Apple Music 没有返回许可证",
 	"Apple Music won't play this song":                      "Apple Music 无法播放这首歌",
 	"Artists|Apple Music":                                   "艺人",
 	"Charts":                                                "排行榜",

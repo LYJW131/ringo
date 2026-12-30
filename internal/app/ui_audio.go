@@ -126,13 +126,20 @@ func describePath(path engine.SignalPath) string {
 		}
 		return strconv.FormatFloat(float64(hz)/1000, 'f', -1, 64) + " kHz"
 	}
-	src := strings.ToUpper(path.Source.Codec)
+	var parts []string
+	if codec := strings.ToUpper(path.Source.Codec); codec != "" {
+		parts = append(parts, codec)
+	}
 	if path.Source.BitDepth > 0 {
-		src += " " + Tf("%d-bit", path.Source.BitDepth)
+		parts = append(parts, Tf("%d-bit", path.Source.BitDepth))
 	}
 	if path.Source.SampleRate > 0 {
-		src += " " + rate(path.Source.SampleRate)
+		parts = append(parts, rate(path.Source.SampleRate))
 	}
+	if kbps := path.Source.BitRate / 1000; kbps > 0 {
+		parts = append(parts, Tf("%d kbps", kbps))
+	}
+	src := strings.Join(parts, " ")
 	if src == "" {
 		src = "—"
 	}

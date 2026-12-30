@@ -3,8 +3,10 @@ package applemusic
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"regexp"
 	"strings"
 	"time"
@@ -26,19 +28,40 @@ func (s *Source) reporting() bool {
 	return !offWords.MatchString(strings.TrimSpace(s.Setting("listeningHistory")))
 }
 
+// resetReporter cancels the active play-activity reporter context and clears
+// the binding so opt-out, account switch, or shutdown immediately stops queued
+// and in-flight play-activity posts.
+func (s *Source) resetReporter() {
+	s.reporterMu.Lock()
+	cancel := s.reporterCancel
+	s.reporter = nil
+	s.reporterCancel = nil
+	s.reporterOwner = ""
+	s.reporterMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
 // noteDuration notes a song's length, from the pages it was listed on, as
 // the app's word that it plays may come without one.
 func (s *Source) noteDuration(id string, ms int64) {
 	if s.storage == nil || ms <= 0 || id == "" {
 		return
 	}
+	owner := s.PlaybackOwner()
+	var oldCancel context.CancelFunc
 	s.reporterMu.Lock()
-	if s.reporter == nil {
-		s.reporterOwner = s.PlaybackOwner()
-		s.reporter = s.newReporter(s.reporterOwner)
+	if s.reporter == nil || owner != s.reporterOwner {
+		oldCancel = s.reporterCancel
+		s.reporterOwner = owner
+		s.reporter, s.reporterCancel = s.newReporter(owner)
 	}
 	r := s.reporter
 	s.reporterMu.Unlock()
+	if oldCancel != nil {
+		oldCancel()
+	}
 	r.NoteDuration(id, time.Duration(ms)*time.Millisecond)
 }
 
@@ -111,13 +134,18 @@ func activityRepeat(r music.RepeatMode) int {
 // answers at once: Apple is told in the background, in order.
 func (s *Source) Played(ev music.PlayEvent) {
 	owner := s.PlaybackOwner()
+	var oldCancel context.CancelFunc
 	s.reporterMu.Lock()
 	if s.reporter == nil || owner != s.reporterOwner {
+		oldCancel = s.reporterCancel
 		s.reporterOwner = owner
-		s.reporter = s.newReporter(owner)
+		s.reporter, s.reporterCancel = s.newReporter(owner)
 	}
 	r := s.reporter
 	s.reporterMu.Unlock()
+	if oldCancel != nil {
+		oldCancel()
+	}
 	r.NoteDuration(ev.Track.ID, time.Duration(ev.Track.Duration)*time.Millisecond)
 	song := activity.Song{
 		ID:        ev.Track.ID,
@@ -197,40 +225,77 @@ func (s *Source) lengthOf(id string) int64 {
 	return ms
 }
 
+func (s *Source) activityHTTPClient() *http.Client {
+	var transport http.RoundTripper
+	if s.client != nil {
+		transport = s.client.Transport
+	}
+	return &http.Client{
+		Transport: transport,
+		Timeout:   30 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
 // newReporter makes the shared reporter. It is a method so tests can replace
 // the source's transport, endpoints and clock before the first event.
-func (s *Source) newReporter(owner string) *activity.Reporter {
-	return activity.New(activity.Config{
-		HTTPClient:   s.client,
+func (s *Source) newReporter(owner string) (*activity.Reporter, context.CancelFunc) {
+	repCtx, repCancel := context.WithCancel(s.ctx)
+	r := activity.NewWithContext(repCtx, activity.Config{
+		Endpoint:     s.activityURL,
+		HTTPClient:   s.activityHTTPClient(),
 		UserAgent:    userAgent,
 		WebURL:       s.web,
 		BuildVersion: s.webBuild,
-		DeveloperToken: func(context.Context) (string, error) {
+		DeveloperToken: func(ctx context.Context) (string, error) {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
 			return s.developerToken(false)
 		},
-		MediaUserToken: func(context.Context) (string, error) {
+		MediaUserToken: func(ctx context.Context) (string, error) {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
 			if s.PlaybackOwner() != owner {
 				return "", amsdk.ErrStaleAccount
 			}
 			token := s.userToken()
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
 			if s.PlaybackOwner() != owner {
 				return "", amsdk.ErrStaleAccount
 			}
 			return token, nil
 		},
-		Storefront: func(context.Context) (string, error) {
+		Storefront: func(ctx context.Context) (string, error) {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
 			if s.PlaybackOwner() != owner {
 				return "", amsdk.ErrStaleAccount
 			}
 			return s.storefront()
 		},
-		Enabled: func() bool { return s.reporting() && s.PlaybackOwner() == owner },
-		Duration: func(_ context.Context, id string) time.Duration {
+		Enabled: func() bool {
+			return repCtx.Err() == nil && s.reporting() && s.PlaybackOwner() == owner
+		},
+		Duration: func(ctx context.Context, id string) time.Duration {
+			if ctx.Err() != nil {
+				return 0
+			}
 			return time.Duration(s.lengthOf(id)) * time.Millisecond
 		},
 		OnError: func(err error) {
+			if errors.Is(err, context.Canceled) || repCtx.Err() != nil {
+				return
+			}
 			log.Printf("Apple Music: reporting a play: %v", err)
 		},
 		Now: s.clk.Now,
 	})
+	return r, repCancel
 }

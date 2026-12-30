@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/SyngUp/amcore-hiro-go/schedule"
 	"ringo/internal/music"
 )
 
@@ -129,18 +130,23 @@ func (s *Source) playing(id string) {
 	if !s.throughWrapper() {
 		return
 	}
+	owner := s.PlaybackOwner()
 	s.pfMu.Lock()
+	gen := s.pfGen
 	list, ok := s.lists.get(id)
 	s.pfMu.Unlock()
 	if !ok {
 		return
 	}
 	at := slices.Index(list.ids, id)
+	if at < 0 {
+		return
+	}
 	next := slices.Clone(list.ids[at+1 : min(at+1+comingUp, len(list.ids))])
 	if !slices.ContainsFunc(next[:min(soon, len(next))], func(id string) bool { return !s.ready(id) }) {
 		return
 	}
-	s.spawn(func() { s.enqueue(next) })
+	s.spawn(func() { s.enqueueFor(next, owner, gen, true) })
 }
 
 func (s *Source) warm() {
@@ -241,7 +247,41 @@ func (s *Source) prepareFirst(all []string) {
 	s.enqueue(all[:min(firstFew, len(all))])
 }
 
+// resetPrefetch aborts any sleeping or in-flight browse-ahead worker and drops
+// queued tracks and page lists so an account switch never warms the previous
+// account's catalog items.
+func (s *Source) resetPrefetch() {
+	s.pfMu.Lock()
+	s.pfGen++
+	cancel := s.pfCancel
+	s.pfCancel = nil
+	s.pfOwner = ""
+	s.queue = nil
+	s.pumping = false
+	s.startedAt = nil
+	if s.lists != nil {
+		s.lists.clear()
+	}
+	if s.runs != nil {
+		s.runs.clear()
+	}
+	if s.stationAt != nil {
+		s.stationAt.clear()
+	}
+	s.pfMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
 func (s *Source) enqueue(songs []string) {
+	s.enqueueFor(songs, s.PlaybackOwner(), 0, false)
+}
+
+func (s *Source) enqueueFor(songs []string, owner string, wantGen uint64, checkGen bool) {
+	if s.ctx.Err() != nil {
+		return
+	}
 	var ids []string
 	for _, id := range songs {
 		if !s.ready(id) {
@@ -251,8 +291,26 @@ func (s *Source) enqueue(songs []string) {
 	if len(ids) == 0 {
 		return
 	}
+	currentOwner := s.PlaybackOwner()
+	if currentOwner != owner {
+		return
+	}
+	var oldCancel context.CancelFunc
+	var spawnFn func()
 	s.pfMu.Lock()
-	defer s.pfMu.Unlock()
+	if checkGen && s.pfGen != wantGen {
+		s.pfMu.Unlock()
+		return
+	}
+	if s.pfOwner != "" && s.pfOwner != currentOwner {
+		s.pfGen++
+		oldCancel = s.pfCancel
+		s.pfCancel = nil
+		s.queue = nil
+		s.startedAt = nil
+		s.pumping = false
+	}
+	s.pfOwner = currentOwner
 	// The songs asked for last come first; what's left of older ones waits behind.
 	queue := slices.Clone(ids)
 	for _, id := range s.queue {
@@ -263,15 +321,41 @@ func (s *Source) enqueue(songs []string) {
 	s.queue = queue[:min(queuedMost, len(queue))]
 	if !s.pumping {
 		s.pumping = true
-		s.spawn(s.pump)
+		pumpCtx, pumpCancel := context.WithCancel(s.ctx)
+		s.pfCancel = pumpCancel
+		gen := s.pfGen
+		spawnFn = func() {
+			defer pumpCancel()
+			s.pump(pumpCtx, gen, currentOwner)
+		}
+	}
+	s.pfMu.Unlock()
+	if oldCancel != nil {
+		oldCancel()
+	}
+	if spawnFn != nil {
+		s.spawn(spawnFn)
 	}
 }
 
-func (s *Source) pump() {
-	for {
+func (s *Source) pump(pumpCtx context.Context, gen uint64, owner string) {
+	exit := func() {
 		s.pfMu.Lock()
-		if len(s.queue) == 0 || s.ctx.Err() != nil {
+		if s.pfGen == gen {
 			s.pumping = false
+		}
+		s.pfMu.Unlock()
+	}
+	for {
+		if pumpCtx.Err() != nil || s.PlaybackOwner() != owner {
+			exit()
+			return
+		}
+		s.pfMu.Lock()
+		if s.pfGen != gen || pumpCtx.Err() != nil || len(s.queue) == 0 {
+			if s.pfGen == gen {
+				s.pumping = false
+			}
 			s.pfMu.Unlock()
 			return
 		}
@@ -282,7 +366,15 @@ func (s *Source) pump() {
 			continue
 		}
 		for {
+			if pumpCtx.Err() != nil || s.PlaybackOwner() != owner {
+				exit()
+				return
+			}
 			s.pfMu.Lock()
+			if s.pfGen != gen {
+				s.pfMu.Unlock()
+				return
+			}
 			now := s.clk.Now()
 			for len(s.startedAt) > 0 && now.Sub(s.startedAt[0]) >= time.Minute {
 				s.startedAt = s.startedAt[1:]
@@ -293,26 +385,52 @@ func (s *Source) pump() {
 			}
 			wait := s.startedAt[0].Add(time.Minute).Sub(now)
 			s.pfMu.Unlock()
-			s.sleep(wait)
-			if s.ctx.Err() != nil {
-				break
+			s.clk.Sleep(pumpCtx, wait)
+			if pumpCtx.Err() != nil {
+				exit()
+				return
 			}
+		}
+		if pumpCtx.Err() != nil || s.PlaybackOwner() != owner {
+			exit()
+			return
 		}
 		if s.ready(id) {
 			continue
 		}
 		s.pfMu.Lock()
+		if s.pfGen != gen || pumpCtx.Err() != nil {
+			if s.pfGen == gen {
+				s.pumping = false
+			}
+			s.pfMu.Unlock()
+			return
+		}
 		s.startedAt = append(s.startedAt, s.clk.Now())
 		s.pfMu.Unlock()
+		if s.PlaybackOwner() != owner {
+			exit()
+			return
+		}
 		quality := s.wantedQuality()
 		if quality == "" {
 			quality = "high"
 		}
 		if s.throughWrapper() || s.signedIn() {
 			if r, err := s.playbackSession(); err == nil {
+				if pumpCtx.Err() != nil || s.PlaybackOwner() != owner {
+					exit()
+					return
+				}
+				s.pfMu.Lock()
+				stale := s.pfGen != gen
+				s.pfMu.Unlock()
+				if stale {
+					return
+				}
 				req := playbackRequest(id, quality, true)
 				req.Policy = s.currentPolicy()
-				warmCtx, cancel := context.WithTimeout(s.ctx, warmTimeout)
+				warmCtx, cancel := context.WithTimeout(schedule.WithPrefetch(pumpCtx), warmTimeout)
 				_ = r.Warm(warmCtx, req)
 				cancel()
 			}

@@ -60,8 +60,9 @@ func isLiveStream(t music.Track, st *music.Stream) bool {
 // trackRequest converts what Ringo's source resolved into the engine's open
 // request. Ringo has no per-request headers; the source's loopback serves the
 // stream it resolved. Live radio streams leave Quality empty so the engine
-// streams them continuously without writing them to the song cache.
-func trackRequest(t music.Track, quality string, st *music.Stream, key, scope string) engine.TrackRequest {
+// streams them continuously without writing them to the song cache. Speculative
+// prefetch (ahead=true) disables extra media retries and foreground refresh.
+func trackRequest(t music.Track, quality string, st *music.Stream, key, scope string, ahead bool) engine.TrackRequest {
 	var recovery engine.Recovery
 	format := engine.Format{}
 	var info *engine.StreamInfo
@@ -73,10 +74,13 @@ func trackRequest(t music.Track, quality string, st *music.Stream, key, scope st
 		format.Codec = st.Codec
 		format.SampleRate = st.SampleRate
 		format.BitDepth = st.BitDepth
+		format.BitRate = st.BitRate
 	}
 	reqQuality := quality
 	if isLiveStream(t, st) {
 		reqQuality = ""
+		recovery = engine.Recovery{Retries: -1}
+	} else if ahead {
 		recovery = engine.Recovery{Retries: -1}
 	}
 	return engine.TrackRequest{
@@ -95,20 +99,33 @@ func sourceScope(src music.Source, quality string) string {
 }
 
 // prepare opens a kept song without asking the network for another URL.
-// A song being prepared ahead follows exactly the same route.
-func prepare(ctx context.Context, eng *engine.Engine, src music.Source, t music.Track, quality, key, scope string) (*engine.TrackHandle, error) {
+// A song being prepared ahead follows the same cache-first route, but resolves
+// speculatively with zero extra retries and no foreground refresh callback.
+func prepare(ctx context.Context, eng *engine.Engine, src music.Source, t music.Track, quality, key, scope string, ahead bool) (*engine.TrackHandle, error) {
 	if src == nil {
 		return nil, errNoSource
 	}
 	if !isLiveStream(t, nil) {
-		h, err := eng.OpenTrack(ctx, trackRequest(t, quality, nil, key, scope))
+		h, err := eng.OpenTrack(ctx, trackRequest(t, quality, nil, key, scope, ahead))
 		if !errors.Is(err, engine.ErrCacheMiss) {
 			return h, err
 		}
 	}
 	var st *music.Stream
 	var err error
-	if source, ok := src.(interface {
+	if ahead {
+		if source, ok := src.(interface {
+			StreamAheadContext(context.Context, string, string) (*music.Stream, error)
+		}); ok {
+			st, err = source.StreamAheadContext(ctx, t.ID, quality)
+		} else if source, ok := src.(interface {
+			StreamContext(context.Context, string, string) (*music.Stream, error)
+		}); ok {
+			st, err = source.StreamContext(ctx, t.ID, quality)
+		} else {
+			st, err = src.Stream(t.ID, quality)
+		}
+	} else if source, ok := src.(interface {
 		StreamContext(context.Context, string, string) (*music.Stream, error)
 	}); ok {
 		st, err = source.StreamContext(ctx, t.ID, quality)
@@ -124,7 +141,7 @@ func prepare(ctx context.Context, eng *engine.Engine, src music.Source, t music.
 	if st.CacheScope != scope || scope != sourceScope(src, quality) {
 		return nil, context.Canceled
 	}
-	return eng.OpenTrack(ctx, trackRequest(t, quality, st, key, scope))
+	return eng.OpenTrack(ctx, trackRequest(t, quality, st, key, scope, ahead))
 }
 
 func playbackOwner(src music.Source) string {

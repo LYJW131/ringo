@@ -142,40 +142,53 @@ func (s *Source) hasWrapper() bool { return s.HasWrapper() }
 
 // nativeError maps amcore sentinel errors into user-facing localized errors.
 func nativeError(err error) error {
+	mapped, _ := mapNativeError(err)
+	return mapped
+}
+
+func mapNativeError(err error) (error, bool) {
 	if err == nil {
-		return nil
+		return nil, false
 	}
 	switch {
 	case errors.Is(err, amcore.ErrCredentialLocked), errors.Is(err, amcore.ErrCredentialCorrupt):
-		return music.Fail(music.ErrAccountLocked, i18n.T("This account's stored credentials are locked and can't be unlocked by this device's keychain. Reset the account and sign in again."))
+		return music.Fail(music.ErrAccountLocked, i18n.T("This account's stored credentials are locked and can't be unlocked by this device's keychain. Reset the account and sign in again.")), true
 	case errors.Is(err, amcore.ErrAccountExists):
-		return music.Fail(music.ErrAccountExists, i18n.T("This account is already added in Ringo."))
+		return music.Fail(music.ErrAccountExists, i18n.T("This account is already added in Ringo.")), true
 	case errors.Is(err, amcore.ErrSessionExpired):
-		return fail("signIn", i18n.T("Your Apple ID session expired. Sign in again."))
+		return fail("signIn", i18n.T("Your Apple ID session expired. Sign in again.")), true
 	case errors.Is(err, amcore.ErrReauthRequired):
-		return fail("reauth", i18n.T("Apple requires a fresh Apple ID sign-in before viewing or unbinding authorized devices. Normal playback is unaffected — sign in again to continue."))
+		return fail("reauth", i18n.T("Apple requires a fresh Apple ID sign-in before viewing or unbinding authorized devices. Normal playback is unaffected — sign in again to continue.")), true
 	case errors.Is(err, amcore.ErrDeviceLimitReached):
-		return fail("deviceLimit", i18n.T("This Apple ID reached Apple's 10-device limit (3058). Open Manage Devices in Account settings to unbind an old device."))
+		return fail("deviceLimit", i18n.T("This Apple ID reached Apple's 10-device limit (3058). Open Manage Devices in Account settings to unbind an old device.")), true
 	case errors.Is(err, amcore.ErrInvalidTwoStepCode):
-		return fail("signIn", i18n.T("Invalid verification code. Try again."))
+		return fail("signIn", i18n.T("Invalid verification code. Try again.")), true
 	case errors.Is(err, amcore.ErrLoginSessionNotFound):
-		return fail("signIn", i18n.T("The verification session expired. Click Sign In to start again."))
+		return fail("signIn", i18n.T("The verification session expired. Click Sign In to start again.")), true
 	case errors.Is(err, amcore.ErrLoginSessionBusy):
-		return fail("signIn", i18n.T("Sign-in is already in progress. Try again in a moment."))
+		return fail("signIn", i18n.T("Sign-in is already in progress. Try again in a moment.")), true
 	case errors.Is(err, amcore.ErrAccountLimit):
-		return fail("setup", i18n.T("You've reached the maximum number of signed-in Apple IDs."))
+		return fail("setup", i18n.T("You've reached the maximum number of signed-in Apple IDs.")), true
 	case errors.Is(err, amcore.ErrSubscriptionInactive):
-		return fail("unavailable", i18n.T("This Apple ID doesn't have an active Apple Music subscription."))
+		return fail("unavailable", i18n.T("This Apple ID doesn't have an active Apple Music subscription.")), true
 	case errors.Is(err, amcore.ErrRegionalUnavailable):
-		return fail("unavailable", i18n.T("This song isn't available in your country or region"))
+		return fail("unavailable", i18n.T("This song isn't available in your country or region")), true
 	case errors.Is(err, amcore.ErrCredentialsUnusable):
-		return fail("setup", i18n.T("Enter your Apple ID and password"))
+		return fail("setup", i18n.T("Enter your Apple ID and password")), true
 	case errors.Is(err, amcore.ErrAuthenticationFailed):
-		return fail("signIn", err.Error())
+		return fail("signIn", err.Error()), true
 	case errors.Is(err, amcore.ErrNoAccount), errors.Is(err, amcore.ErrAccountNotFound):
-		return fail("signIn", i18n.T("Sign in with your Apple ID again."))
+		return fail("signIn", i18n.T("Sign in with your Apple ID again.")), true
 	}
-	return err
+	switch amcore.ErrorCategory(err) {
+	case amcore.ErrorCategorySignIn:
+		return fail("signIn", i18n.T("Sign in with your Apple ID again.")), true
+	case amcore.ErrorCategorySetup:
+		return fail("setup", err.Error()), true
+	case amcore.ErrorCategoryUnavailable:
+		return fail("unavailable", i18n.T("Apple Music won't play this song")), true
+	}
+	return err, false
 }
 
 // helperBase returns the current session's private media prefix.

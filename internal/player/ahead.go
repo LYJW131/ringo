@@ -74,7 +74,7 @@ func (p *Player) getAhead(quality string) {
 	}
 	eng.SetCache(p.Cache)
 	done := eng.Prefetch(context.Background(), key, func(ctx context.Context) (*engine.TrackHandle, error) {
-		h, err := prepare(ctx, eng, src, t, quality, key, scope)
+		h, err := prepare(ctx, eng, src, t, quality, key, scope, true)
 		if h != nil {
 			h.AlbumLoudness = albumLoudness(t, shuffle, musicInfo(h.Info))
 		}

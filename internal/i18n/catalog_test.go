@@ -115,12 +115,12 @@ func TestCatalogHasEveryKey(t *testing.T) {
 	}
 }
 
-// No Chinese is left in the code outside the catalogs and what reads lyrics,
-// where it's data: a string written in place shows whatever the language.
+// No Chinese is left in the code outside the catalogs: a string written in
+// place shows whatever the language.
 func TestNoChineseInCode(t *testing.T) {
 	han := regexp.MustCompile(`\p{Han}`)
 	goFiles(t, func(path string, f *ast.File, fset *token.FileSet) {
-		if strings.Contains(path, filepath.Join("internal", "i18n")) || strings.Contains(path, filepath.Join("internal", "lyrics")) {
+		if strings.Contains(path, filepath.Join("internal", "i18n")) {
 			return
 		}
 		ast.Inspect(f, func(n ast.Node) bool {
