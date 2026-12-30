@@ -10,11 +10,11 @@ import (
 
 	amcore "github.com/SyngUp/amcore-hiro-go"
 	"github.com/SyngUp/amcore-hiro-go/amhelper"
-	"github.com/SyngUp/amcore-hiro-go/ampapi"
 	"github.com/SyngUp/amcore-hiro-go/amsdk"
 	"github.com/SyngUp/amcore-hiro-go/hls"
 	amplayback "github.com/SyngUp/amcore-hiro-go/playback"
 	amplayer "github.com/SyngUp/amcore-hiro-go/player"
+	"github.com/SyngUp/amcore-hiro-go/schedule"
 	"ringo/internal/i18n"
 	"ringo/internal/music"
 )
@@ -81,6 +81,11 @@ func (s *Source) playbackSession() (*amsdk.Session, error) {
 			return old, nil
 		}
 		s.playbackR = nil
+		oldCancel := s.playbackCancel
+		s.playbackCancel = nil
+		if oldCancel != nil {
+			oldCancel()
+		}
 		if err := old.Close(); err != nil {
 			return nil, err
 		}
@@ -123,14 +128,16 @@ func (s *Source) playbackSession() (*amsdk.Session, error) {
 	if err != nil {
 		return nil, err
 	}
+	sessCtx, sessCancel := context.WithCancel(s.ctx)
 	s.playbackR = r
+	s.playbackCancel = sessCancel
 	// Warm the global FairPlay prefetch key (and play.itunes.apple.com HTTP/2 TLS
 	// + FPS certificate) once per native session so the first uncached play can
 	// stream moof #0 without blocking on /music/fps.
 	if eng != nil {
 		warmEng := eng
 		s.spawn(func() {
-			warmCtx, cancel := context.WithTimeout(ampapi.WithPriority(s.ctx, ampapi.BackgroundPriority), warmTimeout)
+			warmCtx, cancel := context.WithTimeout(schedule.WithPrefetch(sessCtx), warmTimeout)
 			defer cancel()
 			_, _ = warmEng.Key(warmCtx, amcore.PrefetchAdamID, hls.PrefetchKey)
 		})
@@ -139,11 +146,18 @@ func (s *Source) playbackSession() (*amsdk.Session, error) {
 }
 
 func (s *Source) resetPlaybackResolver() {
+	s.resetPrefetch()
+	s.resetReporter()
 	s.playbackMu.Lock()
 	old := s.playbackR
+	oldCancel := s.playbackCancel
 	s.playbackR = nil
+	s.playbackCancel = nil
 	s.audioHints.Clear()
 	s.playbackMu.Unlock()
+	if oldCancel != nil {
+		oldCancel()
+	}
 	s.videoCache.clear()
 	if old != nil {
 		_ = old.Close()
@@ -160,18 +174,21 @@ func streamFailure(err error) error {
 	if errors.Is(err, amplayback.ErrQualityUnavailable) {
 		return fail("unavailable", i18n.T("This song is unavailable at the selected quality"))
 	}
+	if mapped, ok := mapNativeError(err); ok {
+		return mapped
+	}
 	diagnosis := amplayback.Diagnose(err)
 	switch diagnosis.Code {
-	case "signIn":
+	case amplayback.DiagSignIn:
 		return fail("signIn", "")
-	case "setup":
+	case amplayback.DiagSetup:
 		return fail("setup", err.Error())
-	case "unavailable":
+	case amplayback.DiagUnavailable:
 		if diagnosis.Region {
 			return fail("unavailable", i18n.T("This song isn't available in your country or region"))
 		}
 		return fail("unavailable", i18n.T("Apple Music won't play this song"))
-	case "unsupported":
+	case amplayback.DiagUnsupported:
 		return fail("unsupported", err.Error())
 	default:
 		return err
@@ -205,7 +222,7 @@ func musicStream(st *amplayback.Stream) *music.Stream {
 	if info == nil {
 		return nil
 	}
-	out := &music.Stream{
+	return &music.Stream{
 		URL:        info.URL,
 		CacheScope: st.CacheScope, Codec: st.Codec, RequestedQuality: st.RequestedQuality, FallbackReason: st.FallbackReason,
 		Type:       info.Type,
@@ -215,19 +232,24 @@ func musicStream(st *amplayback.Stream) *music.Stream {
 		SampleRate: info.SampleRate,
 		BitDepth:   info.BitDepth,
 		Size:       info.Size,
+		Gain:       info.Gain,
+		Peak:       info.Peak,
+		AlbumGain:  info.AlbumGain,
+		AlbumPeak:  info.AlbumPeak,
 	}
-	soundCheck(out, st.Loudness)
-	return out
 }
 
-func (s *Source) stream(ctx context.Context, id, quality string) (*music.Stream, error) {
+func (s *Source) stream(ctx context.Context, id, quality string, ahead bool) (*music.Stream, error) {
 	if !isCatalogID(id) && !isLibrarySong(id) && !isRadioID(id) {
 		return nil, fail("unavailable", i18n.T("Apple Music won't play this song"))
 	}
 	if !s.signedIn() {
+		if a, ok := s.currentAccount(); ok && s.isNativeAccountLocked(a) {
+			return nil, nativeError(amcore.ErrCredentialLocked)
+		}
 		return nil, fail("signIn", "")
 	}
-	if !isRadioID(id) && quality != s.wantedQuality() {
+	if !ahead && !isRadioID(id) && quality != s.wantedQuality() {
 		s.qualityMu.Lock()
 		s.quality = &quality
 		s.qualityMu.Unlock()
@@ -237,14 +259,20 @@ func (s *Source) stream(ctx context.Context, id, quality string) (*music.Stream,
 	if err != nil {
 		return nil, streamFailure(err)
 	}
-	req := playbackRequest(id, quality, false)
+	if ctx == nil {
+		ctx = s.ctx
+	}
+	if ahead {
+		ctx = schedule.WithPrefetch(ctx)
+	}
+	req := playbackRequest(id, quality, ahead)
 	req.Policy = s.currentPolicy()
 	st, err := r.Resolve(ctx, req)
 	if err != nil {
 		return nil, streamFailure(err)
 	}
 	stream := musicStream(st)
-	if stream != nil && !isRadioID(id) {
+	if stream != nil && !ahead && !isRadioID(id) {
 		stream.Refresh = amplayer.RefreshStream(r, req, st)
 	}
 	return stream, nil

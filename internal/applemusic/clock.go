@@ -46,19 +46,30 @@ func (s *Source) now() int64 { return ms(s.clk.Now()) }
 
 // spawn runs f in the background, where Close waits for it.
 func (s *Source) spawn(f func()) {
+	s.trySpawn(f)
+}
+
+// trySpawn runs f in the background, where Close waits for it, returning false
+// once Close has started so callers can clean up waiter state without hanging.
+func (s *Source) trySpawn(f func()) bool {
 	s.bgMu.Lock()
 	if s.closed {
 		s.bgMu.Unlock()
-		return
+		return false
 	}
 	s.bg.Add(1)
-	s.clk.busy(1)
+	if s.clk != nil {
+		s.clk.busy(1)
+	}
 	s.bgMu.Unlock()
 	go func() {
 		defer s.bg.Done()
-		defer s.clk.busy(-1)
+		if s.clk != nil {
+			defer s.clk.busy(-1)
+		}
 		f()
 	}()
+	return true
 }
 
 // sleep waits d on the source's clock, cut short by Close.

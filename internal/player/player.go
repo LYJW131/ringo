@@ -1260,7 +1260,7 @@ func (p *Player) loadSkipping(at, skipped, dir int, play bool, from time.Duratio
 		h := eng.ClaimAhead(ctx, key)
 		var err error
 		if h == nil {
-			h, err = prepare(ctx, eng, src, t, quality, key, scope)
+			h, err = prepare(ctx, eng, src, t, quality, key, scope, false)
 		}
 		p.post(func() {
 			if gen != p.gen {

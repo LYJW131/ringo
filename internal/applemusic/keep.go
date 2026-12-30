@@ -1,6 +1,7 @@
 package applemusic
 
 import (
+	"context"
 	"strings"
 
 	amlibrary "github.com/SyngUp/amcore-hiro-go/ampapi/library"
@@ -42,11 +43,11 @@ func (s *Source) favorite(kind, id string, on bool) error {
 	if typ == "" || kind == music.ItemVideo || kind == music.ItemStation {
 		return fail("unsupported", "")
 	}
-	_, err := callWithUserToken(s, func(tok string) (struct{}, error) {
+	_, err := callWithUserToken(s, func(ctx context.Context, tok string) (struct{}, error) {
 		if on {
-			return struct{}{}, s.libraryClient().AddFavorite(s.ctx, tok, kind, id)
+			return struct{}{}, s.libraryClient().AddFavorite(ctx, tok, kind, id)
 		}
-		return struct{}{}, s.libraryClient().RemoveFavorite(s.ctx, tok, kind, id)
+		return struct{}{}, s.libraryClient().RemoveFavorite(ctx, tok, kind, id)
 	})
 	if err != nil {
 		return err
@@ -84,8 +85,8 @@ func (s *Source) addToLibrary(kind, id string, on bool) error {
 		if !isCatalogID(id) {
 			return nil // a library song is in the library
 		}
-		own, err := callWithUserToken(s, func(tok string) (string, error) {
-			return s.libraryClient().AddToLibrary(s.ctx, tok, typ, id)
+		own, err := callWithUserToken(s, func(ctx context.Context, tok string) (string, error) {
+			return s.libraryClient().AddToLibrary(ctx, tok, typ, id)
 		})
 		if err != nil {
 			return err
@@ -137,8 +138,8 @@ func (s *Source) autoplay(ids []string) ([]music.Track, error) {
 	if !hasCatalog {
 		return []music.Track{}, nil
 	}
-	res, err := callWithUserToken(s, func(tok string) (amlibrary.ContinuousResult, error) {
-		return s.libraryClient().ContinuousStation(s.ctx, tok, ids, autoplayMost)
+	res, err := callWithUserToken(s, func(ctx context.Context, tok string) (amlibrary.ContinuousResult, error) {
+		return s.libraryClient().ContinuousStation(ctx, tok, ids, autoplayMost)
 	})
 	if err != nil {
 		return nil, err

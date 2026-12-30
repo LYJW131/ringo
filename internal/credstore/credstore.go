@@ -166,17 +166,15 @@ func openWithVault(opts OpenOptions) (*Store, error) {
 	}
 	defer unlock()
 
-	rawKEK, err := opts.Vault.Get(keyName)
+	kek, err := opts.Vault.Get(keyName)
 	if err == nil {
-		kek := bytes.Clone(rawKEK)
 		if len(kek) != kekSize {
-			clear(kek)
 			if opts.Logger != nil {
 				opts.Logger.Warn("credential vault returned key with unexpected length; degrading to file_0600", "length", len(kek))
 			}
 			return &Store{status: Status{Mode: ModeFile0600, DegradedReason: "vault_invalid_key"}}, nil
 		}
-		return newEncryptedStore(opts.Vault.Mode(), kek)
+		return newEncryptedStore(opts.Vault.Mode(), bytes.Clone(kek))
 	}
 
 	if !errors.Is(err, ErrSecretNotFound) {
@@ -192,14 +190,14 @@ func openWithVault(opts OpenOptions) (*Store, error) {
 		clear(newKEK)
 		return nil, fmt.Errorf("credstore: generate master key: %w", err)
 	}
-	createErr := opts.Vault.Create(keyName, newKEK)
+	createErr := opts.Vault.Create(keyName, bytes.Clone(newKEK))
 	if createErr == nil {
 		return newEncryptedStore(opts.Vault.Mode(), newKEK)
 	}
 	clear(newKEK)
 
 	if errors.Is(createErr, ErrAlreadyExists) {
-		rawKEK, getErr := opts.Vault.Get(keyName)
+		kek, getErr := opts.Vault.Get(keyName)
 		if getErr != nil {
 			reason := vaultDegradedReason(getErr)
 			if opts.Logger != nil {
@@ -207,15 +205,13 @@ func openWithVault(opts OpenOptions) (*Store, error) {
 			}
 			return &Store{status: Status{Mode: ModeFile0600, DegradedReason: reason}}, nil
 		}
-		kek := bytes.Clone(rawKEK)
 		if len(kek) != kekSize {
-			clear(kek)
 			if opts.Logger != nil {
 				opts.Logger.Warn("credential vault re-read returned key with unexpected length; degrading to file_0600", "length", len(kek))
 			}
 			return &Store{status: Status{Mode: ModeFile0600, DegradedReason: "vault_invalid_key"}}, nil
 		}
-		return newEncryptedStore(opts.Vault.Mode(), kek)
+		return newEncryptedStore(opts.Vault.Mode(), bytes.Clone(kek))
 	}
 
 	reason := vaultDegradedReason(createErr)
@@ -357,13 +353,16 @@ func acquireVaultLocks(stateDir string, vault Vault, keyName string) (func(), er
 			unlocks[i]()
 		}
 	}
+	// When a shared OS vault exposes its namespace scope (service name), take
+	// a host-wide lock keyed by (mode, scope, keyName) first so processes with
+	// different StateDir paths still serialize first-boot Get -> Create.
 	if sp, ok := vault.(VaultScopeProvider); ok && sp != nil {
 		if scope := strings.TrimSpace(sp.Scope()); scope != "" {
 			lockPath, err := sharedVaultLockPath(vault.Mode(), scope, keyName)
 			if err != nil {
 				return nil, err
 			}
-			u, err := acquireLockAt(lockPath)
+			u, err := acquirePrivateLockAt(lockPath)
 			if err != nil {
 				return nil, err
 			}
@@ -394,14 +393,22 @@ func sharedVaultLockPath(mode ProtectionMode, scope, keyName string) (string, er
 	if err == nil && strings.TrimSpace(baseDir) != "" {
 		return filepath.Join(baseDir, "Ringo", "locks", "credstore-"+tag+".lock"), nil
 	}
+	if runtimeDir := privateRuntimeLockDir(); runtimeDir != "" {
+		return filepath.Join(runtimeDir, "ringo-credstore", "credstore-"+tag+".lock"), nil
+	}
 	return filepath.Join(os.TempDir(), fmt.Sprintf("ringo-credstore-%d", os.Getuid()), "credstore-"+tag+".lock"), nil
 }
 
 func acquireLockAt(lockPath string) (func(), error) {
-	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
-		return nil, err
-	}
-	f, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE, 0o600)
+	return acquireLockFile(lockPath, false)
+}
+
+func acquirePrivateLockAt(lockPath string) (func(), error) {
+	return acquireLockFile(lockPath, true)
+}
+
+func acquireLockFile(lockPath string, requirePrivateDir bool) (func(), error) {
+	f, err := openLockFile(lockPath, requirePrivateDir)
 	if err != nil {
 		return nil, err
 	}

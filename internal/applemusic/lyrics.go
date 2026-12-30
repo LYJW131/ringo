@@ -1,8 +1,6 @@
 package applemusic
 
 import (
-	"strings"
-
 	"github.com/SyngUp/amcore-hiro-go/ampapi"
 	amlyrics "github.com/SyngUp/amcore-hiro-go/lyrics"
 
@@ -30,19 +28,21 @@ func (s *Source) lyrics(id string) (*music.Lyrics, error) {
 		return nil, nil
 	}
 	language := lyricsLanguage()
-	ttml, err := s.sharedAMPClient().SongLyrics(s.ctx, s.userToken(), sf, id, ampapi.LyricsOptions{
+	tok, acctID, builtin := s.userTokenContext(s.ctx)
+	ttml, err := s.sharedAMPClient().SongLyrics(s.userRefreshContextFor(s.ctx, tok, acctID, builtin), tok, sf, id, ampapi.LyricsOptions{
 		Language: language,
 		Script:   "en-Latn",
 	})
 	if err != nil || ttml == "" {
 		return nil, nil
 	}
-	return parseTTML(ttml, strings.Split(language, "-")[0]), nil
+	return parseTTML(ttml, language), nil
 }
 
-// parseTTML is TTML's lines, with the translation into language (zh, en)
-// where there is one, and their pronunciation where Apple sends it: asked
-// for a script (l[script]), it does for lines written in another.
+// parseTTML is TTML's lines, with the translation into language (e.g.
+// zh-Hans-CN, en-US) where there is one, and their pronunciation where Apple
+// sends it: asked for a script (l[script]), it does for lines written in
+// another.
 func parseTTML(ttml, language string) *music.Lyrics {
 	doc, err := amlyrics.ParseTTML(ttml)
 	if err != nil || doc == nil {

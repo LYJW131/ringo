@@ -9,8 +9,8 @@ import (
 	_ "image/gif"
 	"image/jpeg"
 	_ "image/png"
-	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -24,6 +24,7 @@ import (
 	_ "golang.org/x/image/webp"
 
 	"github.com/SyngUp/amcore-hiro-go/amhelper"
+	"github.com/SyngUp/amcore-hiro-go/ampapi"
 
 	"ringo/internal/music"
 )
@@ -71,6 +72,7 @@ const (
 	coverMaxDim         = 600
 	coverDownloadLimit  = 40 << 20
 	coverDownloadTime   = 3 * time.Minute
+	coverMaxRedirects   = 5
 	coverTrimEvery      = 32
 	coverNotifyDebounce = 250 * time.Millisecond
 )
@@ -154,7 +156,11 @@ func (s *Source) queueCoverFetch(name, rawURL string) {
 	}
 	s.coverMu.Unlock()
 	for range start {
-		s.spawn(s.keepCovers)
+		if !s.trySpawn(s.keepCovers) {
+			s.coverMu.Lock()
+			s.coverFetching--
+			s.coverMu.Unlock()
+		}
 	}
 }
 
@@ -228,7 +234,7 @@ func (s *Source) fetchAndKeepCover(ctx context.Context, name, link string) ([]by
 	sem := s.coverSem
 	s.coverMu.Unlock()
 
-	go func() {
+	if !s.trySpawn(func() {
 		defer func() {
 			s.coverMu.Lock()
 			if s.coverInFlight[name] == fl {
@@ -271,7 +277,16 @@ func (s *Source) fetchAndKeepCover(ctx context.Context, name, link string) ([]by
 		}
 		fl.data = data
 		s.scheduleCoversReady()
-	}()
+	}) {
+		s.coverMu.Lock()
+		if s.coverInFlight[name] == fl {
+			delete(s.coverInFlight, name)
+		}
+		fl.err = context.Canceled
+		s.coverMu.Unlock()
+		close(fl.done)
+		return nil, context.Canceled
+	}
 
 	select {
 	case <-fl.done:
@@ -281,8 +296,61 @@ func (s *Source) fetchAndKeepCover(ctx context.Context, name, link string) ([]by
 	}
 }
 
+func hasDomainSuffix(host, domain string) bool {
+	return host == domain || strings.HasSuffix(host, "."+domain)
+}
+
+func isAppleCoverURL(u *url.URL) bool {
+	if u == nil || !strings.EqualFold(u.Scheme, "https") {
+		return false
+	}
+	host := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(u.Hostname())), ".")
+	if host == "" {
+		return false
+	}
+	return hasDomainSuffix(host, "mzstatic.com") ||
+		hasDomainSuffix(host, "apple.com") ||
+		hasDomainSuffix(host, "cdn-apple.com") ||
+		hasDomainSuffix(host, "icloud-content.com") ||
+		hasDomainSuffix(host, "aaplimg.com")
+}
+
+func isLoopbackHost(host string) bool {
+	h := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
+func checkCoverRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= coverMaxRedirects {
+		return ampapi.ErrRedirectLimit
+	}
+	if req == nil || req.URL == nil {
+		return fmt.Errorf("%w: empty cover redirect target", ampapi.ErrRedirectDisallowed)
+	}
+	if isAppleCoverURL(req.URL) {
+		return nil
+	}
+	if len(via) > 0 && via[0].URL != nil && isLoopbackHost(via[0].URL.Hostname()) {
+		orig := via[0].URL
+		sameHost := strings.EqualFold(req.URL.Host, orig.Host)
+		schemeOK := strings.EqualFold(req.URL.Scheme, "https") ||
+			(strings.EqualFold(orig.Scheme, "http") && strings.EqualFold(req.URL.Scheme, "http"))
+		if sameHost && schemeOK {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: cover redirect to %s://%s blocked", ampapi.ErrRedirectDisallowed, req.URL.Scheme, req.URL.Host)
+}
+
 func (s *Source) coverHTTPClient() *http.Client {
-	c := &http.Client{Timeout: coverDownloadTime}
+	c := &http.Client{
+		Timeout:       coverDownloadTime,
+		CheckRedirect: checkCoverRedirect,
+	}
 	if s != nil && s.client != nil && s.client.Transport != nil {
 		c.Transport = s.client.Transport
 	}
@@ -303,7 +371,7 @@ func (s *Source) downloadCover(ctx context.Context, link string) ([]byte, error)
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP %d", res.StatusCode)
 	}
-	raw, err := io.ReadAll(io.LimitReader(res.Body, coverDownloadLimit))
+	raw, err := ampapi.ReadLimited(res.Body, coverDownloadLimit)
 	if err != nil {
 		return nil, err
 	}

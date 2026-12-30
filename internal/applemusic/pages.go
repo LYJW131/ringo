@@ -1,6 +1,7 @@
 package applemusic
 
 import (
+	"context"
 	"errors"
 	"strings"
 
@@ -71,9 +72,10 @@ func (s *Source) album(id string) (*music.AlbumPage, error) {
 		return nil, err
 	}
 	lang := s.language()
+	owner, gen := s.prefetchEpoch()
 	if strings.HasPrefix(id, "l.") {
-		rp, err := callWithUserToken(s, func(tok string) (*ambrowse.RichAlbumPage, error) {
-			return s.browseClient().RichAlbum(s.ctx, sf, id, ambrowse.DetailOptions{
+		rp, err := callWithUserToken(s, func(ctx context.Context, tok string) (*ambrowse.RichAlbumPage, error) {
+			return s.browseClient().RichAlbum(ctx, sf, id, ambrowse.DetailOptions{
 				Language:       lang,
 				MediaUserToken: tok,
 			})
@@ -90,7 +92,7 @@ func (s *Source) album(id string) (*music.AlbumPage, error) {
 		for _, tr := range rp.Tracks {
 			songs = append(songs, s.browseTrack(tr))
 		}
-		s.prefetch(songs, nil)
+		s.prefetchFor(songs, nil, owner, gen)
 		a := s.albumFromRich(rp, true)
 		a.ID, a.Saved = id, true
 		if a.CatalogID != "" {
@@ -111,8 +113,8 @@ func (s *Source) album(id string) (*music.AlbumPage, error) {
 		}, nil
 	}
 	asked := s.signedIn()
-	rp, err := callBrowse(s, func(tok string) (*ambrowse.RichAlbumPage, error) {
-		return s.browseClient().RichAlbum(s.ctx, sf, id, ambrowse.DetailOptions{
+	rp, err := callBrowse(s, func(ctx context.Context, tok string) (*ambrowse.RichAlbumPage, error) {
+		return s.browseClient().RichAlbum(ctx, sf, id, ambrowse.DetailOptions{
 			Language:       lang,
 			MediaUserToken: tok,
 		})
@@ -126,7 +128,7 @@ func (s *Source) album(id string) (*music.AlbumPage, error) {
 	}
 	libraryKnown(songs, asked)
 	s.applyTrackOverlays(songs)
-	s.prefetch(songs, nil)
+	s.prefetchFor(songs, nil, owner, gen)
 	a := s.albumFromRich(rp, false)
 	s.applyAlbumOverlay(&a)
 	s.noteAlbum(a)
@@ -147,8 +149,8 @@ func (s *Source) viewPage(typ, id, view, next string) (*music.Browse, error) {
 		return nil, err
 	}
 	lang := s.language()
-	p, err := callBrowse(s, func(tok string) (*ambrowse.Page, error) {
-		return s.browseClient().ResourceView(s.ctx, sf, typ, id, view, next, ambrowse.DetailOptions{
+	p, err := callBrowse(s, func(ctx context.Context, tok string) (*ambrowse.Page, error) {
+		return s.browseClient().ResourceView(ctx, sf, typ, id, view, next, ambrowse.DetailOptions{
 			Language:       lang,
 			MediaUserToken: tok,
 		})
@@ -174,8 +176,8 @@ func (s *Source) recordLabel(id string) (*music.Browse, error) {
 		return nil, err
 	}
 	lang := s.language()
-	p, err := callBrowse(s, func(tok string) (*ambrowse.Page, error) {
-		return s.browseClient().RecordLabel(s.ctx, sf, id, ambrowse.DetailOptions{
+	p, err := callBrowse(s, func(ctx context.Context, tok string) (*ambrowse.Page, error) {
+		return s.browseClient().RecordLabel(ctx, sf, id, ambrowse.DetailOptions{
 			Language:       lang,
 			MediaUserToken: tok,
 		})
@@ -225,8 +227,9 @@ func (s *Source) artist(id string) (*music.ArtistPage, error) {
 		return nil, err
 	}
 	lang := s.language()
-	rp, err := callBrowse(s, func(tok string) (*ambrowse.RichArtistPage, error) {
-		return s.browseClient().RichArtist(s.ctx, sf, id, ambrowse.DetailOptions{
+	owner, gen := s.prefetchEpoch()
+	rp, err := callBrowse(s, func(ctx context.Context, tok string) (*ambrowse.RichArtistPage, error) {
+		return s.browseClient().RichArtist(ctx, sf, id, ambrowse.DetailOptions{
 			Language:       lang,
 			MediaUserToken: tok,
 		})
@@ -255,7 +258,7 @@ func (s *Source) artist(id string) (*music.ArtistPage, error) {
 	for _, tr := range rp.TopSongs {
 		tracks = append(tracks, s.browseTrack(tr))
 	}
-	s.prefetch(tracks, nil)
+	s.prefetchFor(tracks, nil, owner, gen)
 	var albums []music.Album
 	for _, sec := range sections {
 		for _, it := range sec.Items {
@@ -279,8 +282,8 @@ func (s *Source) artistView(id, view, next string) (*music.Browse, error) {
 		return nil, err
 	}
 	lang := s.language()
-	p, err := callBrowse(s, func(tok string) (*ambrowse.Page, error) {
-		return s.browseClient().ArtistView(s.ctx, sf, id, view, next, ambrowse.DetailOptions{
+	p, err := callBrowse(s, func(ctx context.Context, tok string) (*ambrowse.Page, error) {
+		return s.browseClient().ArtistView(ctx, sf, id, view, next, ambrowse.DetailOptions{
 			Language:       lang,
 			MediaUserToken: tok,
 		})
@@ -332,6 +335,7 @@ func (s *Source) playlist(id string) (*music.Playlist, error) {
 // playlistAt is playlist, whose songs are worked out to play if work: not for
 // a playlist the app asks for before the listener does.
 func (s *Source) playlistAt(id string, work bool) (*music.Playlist, error) {
+	owner, gen := s.prefetchEpoch()
 	if strings.HasPrefix(id, "p.") {
 		found, err := s.libraryPlaylist(id, false)
 		e := s.edited(id)
@@ -397,7 +401,7 @@ func (s *Source) playlistAt(id string, work bool) (*music.Playlist, error) {
 			found = &edited
 		}
 		if work {
-			s.prefetch(found.Tracks, nil)
+			s.prefetchFor(found.Tracks, nil, owner, gen)
 		}
 		return found, nil
 	}
@@ -417,8 +421,8 @@ func (s *Source) playlistAt(id string, work bool) (*music.Playlist, error) {
 		return nil, err
 	}
 	lang := s.language()
-	rp, err := callBrowse(s, func(tok string) (*ambrowse.RichPlaylistPage, error) {
-		return s.browseClient().RichPlaylist(s.ctx, sf, id, ambrowse.DetailOptions{
+	rp, err := callBrowse(s, func(ctx context.Context, tok string) (*ambrowse.RichPlaylistPage, error) {
+		return s.browseClient().RichPlaylist(ctx, sf, id, ambrowse.DetailOptions{
 			Language:       lang,
 			MediaUserToken: tok,
 		})
@@ -433,7 +437,7 @@ func (s *Source) playlistAt(id string, work bool) (*music.Playlist, error) {
 	libraryKnown(songs, s.signedIn() && len(songs) <= 300)
 	s.applyTrackOverlays(songs)
 	if work {
-		s.prefetch(songs, nil)
+		s.prefetchFor(songs, nil, owner, gen)
 	}
 	p := music.Playlist{
 		ID:          rp.Playlist.ID,

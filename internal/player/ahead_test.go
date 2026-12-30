@@ -15,6 +15,7 @@ import (
 	"github.com/SyngUp/amcore-hiro-go/playback"
 	engine "github.com/SyngUp/amcore-hiro-go/player"
 	"github.com/SyngUp/amcore-hiro-go/player/audio"
+	"github.com/SyngUp/amcore-hiro-go/schedule"
 	"ringo/internal/music"
 )
 
@@ -249,7 +250,7 @@ func TestHiResReusesCachedLosslessWhenNoHiRes(t *testing.T) {
 	p.Source = &losslessFallbackSource{src, "acct-1"}
 
 	for round := range 2 {
-		h, err := prepare(t.Context(), p.engine(), p.Source, q[1], "hires", "b-"+strconv.Itoa(round), "acct-1")
+		h, err := prepare(t.Context(), p.engine(), p.Source, q[1], "hires", "b-"+strconv.Itoa(round), "acct-1", false)
 		if err != nil {
 			t.Fatalf("round %d prepare: %v", round, err)
 		}
@@ -385,5 +386,96 @@ func TestInterruptedQueueRetriesTheSameSong(t *testing.T) {
 	p.interrupted(engine.ErrorEvent{Token: old, TrackID: "a"})
 	if !p.Playing() || p.Current().ID != "a" || p.Position() < pos || p.Err() != "" || p.activation == old {
 		t.Fatalf("retry %q position %v playing %v error %q", p.Current().ID, p.Position(), p.Playing(), p.Err())
+	}
+}
+
+type aheadAwareSource struct {
+	*served
+	aheadCalls atomic.Int32
+	fgCalls    atomic.Int32
+}
+
+func (s *aheadAwareSource) StreamContext(_ context.Context, id, q string) (*music.Stream, error) {
+	s.fgCalls.Add(1)
+	return s.served.Stream(id, q)
+}
+
+func (s *aheadAwareSource) StreamAheadContext(_ context.Context, id, q string) (*music.Stream, error) {
+	s.aheadCalls.Add(1)
+	return s.served.Stream(id, q)
+}
+
+// Speculative preparation uses StreamAheadContext with retries disabled while
+// trackRequest preserves BitRate in Format for SignalPath reporting.
+func TestAheadPrepareUsesStreamAheadContextAndBitRateFormat(t *testing.T) {
+	refresh := func(context.Context) (*playback.Stream, error) { return nil, nil }
+	st := &music.Stream{
+		URL:        "http://127.0.0.1/s/song/1",
+		Type:       "m4a",
+		Codec:      "aac",
+		SampleRate: 44100,
+		BitRate:    256000,
+		Refresh:    refresh,
+	}
+	fgReq := trackRequest(music.Track{ID: "1"}, "high", st, "k1", "scope", false)
+	if fgReq.Format.BitRate != 256000 {
+		t.Fatalf("foreground Format.BitRate = %d, want 256000", fgReq.Format.BitRate)
+	}
+	if fgReq.Recovery.Retries != 0 || fgReq.Recovery.Refresh == nil {
+		t.Fatalf("foreground Recovery = %+v, want default retries with Refresh", fgReq.Recovery)
+	}
+	aheadReq := trackRequest(music.Track{ID: "1"}, "high", st, "k2", "scope", true)
+	if aheadReq.Format.BitRate != 256000 {
+		t.Fatalf("ahead Format.BitRate = %d, want 256000", aheadReq.Format.BitRate)
+	}
+	if aheadReq.Recovery.Retries != -1 || aheadReq.Recovery.Refresh != nil {
+		t.Fatalf("ahead Recovery = %+v, want Retries=-1 and Refresh=nil", aheadReq.Recovery)
+	}
+
+	p, _, baseSrc, q := servedQueue(t, "a", "b")
+	src := &aheadAwareSource{served: baseSrc}
+	h, err := prepare(t.Context(), p.engine(), src, q[1], "high", "ahead-b", "", true)
+	if err != nil {
+		t.Fatalf("prepare(ahead=true): %v", err)
+	}
+	h.Close()
+	if src.aheadCalls.Load() != 1 || src.fgCalls.Load() != 0 {
+		t.Fatalf("ahead prepare calls: ahead=%d fg=%d, want 1 and 0", src.aheadCalls.Load(), src.fgCalls.Load())
+	}
+}
+
+type observeAheadTransport struct {
+	t     *testing.T
+	calls atomic.Int32
+}
+
+func (o *observeAheadTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	o.calls.Add(1)
+	p, hp := schedule.PriorityFromContext(r.Context())
+	n, hn := schedule.MaxRetriesFromContext(r.Context())
+	if !hp || !hn || p != schedule.BackgroundPriority || n != 0 {
+		o.t.Errorf("ahead media GET context: priority=(%v,%t) maxRetries=(%d,%t), want (BackgroundPriority,true) and (0,true)", p, hp, n, hn)
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// Engine.Prefetch + prepare(ahead=true) must keep BackgroundPriority and
+// MaxRetries(0) on the actual media HTTP GET performed by OpenTrack.
+func TestAheadPreparePropagatesPrefetchContextToMediaGET(t *testing.T) {
+	p, _, baseSrc, q := servedQueue(t, "a", "b")
+	obs := &observeAheadTransport{t: t}
+	p.SetHTTPClient(&http.Client{Transport: obs})
+	src := &aheadAwareSource{served: baseSrc}
+	eng := p.engine()
+	defer eng.Close()
+
+	done := eng.Prefetch(context.Background(), "ahead-media", func(ctx context.Context) (*engine.TrackHandle, error) {
+		return prepare(ctx, eng, src, q[1], "high", "ahead-media", "", true)
+	})
+	if err := <-done; err != nil {
+		t.Fatalf("Prefetch: %v", err)
+	}
+	if obs.calls.Load() == 0 {
+		t.Fatal("observed zero media GET requests during prefetch")
 	}
 }

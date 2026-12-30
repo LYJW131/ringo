@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/SyngUp/amcore-hiro-go/ampapi"
 	ambrowse "github.com/SyngUp/amcore-hiro-go/ampapi/browse"
@@ -64,7 +65,34 @@ func (s *Source) signInAgain() error {
 	return fail("signIn", i18n.T("Apple Music didn't accept the sign-in. Sign in again."))
 }
 
-func (s *Source) ampReqOpts(pathOrURL string, q url.Values, o reqOpts) (opts ampapi.RequestOptions, hasUser, explicitToken bool) {
+// userRefreshContextFor attaches single-flighted, CAS-scoped user-token renewal
+// for a snapshotted builtin Apple ID identity so ampapi.Client refreshes expired
+// tokens before any anonymous fallback or error return without splitting token
+// lookup and account identity across two reads.
+func (s *Source) userRefreshContextFor(base context.Context, tok, acctID string, builtin bool) context.Context {
+	if base == nil {
+		base = s.ctx
+	}
+	if tok == "" || !builtin || acctID == "" {
+		return base
+	}
+	return ampapi.WithUserTokenRefresh(base, tok, func(rctx context.Context) (string, error) {
+		cur, ok := s.currentAccount()
+		if !ok || cur.ID != acctID {
+			return "", nil
+		}
+		if !s.renewRefused(rctx, tok) {
+			return "", nil
+		}
+		return s.cachedNativeToken(acctID), nil
+	})
+}
+
+func (s *Source) ampReqOpts(base context.Context, pathOrURL string, q url.Values, o reqOpts) (reqCtx context.Context, opts ampapi.RequestOptions, hasUser, explicitToken bool) {
+	if base == nil {
+		base = s.ctx
+	}
+	reqCtx = base
 	opts = ampapi.RequestOptions{
 		Method:          o.method,
 		PathOrURL:       pathOrURL,
@@ -78,18 +106,13 @@ func (s *Source) ampReqOpts(pathOrURL string, q url.Values, o reqOpts) (opts amp
 		opts.MediaUserToken = o.token
 		hasUser, explicitToken = true, true
 	case !o.anonymous:
-		if mine := s.userToken(); mine != "" {
+		if mine, acctID, builtin := s.userTokenContext(base); mine != "" {
 			opts.MediaUserToken = mine
 			hasUser = true
-			opts.OnUserTokenRejected = func(_ context.Context, rejected string) (string, error) {
-				if s.renewRefused(rejected) {
-					return s.userToken(), nil
-				}
-				return "", nil
-			}
+			reqCtx = s.userRefreshContextFor(base, mine, acctID, builtin)
 		}
 	}
-	return opts, hasUser, explicitToken
+	return reqCtx, opts, hasUser, explicitToken
 }
 
 func (s *Source) mapAMPError(err error, hasUser, explicitToken bool) error {
@@ -142,7 +165,9 @@ func (s *Source) browseClient() *ambrowse.Client   { return ambrowse.New(s.share
 func withMusicData[T any](s *Source, sf string, load func(*amsdk.Data) (T, error)) (T, error) {
 	var zero T
 	scope := s.playbackScope()
+	var tokMu sync.Mutex
 	token := s.userToken()
+	hasUser := token != ""
 	identity := scope
 	if sf != "" {
 		identity.Storefront = sf
@@ -150,14 +175,30 @@ func withMusicData[T any](s *Source, sf string, load func(*amsdk.Data) (T, error
 	data := amsdk.NewData(amsdk.DataConfig{
 		API: s.sharedAMPClient(), Hints: &s.audioHints, Scope: identity,
 		Current: func() bool { return s.playbackScope() == scope },
-		MediaUserToken: func(_ context.Context, refresh bool) (string, error) {
+		MediaUserToken: func(rctx context.Context, refresh bool) (string, error) {
+			tokMu.Lock()
+			cur := token
+			tokMu.Unlock()
 			if !refresh {
-				return token, nil
+				return cur, nil
 			}
-			if !s.renewRefused(token) {
+			if s.playbackScope() != scope {
 				return "", nil
 			}
-			return s.userToken(), nil
+			if !s.renewRefused(rctx, cur) {
+				return "", nil
+			}
+			if s.playbackScope() != scope {
+				return "", nil
+			}
+			fresh := s.cachedNativeToken(scope.AccountID)
+			if fresh == "" {
+				return "", nil
+			}
+			tokMu.Lock()
+			token = fresh
+			tokMu.Unlock()
+			return fresh, nil
 		},
 	})
 	res, err := load(data)
@@ -165,21 +206,16 @@ func withMusicData[T any](s *Source, sf string, load func(*amsdk.Data) (T, error
 	if errors.Is(err, amlibrary.ErrMediaUserTokenRequired) {
 		return zero, s.signInAgain()
 	}
-	return res, s.mapAMPError(err, token != "", false)
+	return res, s.mapAMPError(err, hasUser, false)
 }
 
-func callWithUserToken[T any](s *Source, fn func(tok string) (T, error)) (T, error) {
+func callWithUserToken[T any](s *Source, fn func(ctx context.Context, tok string) (T, error)) (T, error) {
 	var zero T
 	if err := s.needAccount(); err != nil {
 		return zero, err
 	}
-	tok := s.userToken()
-	res, err := fn(tok)
-	if err != nil && tok != "" && ampapi.IsUserTokenRejected(err) && s.renewRefused(tok) {
-		if fresh := s.userToken(); fresh != "" && fresh != tok {
-			res, err = fn(fresh)
-		}
-	}
+	tok, acctID, builtin := s.userTokenContext(s.ctx)
+	res, err := fn(s.userRefreshContextFor(s.ctx, tok, acctID, builtin), tok)
 	s.syncWebMeta()
 	if err != nil {
 		if errors.Is(err, amlibrary.ErrMediaUserTokenRequired) {
@@ -190,15 +226,10 @@ func callWithUserToken[T any](s *Source, fn func(tok string) (T, error)) (T, err
 	return res, nil
 }
 
-func callBrowse[T any](s *Source, fn func(tok string) (T, error)) (T, error) {
+func callBrowse[T any](s *Source, fn func(ctx context.Context, tok string) (T, error)) (T, error) {
 	var zero T
-	tok := s.userToken()
-	res, err := fn(tok)
-	if err != nil && tok != "" && ampapi.IsUserTokenRejected(err) && s.renewRefused(tok) {
-		if fresh := s.userToken(); fresh != "" && fresh != tok {
-			res, err = fn(fresh)
-		}
-	}
+	tok, acctID, builtin := s.userTokenContext(s.ctx)
+	res, err := fn(s.userRefreshContextFor(s.ctx, tok, acctID, builtin), tok)
 	s.syncWebMeta()
 	if err != nil {
 		return zero, s.mapAMPError(err, tok != "", false)
@@ -208,8 +239,8 @@ func callBrowse[T any](s *Source, fn func(tok string) (T, error)) (T, error) {
 
 // request answers Apple's JSON, or nil for an empty answer.
 func (s *Source) request(u string, o reqOpts) ([]byte, error) {
-	opts, hasUser, explicit := s.ampReqOpts(u, nil, o)
-	raw, _, err := s.sharedAMPClient().DoRaw(s.ctx, opts)
+	reqCtx, opts, hasUser, explicit := s.ampReqOpts(s.ctx, u, nil, o)
+	raw, _, err := s.sharedAMPClient().DoRaw(reqCtx, opts)
 	s.syncWebMeta()
 	if err != nil {
 		return nil, s.mapAMPError(err, hasUser, explicit)
@@ -219,16 +250,30 @@ func (s *Source) request(u string, o reqOpts) ([]byte, error) {
 
 // requestJSON is request, read into out; an empty answer leaves out as it is.
 func (s *Source) requestJSON(u string, o reqOpts, out any) error {
-	opts, hasUser, explicit := s.ampReqOpts(u, nil, o)
-	err := s.sharedAMPClient().DoJSON(s.ctx, opts, out)
+	return s.requestJSONContext(s.ctx, u, o, out)
+}
+
+func (s *Source) requestJSONContext(ctx context.Context, u string, o reqOpts, out any) error {
+	if ctx == nil {
+		ctx = s.ctx
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	reqCtx, opts, hasUser, explicit := s.ampReqOpts(ctx, u, nil, o)
+	err := s.sharedAMPClient().DoJSON(reqCtx, opts, out)
 	s.syncWebMeta()
 	return s.mapAMPError(err, hasUser, explicit)
 }
 
 // api asks amp-api for path, answering its body (empty, not nil, for no answer).
 func (s *Source) api(path string, p params, o reqOpts) (*body, error) {
+	return s.apiContext(s.ctx, path, p, o)
+}
+
+func (s *Source) apiContext(ctx context.Context, path string, p params, o reqOpts) (*body, error) {
 	var b body
-	if err := s.requestJSON(s.amp+path+query(p), o, &b); err != nil {
+	if err := s.requestJSONContext(ctx, s.amp+path+query(p), o, &b); err != nil {
 		return nil, err
 	}
 	return &b, nil
@@ -236,7 +281,11 @@ func (s *Source) api(path string, p params, o reqOpts) (*body, error) {
 
 // catalogPath is a path of Apple's catalog in the listener's storefront.
 func (s *Source) catalogPath(path string) (string, error) {
-	sf, err := s.storefront()
+	return s.catalogPathContext(s.ctx, path)
+}
+
+func (s *Source) catalogPathContext(ctx context.Context, path string) (string, error) {
+	sf, err := s.storefrontContext(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -256,11 +305,15 @@ func withSongAssets(p params) params {
 
 // catalog asks Apple's catalog, in the listener's storefront.
 func (s *Source) catalog(path string, p params) (*body, error) {
-	full, err := s.catalogPath(path)
+	return s.catalogContext(s.ctx, path, p)
+}
+
+func (s *Source) catalogContext(ctx context.Context, path string, p params) (*body, error) {
+	full, err := s.catalogPathContext(ctx, path)
 	if err != nil {
 		return nil, err
 	}
-	return s.api(full, s.withLanguage(withSongAssets(p)), reqOpts{})
+	return s.apiContext(ctx, full, s.withLanguage(withSongAssets(p)), reqOpts{})
 }
 
 // catalogInto is catalog, read into out, for the answers that aren't a page of resources.
@@ -320,13 +373,23 @@ func (s *Source) allPages(path string, p params, most int, pause func()) ([]*res
 // region's (lang.go). Catalog requests made as the listener have to be in
 // theirs.
 func (s *Source) storefront() (string, error) {
+	return s.storefrontContext(s.ctx)
+}
+
+func (s *Source) storefrontContext(ctx context.Context) (string, error) {
+	if ctx == nil {
+		ctx = s.ctx
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if !s.signedIn() {
 		return s.regionStorefront()
 	}
 	if sf := s.storage.getString(storefrontKey); sf != "" {
 		return sf, nil
 	}
-	b, err := s.api("/v1/me/storefront", nil, reqOpts{})
+	b, err := s.apiContext(ctx, "/v1/me/storefront", nil, reqOpts{})
 	if err != nil {
 		return "", err
 	}

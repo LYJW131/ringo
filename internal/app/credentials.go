@@ -34,7 +34,7 @@ var (
 			Title:    T("Import Account"),
 			Multiple: true,
 			Filters: []mygo.FileFilter{{
-				Name:       "Account credentials (.zip, .json)",
+				Name:       "Account credentials (.zip, device.json, session.json, identity.json, IC-Info.sids)",
 				Extensions: []string{"zip", "json", "sids"},
 			}},
 		})

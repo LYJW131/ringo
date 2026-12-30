@@ -1,6 +1,7 @@
 package applemusic
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"time"
@@ -51,8 +52,8 @@ func (s *Source) timezone() string { return s.clk.Now().Local().Format("-07:00")
 func (s *Source) seeAll(id string) (*music.Browse, error) {
 	tz := s.timezone()
 	lang := s.language()
-	p, err := callWithUserToken(s, func(tok string) (*ambrowse.Page, error) {
-		return s.browseClient().RecommendationSeeAll(s.ctx, tok, id, ambrowse.ListenNowOptions{
+	p, err := callWithUserToken(s, func(ctx context.Context, tok string) (*ambrowse.Page, error) {
+		return s.browseClient().RecommendationSeeAll(ctx, tok, id, ambrowse.ListenNowOptions{
 			Timezone: tz,
 			Language: lang,
 		})
@@ -143,12 +144,12 @@ func (s *Source) followParts(next string, base params, parts, total int) (*body,
 			return nil, err
 		}
 	}
-	opts, hasUser, explicit := s.ampReqOpts(next, nil, reqOpts{})
+	reqCtx, opts, hasUser, explicit := s.ampReqOpts(s.ctx, next, nil, reqOpts{})
 	stub := &ampapi.Document{Next: next}
 	if total > 0 {
 		stub.Meta = &ampapi.DocumentMeta{Total: total}
 	}
-	doc, err := ampapi.FollowParts(s.ctx, s.sharedAMPClient(), stub, paramsToValues(base), opts, parts)
+	doc, err := ampapi.FollowParts(reqCtx, s.sharedAMPClient(), stub, paramsToValues(base), opts, parts)
 	s.syncWebMeta()
 	if err != nil {
 		return nil, s.mapAMPError(err, hasUser, explicit)
