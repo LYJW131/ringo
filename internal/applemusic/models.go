@@ -30,15 +30,7 @@ type (
 // songID is a song's or music video's catalog ID, which is what plays: library
 // items carry it in playParams, or in their catalog relationship when playParams
 // is absent.
-func songID(item *resource) string {
-	id := ampapi.ResolveSongID(item)
-	if item != nil && item.Type == "library-music-videos" && !isCatalogID(id) {
-		if d := item.Related("catalog").Data; len(d) > 0 && d[0] != nil && isCatalogID(d[0].ID) {
-			return d[0].ID
-		}
-	}
-	return id
-}
+func songID(item *resource) string { return ampapi.ResolveSongID(item) }
 
 // uploaded says item is a song the listener uploaded to their library,
 // which the catalog doesn't have: it plays by its library ID alone. A song

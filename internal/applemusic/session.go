@@ -145,6 +145,15 @@ func (s *Source) clearNativeToken() {
 	s.nativeTokMu.Unlock()
 }
 
+func (s *Source) clearNativeTokenIf(accountID, refused string) {
+	s.nativeTokMu.Lock()
+	if s.nativeTokAccountID == accountID && s.nativeTok == refused {
+		s.nativeTokAccountID = ""
+		s.nativeTok = ""
+	}
+	s.nativeTokMu.Unlock()
+}
+
 func (s *Source) cachedNativeToken(accountID string) string {
 	s.nativeTokMu.RLock()
 	defer s.nativeTokMu.RUnlock()
@@ -193,7 +202,7 @@ func (s *Source) userToken() string {
 	if a, ok := s.currentAccount(); ok && a.Method == SignInMethodBuiltin {
 		sel := firstNonEmptyString(a.Selector, a.AppleID)
 		if sel != "" {
-			if tok, err := s.ensureNativeToken(s.ctx, sel, false); err == nil && tok.MusicToken != "" {
+			if tok, err := fetchNativeToken(s, s.ctx, sel, false); err == nil && tok.MusicToken != "" {
 				s.setNativeToken(a.ID, tok.MusicToken)
 				return tok.MusicToken
 			}

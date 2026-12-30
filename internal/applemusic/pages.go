@@ -1,6 +1,7 @@
 package applemusic
 
 import (
+	"context"
 	"errors"
 	"strings"
 
@@ -72,8 +73,8 @@ func (s *Source) album(id string) (*music.AlbumPage, error) {
 	}
 	lang := s.language()
 	if strings.HasPrefix(id, "l.") {
-		rp, err := callWithUserToken(s, func(tok string) (*ambrowse.RichAlbumPage, error) {
-			return s.browseClient().RichAlbum(s.ctx, sf, id, ambrowse.DetailOptions{
+		rp, err := callWithUserToken(s, func(ctx context.Context, tok string) (*ambrowse.RichAlbumPage, error) {
+			return s.browseClient().RichAlbum(ctx, sf, id, ambrowse.DetailOptions{
 				Language:       lang,
 				MediaUserToken: tok,
 			})
@@ -111,8 +112,8 @@ func (s *Source) album(id string) (*music.AlbumPage, error) {
 		}, nil
 	}
 	asked := s.signedIn()
-	rp, err := callBrowse(s, func(tok string) (*ambrowse.RichAlbumPage, error) {
-		return s.browseClient().RichAlbum(s.ctx, sf, id, ambrowse.DetailOptions{
+	rp, err := callBrowse(s, func(ctx context.Context, tok string) (*ambrowse.RichAlbumPage, error) {
+		return s.browseClient().RichAlbum(ctx, sf, id, ambrowse.DetailOptions{
 			Language:       lang,
 			MediaUserToken: tok,
 		})
@@ -147,8 +148,8 @@ func (s *Source) viewPage(typ, id, view, next string) (*music.Browse, error) {
 		return nil, err
 	}
 	lang := s.language()
-	p, err := callBrowse(s, func(tok string) (*ambrowse.Page, error) {
-		return s.browseClient().ResourceView(s.ctx, sf, typ, id, view, next, ambrowse.DetailOptions{
+	p, err := callBrowse(s, func(ctx context.Context, tok string) (*ambrowse.Page, error) {
+		return s.browseClient().ResourceView(ctx, sf, typ, id, view, next, ambrowse.DetailOptions{
 			Language:       lang,
 			MediaUserToken: tok,
 		})
@@ -174,8 +175,8 @@ func (s *Source) recordLabel(id string) (*music.Browse, error) {
 		return nil, err
 	}
 	lang := s.language()
-	p, err := callBrowse(s, func(tok string) (*ambrowse.Page, error) {
-		return s.browseClient().RecordLabel(s.ctx, sf, id, ambrowse.DetailOptions{
+	p, err := callBrowse(s, func(ctx context.Context, tok string) (*ambrowse.Page, error) {
+		return s.browseClient().RecordLabel(ctx, sf, id, ambrowse.DetailOptions{
 			Language:       lang,
 			MediaUserToken: tok,
 		})
@@ -225,8 +226,8 @@ func (s *Source) artist(id string) (*music.ArtistPage, error) {
 		return nil, err
 	}
 	lang := s.language()
-	rp, err := callBrowse(s, func(tok string) (*ambrowse.RichArtistPage, error) {
-		return s.browseClient().RichArtist(s.ctx, sf, id, ambrowse.DetailOptions{
+	rp, err := callBrowse(s, func(ctx context.Context, tok string) (*ambrowse.RichArtistPage, error) {
+		return s.browseClient().RichArtist(ctx, sf, id, ambrowse.DetailOptions{
 			Language:       lang,
 			MediaUserToken: tok,
 		})
@@ -279,8 +280,8 @@ func (s *Source) artistView(id, view, next string) (*music.Browse, error) {
 		return nil, err
 	}
 	lang := s.language()
-	p, err := callBrowse(s, func(tok string) (*ambrowse.Page, error) {
-		return s.browseClient().ArtistView(s.ctx, sf, id, view, next, ambrowse.DetailOptions{
+	p, err := callBrowse(s, func(ctx context.Context, tok string) (*ambrowse.Page, error) {
+		return s.browseClient().ArtistView(ctx, sf, id, view, next, ambrowse.DetailOptions{
 			Language:       lang,
 			MediaUserToken: tok,
 		})
@@ -417,8 +418,8 @@ func (s *Source) playlistAt(id string, work bool) (*music.Playlist, error) {
 		return nil, err
 	}
 	lang := s.language()
-	rp, err := callBrowse(s, func(tok string) (*ambrowse.RichPlaylistPage, error) {
-		return s.browseClient().RichPlaylist(s.ctx, sf, id, ambrowse.DetailOptions{
+	rp, err := callBrowse(s, func(ctx context.Context, tok string) (*ambrowse.RichPlaylistPage, error) {
+		return s.browseClient().RichPlaylist(ctx, sf, id, ambrowse.DetailOptions{
 			Language:       lang,
 			MediaUserToken: tok,
 		})

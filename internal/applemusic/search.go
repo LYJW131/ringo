@@ -1,6 +1,7 @@
 package applemusic
 
 import (
+	"context"
 	"strings"
 
 	ambrowse "github.com/SyngUp/amcore-hiro-go/ampapi/browse"
@@ -18,8 +19,8 @@ func (s *Source) suggest(term string) ([]string, error) {
 		return nil, err
 	}
 	lang := s.language()
-	return callBrowse(s, func(tok string) ([]string, error) {
-		return s.browseClient().SearchSuggestions(s.ctx, sf, term, ambrowse.SearchOptions{
+	return callBrowse(s, func(ctx context.Context, tok string) ([]string, error) {
+		return s.browseClient().SearchSuggestions(ctx, sf, term, ambrowse.SearchOptions{
 			Limit:          10,
 			Language:       lang,
 			MediaUserToken: tok,

@@ -1,6 +1,7 @@
 package applemusic
 
 import (
+	"context"
 	"strings"
 
 	"github.com/SyngUp/amcore-hiro-go/ampapi"
@@ -13,8 +14,8 @@ import (
 // tracks: it plays as it's on the air.
 
 func (s *Source) stationNext(id string) ([]music.Track, error) {
-	raw, err := callWithUserToken(s, func(tok string) ([]ampapi.Song, error) {
-		return s.sharedAMPClient().StationNextTracks(s.ctx, id, tok, 10)
+	raw, err := callWithUserToken(s, func(ctx context.Context, tok string) ([]ampapi.Song, error) {
+		return s.sharedAMPClient().StationNextTracks(ctx, id, tok, 10)
 	})
 	if err != nil {
 		return nil, err

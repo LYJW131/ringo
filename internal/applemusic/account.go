@@ -10,7 +10,6 @@ import (
 	"time"
 
 	amcore "github.com/SyngUp/amcore-hiro-go"
-	"github.com/SyngUp/amcore-hiro-go/ampapi"
 	"ringo/internal/i18n"
 	"ringo/internal/music"
 )
@@ -755,12 +754,11 @@ func (s *Source) fetchProfile(o reqOpts) (found profile, social string, ok bool)
 	if tok == "" {
 		return found, "", false
 	}
-	prof, err := s.sharedAMPClient().UserProfile(s.ctx, tok)
-	if err != nil && o.token == "" && ampapi.IsUserTokenRejected(err) && s.renewRefused(tok) {
-		if refreshed := s.userToken(); refreshed != "" && refreshed != tok {
-			prof, err = s.sharedAMPClient().UserProfile(s.ctx, refreshed)
-		}
+	reqCtx := s.ctx
+	if o.token == "" {
+		reqCtx = s.userRefreshContext(s.ctx, tok)
 	}
+	prof, err := s.sharedAMPClient().UserProfile(reqCtx, tok)
 	if err != nil {
 		return found, "", false
 	}

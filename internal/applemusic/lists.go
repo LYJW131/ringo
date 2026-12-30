@@ -1,6 +1,8 @@
 package applemusic
 
 import (
+	"context"
+
 	ambrowse "github.com/SyngUp/amcore-hiro-go/ampapi/browse"
 	"github.com/SyngUp/amcore-hiro-go/amsdk"
 
@@ -52,8 +54,8 @@ func (s *Source) charts(genre string) (*music.Browse, error) {
 // chart is a chart whole, or its next part: path is Apple's.
 func (s *Source) chart(path string) (*music.Browse, error) {
 	lang := s.language()
-	p, err := callBrowse(s, func(tok string) (*ambrowse.Page, error) {
-		return s.browseClient().ChartPage(s.ctx, path, ambrowse.ChartsOptions{
+	p, err := callBrowse(s, func(ctx context.Context, tok string) (*ambrowse.Page, error) {
+		return s.browseClient().ChartPage(ctx, path, ambrowse.ChartsOptions{
 			Language:       lang,
 			MediaUserToken: tok,
 		})
@@ -198,8 +200,8 @@ func (s *Source) searchLanding() (*music.Browse, error) {
 		return nil, err
 	}
 	lang := s.language()
-	p, err := callBrowse(s, func(tok string) (*ambrowse.Page, error) {
-		return s.browseClient().SearchLanding(s.ctx, sf, ambrowse.SearchOptions{
+	p, err := callBrowse(s, func(ctx context.Context, tok string) (*ambrowse.Page, error) {
+		return s.browseClient().SearchLanding(ctx, sf, ambrowse.SearchOptions{
 			Language:       lang,
 			MediaUserToken: tok,
 		})

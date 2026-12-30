@@ -1,6 +1,7 @@
 package applemusic
 
 import (
+	"context"
 	"errors"
 	"regexp"
 	"slices"
@@ -40,9 +41,7 @@ type libraryState struct {
 func (s *Source) forgetLibrary() {
 	s.forgetAll()
 	s.resetPlaybackResolver()
-	s.reporterMu.Lock()
-	s.reporter = nil
-	s.reporterMu.Unlock()
+	s.resetReporter()
 	s.libMu.Lock()
 	s.lib = libraryState{changed: map[string]string{}}
 	s.edits = nil
@@ -410,8 +409,8 @@ func (s *Source) recentlyChanged() []string {
 }
 
 func (s *Source) recentTracks() ([]music.Track, error) {
-	raw, err := callWithUserToken(s, func(tok string) ([]ampapi.Song, error) {
-		return s.libraryClient().RecentPlayedTracks(s.ctx, tok, 50)
+	raw, err := callWithUserToken(s, func(ctx context.Context, tok string) ([]ampapi.Song, error) {
+		return s.libraryClient().RecentPlayedTracks(ctx, tok, 50)
 	})
 	if err != nil {
 		return nil, err
@@ -560,8 +559,8 @@ func (s *Source) isLiked(ids []string) (map[string]bool, error) {
 	if !s.signedIn() {
 		return out, nil
 	}
-	ratings, err := callWithUserToken(s, func(tok string) (map[string]int, error) {
-		return s.libraryClient().SongRatingsBatch(s.ctx, tok, ids)
+	ratings, err := callWithUserToken(s, func(ctx context.Context, tok string) (map[string]int, error) {
+		return s.libraryClient().SongRatingsBatch(ctx, tok, ids)
 	})
 	if err != nil {
 		return nil, err
@@ -582,8 +581,8 @@ func (s *Source) like(id string, on bool) error {
 		return fail("unsupported", "")
 	}
 	if on {
-		own, err := callWithUserToken(s, func(tok string) (string, error) {
-			return s.libraryClient().SetSongRating(s.ctx, tok, id, 1, true)
+		own, err := callWithUserToken(s, func(ctx context.Context, tok string) (string, error) {
+			return s.libraryClient().SetSongRating(ctx, tok, id, 1, true)
 		})
 		if err != nil {
 			return err
@@ -596,8 +595,8 @@ func (s *Source) like(id string, on bool) error {
 		}
 		s.noteLibChange(music.ItemSong, id, boolPtr(true), boolPtr(true))
 	} else {
-		_, err := callWithUserToken(s, func(tok string) (struct{}, error) {
-			return struct{}{}, s.libraryClient().RemoveSongRating(s.ctx, tok, id)
+		_, err := callWithUserToken(s, func(ctx context.Context, tok string) (struct{}, error) {
+			return struct{}{}, s.libraryClient().RemoveSongRating(ctx, tok, id)
 		})
 		if err != nil {
 			return err
@@ -648,8 +647,8 @@ func (s *Source) inLibraryOf(kind string, ids []string) (map[string]bool, error)
 	if err != nil {
 		return nil, err
 	}
-	batch, err := callWithUserToken(s, func(tok string) (map[string]bool, error) {
-		return s.libraryClient().InLibraryBatch(s.ctx, sf, tok, kind, ids)
+	batch, err := callWithUserToken(s, func(ctx context.Context, tok string) (map[string]bool, error) {
+		return s.libraryClient().InLibraryBatch(ctx, sf, tok, kind, ids)
 	})
 	if err != nil {
 		return nil, err
@@ -686,8 +685,8 @@ func (s *Source) personal(typ, id string) (own *resource, favorite bool, err err
 	if err != nil {
 		return nil, false, err
 	}
-	st, err := callWithUserToken(s, func(tok string) (amlibrary.PersonalState, error) {
-		return s.libraryClient().ResourcePersonalState(s.ctx, sf, tok, typ, id)
+	st, err := callWithUserToken(s, func(ctx context.Context, tok string) (amlibrary.PersonalState, error) {
+		return s.libraryClient().ResourcePersonalState(ctx, sf, tok, typ, id)
 	})
 	if err != nil {
 		return nil, false, err
@@ -708,8 +707,8 @@ func (s *Source) saveAlbum(id string, on bool) error {
 				postID = cat
 			}
 		}
-		own, err := callWithUserToken(s, func(tok string) (string, error) {
-			return s.libraryClient().AddToLibrary(s.ctx, tok, "albums", postID)
+		own, err := callWithUserToken(s, func(ctx context.Context, tok string) (string, error) {
+			return s.libraryClient().AddToLibrary(ctx, tok, "albums", postID)
 		})
 		if err != nil {
 			return err
@@ -783,8 +782,8 @@ func (s *Source) savePlaylist(id string, on bool) error {
 				postID = cat
 			}
 		}
-		own, err := callWithUserToken(s, func(tok string) (string, error) {
-			return s.libraryClient().AddToLibrary(s.ctx, tok, "playlists", postID)
+		own, err := callWithUserToken(s, func(ctx context.Context, tok string) (string, error) {
+			return s.libraryClient().AddToLibrary(ctx, tok, "playlists", postID)
 		})
 		if err != nil {
 			return err
@@ -834,8 +833,8 @@ func (s *Source) savePlaylist(id string, on bool) error {
 		s.noteLibChange(music.ItemPlaylist, id, boolPtr(false), nil)
 		return nil
 	}
-	_, err := callWithUserToken(s, func(tok string) (struct{}, error) {
-		return struct{}{}, s.libraryClient().RemoveLibraryPlaylist(s.ctx, tok, own)
+	_, err := callWithUserToken(s, func(ctx context.Context, tok string) (struct{}, error) {
+		return struct{}{}, s.libraryClient().RemoveLibraryPlaylist(ctx, tok, own)
 	})
 	if err != nil {
 		if errors.Is(err, amlibrary.ErrCannotUnfavoriteEditablePlaylist) {
@@ -1642,11 +1641,11 @@ func (s *Source) pin(kind, id string, on bool) error {
 		}
 		return fail("unsupported", i18n.T("Add it to your library to pin it."))
 	}
-	_, err := callWithUserToken(s, func(tok string) (struct{}, error) {
+	_, err := callWithUserToken(s, func(ctx context.Context, tok string) (struct{}, error) {
 		if on {
-			return struct{}{}, s.libraryClient().AddPin(s.ctx, tok, own)
+			return struct{}{}, s.libraryClient().AddPin(ctx, tok, own)
 		}
-		return struct{}{}, s.libraryClient().RemovePin(s.ctx, tok, own)
+		return struct{}{}, s.libraryClient().RemovePin(ctx, tok, own)
 	})
 	if on && errors.Is(err, amlibrary.ErrPinLimitReached) {
 		return fail("unsupported", i18n.T("You've pinned as many items as you can. Unpin one to pin another."))
@@ -1656,8 +1655,8 @@ func (s *Source) pin(kind, id string, on bool) error {
 
 // movePin moves the pin of id after the one at after, or to the top.
 func (s *Source) movePin(id, after string) error {
-	_, err := callWithUserToken(s, func(tok string) (struct{}, error) {
-		return struct{}{}, s.libraryClient().ReorderPin(s.ctx, tok, id, after)
+	_, err := callWithUserToken(s, func(ctx context.Context, tok string) (struct{}, error) {
+		return struct{}{}, s.libraryClient().ReorderPin(ctx, tok, id, after)
 	})
 	return err
 }

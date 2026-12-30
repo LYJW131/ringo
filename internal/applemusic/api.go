@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/SyngUp/amcore-hiro-go/ampapi"
 	ambrowse "github.com/SyngUp/amcore-hiro-go/ampapi/browse"
@@ -64,7 +65,35 @@ func (s *Source) signInAgain() error {
 	return fail("signIn", i18n.T("Apple Music didn't accept the sign-in. Sign in again."))
 }
 
-func (s *Source) ampReqOpts(pathOrURL string, q url.Values, o reqOpts) (opts ampapi.RequestOptions, hasUser, explicitToken bool) {
+// userRefreshContext attaches single-flighted, CAS-scoped user-token renewal
+// for builtin Apple ID requests carrying tok so ampapi.Client refreshes expired
+// tokens before any anonymous fallback or error return.
+func (s *Source) userRefreshContext(base context.Context, tok string) context.Context {
+	if base == nil {
+		base = s.ctx
+	}
+	if tok == "" {
+		return base
+	}
+	a, ok := s.currentAccount()
+	if !ok || a.Method != SignInMethodBuiltin {
+		return base
+	}
+	acctID := a.ID
+	return ampapi.WithUserTokenRefresh(base, tok, func(rctx context.Context) (string, error) {
+		cur, ok := s.currentAccount()
+		if !ok || cur.ID != acctID {
+			return "", nil
+		}
+		if !s.renewRefused(rctx, tok) {
+			return "", nil
+		}
+		return s.cachedNativeToken(acctID), nil
+	})
+}
+
+func (s *Source) ampReqOpts(pathOrURL string, q url.Values, o reqOpts) (reqCtx context.Context, opts ampapi.RequestOptions, hasUser, explicitToken bool) {
+	reqCtx = s.ctx
 	opts = ampapi.RequestOptions{
 		Method:          o.method,
 		PathOrURL:       pathOrURL,
@@ -81,15 +110,10 @@ func (s *Source) ampReqOpts(pathOrURL string, q url.Values, o reqOpts) (opts amp
 		if mine := s.userToken(); mine != "" {
 			opts.MediaUserToken = mine
 			hasUser = true
-			opts.OnUserTokenRejected = func(_ context.Context, rejected string) (string, error) {
-				if s.renewRefused(rejected) {
-					return s.userToken(), nil
-				}
-				return "", nil
-			}
+			reqCtx = s.userRefreshContext(s.ctx, mine)
 		}
 	}
-	return opts, hasUser, explicitToken
+	return reqCtx, opts, hasUser, explicitToken
 }
 
 func (s *Source) mapAMPError(err error, hasUser, explicitToken bool) error {
@@ -142,7 +166,9 @@ func (s *Source) browseClient() *ambrowse.Client   { return ambrowse.New(s.share
 func withMusicData[T any](s *Source, sf string, load func(*amsdk.Data) (T, error)) (T, error) {
 	var zero T
 	scope := s.playbackScope()
+	var tokMu sync.Mutex
 	token := s.userToken()
+	hasUser := token != ""
 	identity := scope
 	if sf != "" {
 		identity.Storefront = sf
@@ -150,14 +176,30 @@ func withMusicData[T any](s *Source, sf string, load func(*amsdk.Data) (T, error
 	data := amsdk.NewData(amsdk.DataConfig{
 		API: s.sharedAMPClient(), Hints: &s.audioHints, Scope: identity,
 		Current: func() bool { return s.playbackScope() == scope },
-		MediaUserToken: func(_ context.Context, refresh bool) (string, error) {
+		MediaUserToken: func(rctx context.Context, refresh bool) (string, error) {
+			tokMu.Lock()
+			cur := token
+			tokMu.Unlock()
 			if !refresh {
-				return token, nil
+				return cur, nil
 			}
-			if !s.renewRefused(token) {
+			if s.playbackScope() != scope {
 				return "", nil
 			}
-			return s.userToken(), nil
+			if !s.renewRefused(rctx, cur) {
+				return "", nil
+			}
+			if s.playbackScope() != scope {
+				return "", nil
+			}
+			fresh := s.cachedNativeToken(scope.AccountID)
+			if fresh == "" {
+				return "", nil
+			}
+			tokMu.Lock()
+			token = fresh
+			tokMu.Unlock()
+			return fresh, nil
 		},
 	})
 	res, err := load(data)
@@ -165,21 +207,16 @@ func withMusicData[T any](s *Source, sf string, load func(*amsdk.Data) (T, error
 	if errors.Is(err, amlibrary.ErrMediaUserTokenRequired) {
 		return zero, s.signInAgain()
 	}
-	return res, s.mapAMPError(err, token != "", false)
+	return res, s.mapAMPError(err, hasUser, false)
 }
 
-func callWithUserToken[T any](s *Source, fn func(tok string) (T, error)) (T, error) {
+func callWithUserToken[T any](s *Source, fn func(ctx context.Context, tok string) (T, error)) (T, error) {
 	var zero T
 	if err := s.needAccount(); err != nil {
 		return zero, err
 	}
 	tok := s.userToken()
-	res, err := fn(tok)
-	if err != nil && tok != "" && ampapi.IsUserTokenRejected(err) && s.renewRefused(tok) {
-		if fresh := s.userToken(); fresh != "" && fresh != tok {
-			res, err = fn(fresh)
-		}
-	}
+	res, err := fn(s.userRefreshContext(s.ctx, tok), tok)
 	s.syncWebMeta()
 	if err != nil {
 		if errors.Is(err, amlibrary.ErrMediaUserTokenRequired) {
@@ -190,15 +227,10 @@ func callWithUserToken[T any](s *Source, fn func(tok string) (T, error)) (T, err
 	return res, nil
 }
 
-func callBrowse[T any](s *Source, fn func(tok string) (T, error)) (T, error) {
+func callBrowse[T any](s *Source, fn func(ctx context.Context, tok string) (T, error)) (T, error) {
 	var zero T
 	tok := s.userToken()
-	res, err := fn(tok)
-	if err != nil && tok != "" && ampapi.IsUserTokenRejected(err) && s.renewRefused(tok) {
-		if fresh := s.userToken(); fresh != "" && fresh != tok {
-			res, err = fn(fresh)
-		}
-	}
+	res, err := fn(s.userRefreshContext(s.ctx, tok), tok)
 	s.syncWebMeta()
 	if err != nil {
 		return zero, s.mapAMPError(err, tok != "", false)
@@ -208,8 +240,8 @@ func callBrowse[T any](s *Source, fn func(tok string) (T, error)) (T, error) {
 
 // request answers Apple's JSON, or nil for an empty answer.
 func (s *Source) request(u string, o reqOpts) ([]byte, error) {
-	opts, hasUser, explicit := s.ampReqOpts(u, nil, o)
-	raw, _, err := s.sharedAMPClient().DoRaw(s.ctx, opts)
+	reqCtx, opts, hasUser, explicit := s.ampReqOpts(u, nil, o)
+	raw, _, err := s.sharedAMPClient().DoRaw(reqCtx, opts)
 	s.syncWebMeta()
 	if err != nil {
 		return nil, s.mapAMPError(err, hasUser, explicit)
@@ -219,8 +251,8 @@ func (s *Source) request(u string, o reqOpts) ([]byte, error) {
 
 // requestJSON is request, read into out; an empty answer leaves out as it is.
 func (s *Source) requestJSON(u string, o reqOpts, out any) error {
-	opts, hasUser, explicit := s.ampReqOpts(u, nil, o)
-	err := s.sharedAMPClient().DoJSON(s.ctx, opts, out)
+	reqCtx, opts, hasUser, explicit := s.ampReqOpts(u, nil, o)
+	err := s.sharedAMPClient().DoJSON(reqCtx, opts, out)
 	s.syncWebMeta()
 	return s.mapAMPError(err, hasUser, explicit)
 }

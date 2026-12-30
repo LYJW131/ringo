@@ -1,6 +1,7 @@
 package applemusic
 
 import (
+	"context"
 	"strings"
 
 	ambrowse "github.com/SyngUp/amcore-hiro-go/ampapi/browse"
@@ -22,8 +23,8 @@ func (s *Source) groupingPage(name, id string) (*music.Browse, error) {
 	lang := s.language()
 	sub := s.subscriber()
 	target := orT(id, name)
-	p, err := callBrowse(s, func(tok string) (*ambrowse.Page, error) {
-		return s.browseClient().Grouping(s.ctx, sf, target, ambrowse.EditorialOptions{
+	p, err := callBrowse(s, func(ctx context.Context, tok string) (*ambrowse.Page, error) {
+		return s.browseClient().Grouping(ctx, sf, target, ambrowse.EditorialOptions{
 			Subscriber:     sub,
 			Language:       lang,
 			MediaUserToken: tok,
@@ -42,8 +43,8 @@ func (s *Source) room(id string) (*music.Browse, error) {
 		return nil, err
 	}
 	lang := s.language()
-	p, err := callBrowse(s, func(tok string) (*ambrowse.Page, error) {
-		return s.browseClient().Room(s.ctx, sf, id, ambrowse.EditorialOptions{
+	p, err := callBrowse(s, func(ctx context.Context, tok string) (*ambrowse.Page, error) {
+		return s.browseClient().Room(ctx, sf, id, ambrowse.EditorialOptions{
 			Language:       lang,
 			MediaUserToken: tok,
 		})
@@ -64,8 +65,8 @@ func (s *Source) room(id string) (*music.Browse, error) {
 // roomNext fetches the next page of an editorial room.
 func (s *Source) roomNext(prefix, next string) (*music.Browse, error) {
 	lang := s.language()
-	p, err := callBrowse(s, func(tok string) (*ambrowse.Page, error) {
-		return s.browseClient().RoomNext(s.ctx, next, ambrowse.EditorialOptions{
+	p, err := callBrowse(s, func(ctx context.Context, tok string) (*ambrowse.Page, error) {
+		return s.browseClient().RoomNext(ctx, next, ambrowse.EditorialOptions{
 			Language:       lang,
 			MediaUserToken: tok,
 		})
@@ -109,8 +110,8 @@ func (s *Source) multiroom(id string) (*music.Browse, error) {
 		return nil, err
 	}
 	lang := s.language()
-	p, err := callBrowse(s, func(tok string) (*ambrowse.Page, error) {
-		return s.browseClient().MultiRoom(s.ctx, sf, id, ambrowse.EditorialOptions{
+	p, err := callBrowse(s, func(ctx context.Context, tok string) (*ambrowse.Page, error) {
+		return s.browseClient().MultiRoom(ctx, sf, id, ambrowse.EditorialOptions{
 			Language:       lang,
 			MediaUserToken: tok,
 		})
@@ -130,8 +131,8 @@ func (s *Source) curator(id string) (*music.Browse, error) {
 	}
 	lang := s.language()
 	sub := s.subscriber()
-	p, err := callBrowse(s, func(tok string) (*ambrowse.Page, error) {
-		return s.browseClient().Curator(s.ctx, sf, id, ambrowse.EditorialOptions{
+	p, err := callBrowse(s, func(ctx context.Context, tok string) (*ambrowse.Page, error) {
+		return s.browseClient().Curator(ctx, sf, id, ambrowse.EditorialOptions{
 			Subscriber:     sub,
 			Language:       lang,
 			MediaUserToken: tok,
