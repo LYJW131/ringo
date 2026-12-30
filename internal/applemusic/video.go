@@ -102,28 +102,12 @@ func videoRangeTag(v hls.VideoVariant) string {
 }
 
 func mvVideoAudioCodecs(master *hls.MasterPlaylist, v hls.VideoVariant, audioGroup string) (videoCodec, audioCodec string) {
-	for tok := range strings.SplitSeq(v.Codecs, ",") {
-		tok = strings.TrimSpace(tok)
-		c := hls.VideoVariant{Codecs: tok}
-		if c.IsAVC() || c.IsHEVC() {
-			videoCodec = tok
-			break
-		}
+	videoCodec = v.VideoCodec()
+	audioCodec = master.AudioCodecForGroup(audioGroup)
+	if audioCodec == "" {
+		audioCodec = "mp4a.40.2"
 	}
-	for _, cand := range master.Variants {
-		if cand.Audio != audioGroup {
-			continue
-		}
-		for tok := range strings.SplitSeq(cand.Codecs, ",") {
-			tok = strings.TrimSpace(tok)
-			family, _, _ := strings.Cut(tok, ".")
-			switch family {
-			case "mp4a", "ec-3", "ac-3", "alac", "flac":
-				return videoCodec, tok
-			}
-		}
-	}
-	return videoCodec, "mp4a.40.2"
+	return videoCodec, audioCodec
 }
 
 func (s *Source) videoHTTPClient() *http.Client {
@@ -330,15 +314,7 @@ func hlsStreamOptions(variants []hls.VideoVariant) []music.VideoStreamOption {
 	out := make([]music.VideoStreamOption, 0, len(variants))
 	for i, v := range variants {
 		tier := v.QualityTier()
-		codec := ""
-		for tok := range strings.SplitSeq(v.Codecs, ",") {
-			tok = strings.TrimSpace(tok)
-			c := hls.VideoVariant{Codecs: tok}
-			if c.IsAVC() || c.IsHEVC() {
-				codec = tok
-				break
-			}
-		}
+		codec := v.VideoCodec()
 		rng := videoRangeTag(v)
 		label := strings.ToUpper(tier)
 		if rng != "SDR" {
@@ -588,9 +564,12 @@ func (s *Source) resolveEnhancedVideo(ctx context.Context, bound *amcore.Playbac
 
 func selectMVAudio(master *hls.MasterPlaylist, v hls.VideoVariant, audioGroup string) (hls.MediaRendition, bool) {
 	if ag := strings.TrimSpace(audioGroup); ag != "" {
+		if len(master.AudioRenditions(ag)) > 0 {
+			return master.SelectAudioFor(hls.VideoVariant{Audio: ag})
+		}
 		for _, cand := range master.AudioRenditions("") {
-			if strings.EqualFold(strings.TrimSpace(cand.GroupID), ag) && strings.TrimSpace(cand.URI) != "" {
-				return cand, true
+			if strings.EqualFold(strings.TrimSpace(cand.GroupID), ag) {
+				return master.SelectAudioFor(hls.VideoVariant{Audio: cand.GroupID})
 			}
 		}
 	}
@@ -616,9 +595,6 @@ func acquireMVMediaKey(ctx context.Context, bound *amcore.PlaybackAccount, video
 	}
 	key = km.Key.KeyBytes()
 	iv = km.Key.IVBytes()
-	if len(iv) == 0 && len(km.ContentIV) > 0 {
-		iv = append([]byte(nil), km.ContentIV...)
-	}
 	if len(key) == 0 {
 		return nil, nil, "", errors.New("fairplay returned empty music video key bytes")
 	}
