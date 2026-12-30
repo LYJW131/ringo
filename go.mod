@@ -6,8 +6,8 @@ tool github.com/egoist/mygo/cmd/mygo
 
 require (
 	github.com/Eyevinn/mp4ff v0.64.0
-	github.com/SyngUp/amcore-hiro-go v1.30.0
-	github.com/SyngUp/amcore-hiro-go/player v1.11.5
+	github.com/SyngUp/amcore-hiro-go v1.44.0
+	github.com/SyngUp/amcore-hiro-go/player v1.18.0
 	github.com/ebitengine/purego v0.11.1
 	github.com/egoist/mygo v1.0.0-beta.14.0.20261218055436-803ebeeab94e
 	go.opentelemetry.io/otel v1.47.0
@@ -34,6 +34,7 @@ require (
 	github.com/klauspost/compress v1.18.6 // indirect
 	github.com/tphakala/go-aac v0.7.1 // indirect
 	github.com/tphakala/go-flac v1.5.0 // indirect
+	github.com/tphakala/go-mp3 v0.4.0 // indirect
 	github.com/tphakala/simd v1.16.0 // indirect
 	github.com/ulikunitz/xz v0.5.15 // indirect
 	go.digitalxero.dev/rpm v0.3.4 // indirect

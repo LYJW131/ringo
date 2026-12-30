@@ -4,10 +4,10 @@ github.com/LYJW131/mygo v0.0.0-20261224011255-2e5612082459 h1:lR15KYLYH5U1WXZjf2
 github.com/LYJW131/mygo v0.0.0-20261224011255-2e5612082459/go.mod h1:Ix43RZN0SpQ1RvK34nomLe0t/cbZ68/qaPB0TQ0tirA=
 github.com/ProtonMail/go-crypto v1.4.1 h1:9RfcZHqEQUvP8RzecWEUafnZVtEvrBVL9BiF67IQOfM=
 github.com/ProtonMail/go-crypto v1.4.1/go.mod h1:e1OaTyu5SYVrO9gKOEhTc+5UcXtTUa+P3uLudwcgPqo=
-github.com/SyngUp/amcore-hiro-go v1.30.0 h1:fOWCEA9cMfzNetAxkojguWJ2HHyXH0+JVcJNVWfCqA4=
-github.com/SyngUp/amcore-hiro-go v1.30.0/go.mod h1:v6b3l5gkaafCZnk4ukZMYYisnPQGOvzX5x1OhBqT/l0=
-github.com/SyngUp/amcore-hiro-go/player v1.11.5 h1:yqezjvvEBKC9N/EQ3I46U1iJbJuIP81rvAE2zYDWRqo=
-github.com/SyngUp/amcore-hiro-go/player v1.11.5/go.mod h1:nlCcwRqpFT120OZnW2NWOCGQ3fA624sCU2X7r85WtLg=
+github.com/SyngUp/amcore-hiro-go v1.44.0 h1:6G9tNQzBrY3IPWC3KuSZm3eCraClYIQQSxxuYQZQhoQ=
+github.com/SyngUp/amcore-hiro-go v1.44.0/go.mod h1:v6b3l5gkaafCZnk4ukZMYYisnPQGOvzX5x1OhBqT/l0=
+github.com/SyngUp/amcore-hiro-go/player v1.18.0 h1:njwMDHjjZ3qmD3JoLUJpnYY4SUovo35kDIKWHLWH19k=
+github.com/SyngUp/amcore-hiro-go/player v1.18.0/go.mod h1:6zeV7sh63FJlzi4e7llM7h7NBHs8kPXNs6+SL54Zvzs=
 github.com/cenkalti/backoff/v5 v5.0.3 h1:ZN+IMa753KfX5hd8vVaMixjnqRZ3y8CuJKRKj1xcsSM=
 github.com/cenkalti/backoff/v5 v5.0.3/go.mod h1:rkhZdG3JZukswDf7f0cwqPNk4K0sa+F97BxZthm/crw=
 github.com/cespare/xxhash/v2 v2.3.0 h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=
@@ -51,6 +51,8 @@ github.com/tphakala/go-aac v0.7.1 h1:/aspCjUIl+7i+Xs6K43Xm7P+yucn3V6WSvEbdzOyebU
 github.com/tphakala/go-aac v0.7.1/go.mod h1:5BL5jIIhw7Q1R6Tl7mUOHSoEQeKG7EUVNAGYRIQ7xbg=
 github.com/tphakala/go-flac v1.5.0 h1:73CkUXiCtSaWb7PjeqaFWiJAdk70UCpFoZ6zvBB/bc4=
 github.com/tphakala/go-flac v1.5.0/go.mod h1:B9n3N4Q6yJOXSzVULIbcJC6ZyFYPMCF3x/ruNIZ4QQ0=
+github.com/tphakala/go-mp3 v0.4.0 h1:HkmzzKnAbE1HHHXCnt+oz8i3qgvv/lLSXdfaSgBKye4=
+github.com/tphakala/go-mp3 v0.4.0/go.mod h1:kWWdy4PJWiDvIFLCfN8i5V4wNptfKBceterqvmf10sk=
 github.com/tphakala/simd v1.16.0 h1:dHw1NIuN56pjKsbi3uYdXQMYaGgT7brYXkdn3tsWDKQ=
 github.com/tphakala/simd v1.16.0/go.mod h1:eO53GkWg40mRbr2tzs0Xb1IMZQ5U8cMR+Aa1RlXUinE=
 github.com/ulikunitz/xz v0.5.15 h1:9DNdB5s+SgV3bQ2ApL10xRc35ck0DuIX/isZvIk+ubY=
