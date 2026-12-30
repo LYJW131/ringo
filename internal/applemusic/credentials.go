@@ -128,8 +128,8 @@ func (s *Source) ImportWrapperDir(srcDir string, overwrite bool) (*music.Credent
 	defer s.asked(true)()
 	s.stopWarming()
 	s.migrate()
-	resolved := credstore.ResolveWrapperDir(srcDir)
-	if resolved == "" {
+	srcDir = strings.TrimSpace(srcDir)
+	if srcDir == "" {
 		return nil, fail("setup", i18n.T("Choose a Wrapper or Native Lite data folder."))
 	}
 	s.acctOpMu.Lock()
@@ -139,7 +139,7 @@ func (s *Source) ImportWrapperDir(srcDir string, overwrite bool) (*music.Credent
 	if err != nil {
 		return nil, err
 	}
-	res, err := eng.ImportWrapperDir(s.ctx, resolved, overwrite)
+	res, err := eng.ImportWrapperDir(s.ctx, srcDir, overwrite)
 	if err != nil {
 		return nil, nativeError(err)
 	}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	amcore "github.com/SyngUp/amcore-hiro-go"
@@ -151,13 +152,17 @@ func TestAccountBundleRoundTripAndValidation(t *testing.T) {
 		t.Fatalf("round-trip mismatch: %+v", got)
 	}
 
-	// Unpack from raw files including store.json alias.
+	// Unpack from raw files including store.json alias and IC-Info.sids.
 	dir := t.TempDir()
 	devPath := filepath.Join(dir, "device.json")
+	sessPath := filepath.Join(dir, "session.json")
 	storePath := filepath.Join(dir, "store.json")
+	identPath := filepath.Join(dir, "identity.json")
 	sidsPath := filepath.Join(dir, "IC-Info.sids")
 	_ = os.WriteFile(devPath, in.DeviceJSON, 0o600)
+	_ = os.WriteFile(sessPath, in.SessionJSON, 0o600)
 	_ = os.WriteFile(storePath, in.SessionJSON, 0o600)
+	_ = os.WriteFile(identPath, in.IdentityJSON, 0o600)
 	_ = os.WriteFile(sidsPath, in.SIDS, 0o600)
 	rawGot, err := UnpackAccountBundlePaths([]string{devPath, storePath, sidsPath})
 	if err != nil {
@@ -165,6 +170,17 @@ func TestAccountBundleRoundTripAndValidation(t *testing.T) {
 	}
 	if !bytes.Equal(rawGot.SessionJSON, in.SessionJSON) || !bytes.Equal(rawGot.SIDS, in.SIDS) {
 		t.Fatalf("raw unpack mismatch: %+v", rawGot)
+	}
+	rawFour, err := UnpackAccountBundlePaths([]string{devPath, sessPath, identPath, sidsPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(rawFour.IdentityJSON, in.IdentityJSON) || !bytes.Equal(rawFour.SIDS, in.SIDS) {
+		t.Fatalf("raw 4-file unpack mismatch: %+v", rawFour)
+	}
+	// Reject ambiguous selection containing both session.json and store.json.
+	if _, err := UnpackAccountBundlePaths([]string{devPath, sessPath, storePath}); err == nil {
+		t.Fatal("accepted ambiguous session.json and store.json")
 	}
 
 	// Reject Zip Slip paths.
@@ -177,6 +193,20 @@ func TestAccountBundleRoundTripAndValidation(t *testing.T) {
 		t.Fatal("accepted Zip Slip traversal entry")
 	}
 
+	// Reject symlink entries inside ZIP bundles.
+	var sym bytes.Buffer
+	zwSym := zip.NewWriter(&sym)
+	hdr := &zip.FileHeader{Name: "device.json", Method: zip.Deflate}
+	hdr.SetMode(os.ModeSymlink | 0o777)
+	sw, _ := zwSym.CreateHeader(hdr)
+	_, _ = sw.Write(in.DeviceJSON)
+	sw2, _ := zwSym.Create("session.json")
+	_, _ = sw2.Write(in.SessionJSON)
+	_ = zwSym.Close()
+	if _, err := UnpackAccountBundleZip(sym.Bytes()); err == nil {
+		t.Fatal("accepted symlink entry in bundle")
+	}
+
 	// Reject encrypted envelopes inside export bundles.
 	if _, err := PackAccountBundle(amcore.AccountFiles{
 		DeviceJSON:  []byte(`{"$amdl_enc":1,"ct":"AAAA"}`),
@@ -186,20 +216,93 @@ func TestAccountBundleRoundTripAndValidation(t *testing.T) {
 	}
 }
 
-// ResolveWrapperDir finds direct data directories as well as wrapper parents.
-func TestResolveWrapperDir(t *testing.T) {
-	root := t.TempDir()
-	dataDir := filepath.Join(root, "rootfs", "data")
-	if err := os.MkdirAll(dataDir, 0o700); err != nil {
-		t.Fatal(err)
+// aliasingVault retains and returns caller-owned byte slices without cloning
+// to catch in-place zeroing or slice aliasing inside Open and Close.
+type aliasingVault struct {
+	mu    sync.Mutex
+	mode  ProtectionMode
+	items map[string][]byte
+}
+
+func (v *aliasingVault) Mode() ProtectionMode { return v.mode }
+
+func (v *aliasingVault) Get(key string) ([]byte, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	b, ok := v.items[key]
+	if !ok {
+		return nil, ErrSecretNotFound
 	}
-	if err := os.WriteFile(filepath.Join(dataDir, "IC-Info.sids"), []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
+	return b, nil
+}
+
+func (v *aliasingVault) Create(key string, value []byte) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if _, exists := v.items[key]; exists {
+		return ErrAlreadyExists
 	}
-	if got := ResolveWrapperDir(root); got != dataDir {
-		t.Fatalf("ResolveWrapperDir(%q) = %q, want %q", root, got, dataDir)
+	v.items[key] = value
+	return nil
+}
+
+func (v *aliasingVault) Delete(key string) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	delete(v.items, key)
+	return nil
+}
+
+// Open and Close must never zero or mutate KEK byte slices owned by the vault
+// across Create, Get, and invalid-length paths (regression for KEK aliasing).
+func TestOpenDoesNotMutateAliasedVaultSlice(t *testing.T) {
+	t.Parallel()
+	vault := &aliasingVault{mode: ModeLinuxSecretService, items: map[string][]byte{}}
+
+	dir := t.TempDir()
+	s1, err := Open(OpenOptions{StateDir: dir, Vault: vault})
+	if err != nil {
+		t.Fatalf("Open(create): %v", err)
 	}
-	if got := ResolveWrapperDir(dataDir); got != dataDir {
-		t.Fatalf("ResolveWrapperDir(%q) = %q, want %q", dataDir, got, dataDir)
+	storedAfterCreate := vault.items[DefaultKeyName]
+	if len(storedAfterCreate) != kekSize || bytes.Equal(storedAfterCreate, make([]byte, kekSize)) {
+		t.Fatalf("vault slice after Create was zeroed or corrupt: %x", storedAfterCreate)
+	}
+	wantKEK := bytes.Clone(storedAfterCreate)
+
+	sealed, err := s1.Codec().Seal(account.PurposeSession, []byte(`{"dsid":"99"}`))
+	if err != nil {
+		t.Fatalf("Seal: %v", err)
+	}
+	if err := s1.Close(); err != nil {
+		t.Fatalf("Close s1: %v", err)
+	}
+	if !bytes.Equal(vault.items[DefaultKeyName], wantKEK) {
+		t.Fatal("Close mutated vault-owned KEK slice")
+	}
+
+	s2, err := Open(OpenOptions{StateDir: dir, Vault: vault})
+	if err != nil {
+		t.Fatalf("Open(get): %v", err)
+	}
+	defer s2.Close()
+	if !bytes.Equal(vault.items[DefaultKeyName], wantKEK) {
+		t.Fatal("Open(get) mutated or zeroed vault-owned KEK slice")
+	}
+	plain, err := s2.Codec().Open(account.PurposeSession, sealed)
+	if err != nil || string(plain) != `{"dsid":"99"}` {
+		t.Fatalf("reopened decrypt = (%q, %v), want original plaintext", plain, err)
+	}
+
+	badSlice := []byte("too-short-secret")
+	badCopy := bytes.Clone(badSlice)
+	badVault := &aliasingVault{mode: ModeLinuxSecretService, items: map[string][]byte{DefaultKeyName: badSlice}}
+	sBad, err := Open(OpenOptions{StateDir: t.TempDir(), Vault: badVault})
+	if err != nil {
+		t.Fatalf("Open(invalid len): %v", err)
+	}
+	defer sBad.Close()
+	if !bytes.Equal(badVault.items[DefaultKeyName], badCopy) {
+		t.Fatal("Open(invalid len) mutated vault-owned slice")
 	}
 }
